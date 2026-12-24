@@ -1,6 +1,14 @@
 # Changelog
 
-## 0.5.0 (Released)
+## 0.5.1 (Released)
+
+### Added
+
+- Add strokes and effects to multiple shapes or nested groups, including paths converted from SVG. Each layer keeps its existing styles.
+- Adjust stroke width across the selection by typing a value or dragging the weight label. Undo the entire adjustment in one step.
+- Build Rovar or open a development shell with Nix flakes on x86_64 Linux, ARM64 Linux, and Apple silicon Macs.
+
+## 0.5.0
 
 ### Added
 

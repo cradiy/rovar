@@ -54,6 +54,22 @@ jobs:
         if: runner.os == 'Linux'
         run: cargo test --workspace --all-targets --locked
 
+  nix:
+    name: Nix (x86_64-linux)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - uses: cachix/install-nix-action@f0447bf06aa65bf41cbcb8dc59be1676534b620c # v32.1.1
+      - name: Check flake outputs for all supported systems
+        run: nix flake check --all-systems --no-build --no-update-lock-file
+      - name: Build and check the Rovar package
+        run: |
+          nix build .#rovar --no-update-lock-file --print-build-logs
+          test -x result/bin/rovar
+
   web:
     name: Web
     runs-on: ubuntu-24.04
