@@ -276,6 +276,57 @@ impl Workspace {
         bounds
     }
 
+    /// Group appearance edits reach vector leaves, without changing the selection.
+    pub(super) fn appearance_targets(&self) -> BTreeSet<usize> {
+        let mut targets = self.selection_ids();
+        let mut groups = Vec::new();
+        targets.retain(|id| {
+            if !self.layer_editable(*id) {
+                return false;
+            }
+            if self.hierarchy.groups.contains_key(id) {
+                groups.push(*id);
+                false
+            } else {
+                !self
+                    .shapes
+                    .iter()
+                    .any(|s| s.id == *id && s.kind.is_playable())
+            }
+        });
+        if groups.is_empty() {
+            return targets;
+        }
+        let mut ids = BTreeSet::new();
+        {
+            let children = self.hierarchy_children_unordered();
+            while let Some(group) = groups.pop() {
+                if !self.hierarchy.groups[&group].layer.editable()
+                    || crate::scene::boolean::is_boolean(&self.hierarchy, group)
+                {
+                    continue;
+                }
+                let mask = crate::scene::mask::source(&self.hierarchy, group);
+                for &id in children.get(&Some(group)).into_iter().flatten() {
+                    if Some(id) == mask {
+                        continue;
+                    }
+                    if self.hierarchy.groups.contains_key(&id) {
+                        groups.push(id);
+                    } else {
+                        ids.insert(id);
+                    }
+                }
+            }
+        }
+        for shape in &self.shapes {
+            if ids.contains(&shape.id) && shape.layer.editable() && !shape.kind.is_asset() {
+                targets.insert(shape.id);
+            }
+        }
+        targets
+    }
+
     /// Expand groups, but not boards: moving a board already moves its contents.
     pub(super) fn operation_ids(&self) -> BTreeSet<usize> {
         let all = self.descendants(&self.selection_ids());

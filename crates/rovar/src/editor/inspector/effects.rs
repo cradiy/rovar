@@ -147,13 +147,16 @@ impl Workspace {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        if let Some(c) = &self.inspector.batch_stroke {
+            c.popover.update(cx, |p, cx| p.close(window, cx));
+        }
         for row in &self.inspector.effects.rows {
             row.popover.update(cx, |p, cx| p.close(window, cx));
         }
     }
 
     pub(in crate::editor) fn effect_number(&self, index: usize, field: usize) -> Option<f32> {
-        let shadows = self.common_effects()?;
+        let shadows = self.common_effects();
         let effect = shadows.get(index)?;
         if matches!(effect, Effect::Glow(_)) {
             return field_values(effect)
@@ -245,25 +248,36 @@ impl Workspace {
         self.apply_effect_field(index, field, cx);
     }
     fn effect_targets(&self) -> BTreeSet<usize> {
-        self.selection_ids()
-            .into_iter()
-            .filter(|id| {
-                !self.hierarchy.groups.contains_key(id)
-                    && !self
-                        .shapes
-                        .iter()
-                        .any(|s| s.id == *id && s.kind.is_playable())
-            })
-            .collect()
+        self.appearance_targets()
     }
 
-    fn common_effects(&self) -> Option<Vec<Effect>> {
-        let ids = self.effect_targets();
-        let mut values = ids
-            .iter()
-            .map(|id| self.hierarchy.effects.get(id).cloned().unwrap_or_default());
-        let first = values.next().unwrap_or_default();
-        values.all(|value| value == first).then_some(first)
+    fn common_effects(&self) -> Vec<Effect> {
+        self.shared_effects(&self.effect_targets()).to_vec()
+    }
+
+    // Appended effects stay editable even when earlier stacks differ.
+    fn shared_effects(&self, ids: &BTreeSet<usize>) -> &[Effect] {
+        let mut values = ids.iter().map(|id| {
+            self.hierarchy
+                .effects
+                .get(id)
+                .map(Vec::as_slice)
+                .unwrap_or_default()
+        });
+        let mut shared = values.next().unwrap_or_default();
+        for value in values {
+            let len = shared
+                .iter()
+                .rev()
+                .zip(value.iter().rev())
+                .take_while(|(a, b)| a == b)
+                .count();
+            shared = &shared[shared.len() - len..];
+            if shared.is_empty() {
+                break;
+            }
+        }
+        shared
     }
 
     pub(in crate::editor) fn effect_padding(&self, id: usize) -> f32 {
@@ -302,17 +316,18 @@ impl Workspace {
 
     fn edit_effects(
         &mut self,
+        index: usize,
         group: Option<Group>,
-        edit: impl Fn(&mut Vec<Effect>),
+        edit: impl Fn(&mut Vec<Effect>, usize),
         cx: &mut Context<Self>,
     ) {
+        let ids = self.effect_targets();
+        let shared = self.shared_effects(&ids).len();
         let before = self.snapshot_hierarchy();
-        for id in self.effect_targets() {
-            if !self.layer_editable(id) {
-                continue;
-            }
+        for id in ids {
             let shadows = self.hierarchy.effects.entry(id).or_default();
-            edit(shadows);
+            let position = shadows.len() - shared + index;
+            edit(shadows, position);
             if shadows.is_empty() {
                 self.hierarchy.effects.remove(&id);
             }
@@ -336,7 +351,7 @@ impl Workspace {
             return;
         };
         let value = row.inputs[field].read(cx).value().to_string();
-        let Some(mut effect) = self.common_effects().and_then(|s| s.get(index).cloned()) else {
+        let Some(mut effect) = self.common_effects().get(index).cloned() else {
             return;
         };
         if row.kind != Kind::of(&effect) {
@@ -401,8 +416,9 @@ impl Workspace {
             }
         }
         self.edit_effects(
+            index,
             None,
-            |shadows| {
+            |shadows, index| {
                 if let Some(s) = shadows.get_mut(index) {
                     *s = effect.clone();
                 }
@@ -413,7 +429,7 @@ impl Workspace {
     }
 
     fn refresh_effect_fields(&mut self, cx: &mut Context<Self>) {
-        let shadows = self.common_effects().unwrap_or_default();
+        let shadows = self.common_effects();
         for (row, effect) in self.inspector.effects.rows.iter_mut().zip(shadows) {
             if let Some(color) = effect_color(&effect)
                 && row.color != color
@@ -438,7 +454,8 @@ impl Workspace {
         cx: &mut Context<Self>,
     ) {
         let target = (self.pages.active.clone(), self.effect_targets());
-        let shadows = self.common_effects().unwrap_or_default();
+        self.sync_batch_stroke(&target.1, window, cx);
+        let shadows = self.shared_effects(&target.1).to_vec();
         let changed = self.inspector.effects.target != target
             || self.inspector.effects.rows.len() != shadows.len()
             || self
@@ -493,8 +510,9 @@ impl Workspace {
                         }
                         let ids = this.effect_targets().into_iter().collect();
                         this.edit_effects(
+                            index,
                             Some(Group::Effect(ids, index, 4)),
-                            |shadows| {
+                            |shadows, index| {
                                 if let Some(effect) = shadows.get_mut(index)
                                     && Kind::of(effect) == kind
                                     && let Some(target) = effect_color_mut(effect)
@@ -531,10 +549,16 @@ impl Workspace {
     }
 
     pub(in crate::editor) fn effect_controls(&self, cx: &mut Context<Self>) -> Div {
-        if self.effect_targets().is_empty() {
+        let ids = &self.inspector.effects.target.1;
+        if ids.is_empty() {
             return div();
         }
-        let shadows = self.common_effects();
+        let shadows = self.shared_effects(ids);
+        let max_len = ids
+            .iter()
+            .filter_map(|id| self.hierarchy.effects.get(id).map(Vec::len))
+            .max()
+            .unwrap_or_default();
         section_body()
             .gap(px(6.))
             .child(
@@ -549,13 +573,14 @@ impl Workspace {
                             .child(t("effects")),
                     )
                     .child(button("shadow-add", GpuiIcons::LucidePlus).when(
-                        shadows.as_ref().is_some_and(|s| s.len() < MAX_EFFECTS),
+                        max_len < MAX_EFFECTS,
                         |el| {
                             el.on_click(cx.listener(|this, _, _, cx| {
-                                let index = this.common_effects().unwrap_or_default().len();
+                                let index = this.common_effects().len();
                                 this.edit_effects(
+                                    index,
                                     None,
-                                    |s| {
+                                    |s, _| {
                                         if s.len() < MAX_EFFECTS {
                                             s.push(Effect::default());
                                         }
@@ -567,7 +592,7 @@ impl Workspace {
                         },
                     )),
             )
-            .when(shadows.is_none(), |el| {
+            .when(max_len > shadows.len(), |el| {
                 el.child(
                     div()
                         .text_size(px(12.))
@@ -577,7 +602,6 @@ impl Workspace {
             })
             .children(
                 shadows
-                    .unwrap_or_default()
                     .iter()
                     .enumerate()
                     .map(|(index, effect)| self.effect_row(index, effect, cx)),
@@ -670,8 +694,9 @@ impl Workspace {
                 )
                 .on_click(cx.listener(move |this, _, _, cx| {
                     this.edit_effects(
+                        index,
                         None,
-                        |s| {
+                        |s, index| {
                             if let Some(s) = s.get_mut(index) {
                                 s.toggle();
                             }
@@ -684,8 +709,9 @@ impl Workspace {
                 button(format!("shadow-remove-{index}"), GpuiIcons::LucideMinus).on_click(
                     cx.listener(move |this, _, _, cx| {
                         this.edit_effects(
+                            index,
                             None,
-                            |s| {
+                            |s, index| {
                                 if index < s.len() {
                                     s.remove(index);
                                 }
@@ -704,7 +730,6 @@ impl Workspace {
         cx: &mut Context<Self>,
     ) -> impl IntoElement + use<> {
         let row = &self.inspector.effects.rows[index];
-        let picker = row.picker.clone();
         div()
             .id("effect-fields")
             .debug_selector(move || format!("effect-details-{index}"))
@@ -752,36 +777,13 @@ impl Workspace {
                         .flex()
                         .items_center()
                         .gap(px(6.))
-                        .child(
-                            Popover::new(&row.popover)
-                                .placement(PopoverPlacement::LeftStart)
-                                .gap(px(20.))
-                                .p_0()
-                                .border_0()
-                                .bg(Color::Transparent.color())
-                                .trigger(
-                                    div()
-                                        .id(format!("shadow-color-{index}"))
-                                        .debug_selector(move || format!("shadow-color-{index}"))
-                                        .size(px(28.))
-                                        .rounded(px(5.))
-                                        .border_1()
-                                        .border_color(BORDER.color())
-                                        .bg(color)
-                                        .cursor_pointer(),
-                                )
-                                .content(move |_, _| {
-                                    layers::glass_surface()
-                                        .w(px(256.))
-                                        .p(px(14.))
-                                        .rounded(px(12.))
-                                        .border_1()
-                                        .border_color(BORDER.color())
-                                        .shadow_lg()
-                                        .text_color(TEXT.color())
-                                        .child(inspector_color_picker(&picker))
-                                }),
-                        )
+                        .child(color_swatch(
+                            format!("shadow-color-{index}"),
+                            color,
+                            &row.popover,
+                            &row.picker,
+                            28.,
+                        ))
                         .child(self.shadow_input(index, 4, "#", cx))
                         .child(self.shadow_input(index, 5, "%", cx)),
                 )
@@ -795,9 +797,9 @@ impl Workspace {
         cx: &mut Context<Self>,
     ) -> impl IntoElement + use<> {
         let weak = cx.entity().downgrade();
-        let target = (self.pages.active.clone(), self.effect_targets());
+        let target = self.inspector.effects.target.clone();
         let current = Kind::of(effect);
-        let enabled = target.1.iter().any(|id| self.layer_editable(*id));
+        let enabled = !target.1.is_empty();
         let blur_supported = target
             .1
             .iter()
@@ -858,9 +860,7 @@ impl Workspace {
                             move |_, cx| {
                                 let _ = weak.update(cx, |this, cx| {
                                     if target != (this.pages.active.clone(), this.effect_targets())
-                                        || this
-                                            .common_effects()
-                                            .and_then(|s| s.get(index).map(Kind::of))
+                                        || this.common_effects().get(index).map(Kind::of)
                                             != Some(current)
                                     {
                                         return;
@@ -869,8 +869,9 @@ impl Workspace {
                                         return;
                                     }
                                     this.edit_effects(
+                                        index,
                                         None,
-                                        |shadows| {
+                                        |shadows, index| {
                                             if let Some(shadow) = shadows.get_mut(index) {
                                                 *shadow = kind.convert(shadow);
                                             }
@@ -950,7 +951,45 @@ impl Workspace {
     }
 }
 
-fn button(id: impl Into<gpui::SharedString>, glyph: GpuiIcons) -> gpui::Stateful<Div> {
+pub(super) fn color_swatch(
+    id: String,
+    color: gpui::Rgba,
+    popover: &Entity<PopoverState>,
+    picker: &Entity<ColorPickerState>,
+    size: f32,
+) -> impl IntoElement + use<> {
+    let picker = picker.clone();
+    Popover::new(popover)
+        .placement(PopoverPlacement::LeftStart)
+        .gap(px(20.))
+        .p_0()
+        .border_0()
+        .bg(Color::Transparent.color())
+        .trigger(
+            div()
+                .id(id.clone())
+                .debug_selector(move || id.clone())
+                .size(px(size))
+                .rounded(px(5.))
+                .border_1()
+                .border_color(BORDER.color())
+                .bg(color)
+                .cursor_pointer(),
+        )
+        .content(move |_, _| {
+            layers::glass_surface()
+                .w(px(256.))
+                .p(px(14.))
+                .rounded(px(12.))
+                .border_1()
+                .border_color(BORDER.color())
+                .shadow_lg()
+                .text_color(TEXT.color())
+                .child(inspector_color_picker(&picker))
+        })
+}
+
+pub(super) fn button(id: impl Into<gpui::SharedString>, glyph: GpuiIcons) -> gpui::Stateful<Div> {
     let id = id.into();
     div()
         .id(id.clone())

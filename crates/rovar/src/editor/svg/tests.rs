@@ -41,6 +41,106 @@ fn svg_import_creates_editable_group_preserves_transforms_and_undo(cx: &mut Test
         .simulate_path_prompt_response(|_| Some(vec![path.clone()]));
     draw(&mut visual);
     click(&mut visual, "svg-import-convert");
+    visual.simulate_resize(size(px(1280.), px(1600.)));
+    let original = handle
+        .update(&mut visual.cx, |w, _, _| {
+            let curve = w.shapes.iter_mut().find(|s| s.name == "curve").unwrap();
+            let original = curve.stroke.clone();
+            curve.stroke.enabled = true;
+            curve.stroke.color = gpui::rgb(0x0000ff);
+            w.hierarchy
+                .effects
+                .insert(curve.id, vec![Default::default()]);
+            original
+        })
+        .unwrap();
+    click(&mut visual, "batch-stroke-add");
+    click(&mut visual, "batch-stroke-width");
+    visual.simulate_keystrokes("secondary-a");
+    visual.simulate_input("12");
+    draw(&mut visual);
+    handle
+        .update(&mut visual.cx, |w, _, _| {
+            assert_eq!(w.batch_stroke_width(), Some(12.));
+        })
+        .unwrap();
+    let start = visual.debug_bounds("batch-stroke-drag").unwrap().center();
+    let end = start + point(px(8.), px(0.));
+    visual.simulate_mouse_down(start, MouseButton::Left, Default::default());
+    visual.simulate_mouse_move(end, MouseButton::Left, Default::default());
+    visual.simulate_keystrokes("escape");
+    visual.simulate_mouse_up(end, MouseButton::Left, Default::default());
+    draw(&mut visual);
+    handle
+        .update(&mut visual.cx, |w, _, _| {
+            assert_eq!(w.batch_stroke_width(), Some(12.));
+        })
+        .unwrap();
+    visual.simulate_mouse_down(start, MouseButton::Left, Default::default());
+    visual.simulate_mouse_move(
+        start + point(px(4.), px(0.)),
+        MouseButton::Left,
+        Default::default(),
+    );
+    visual.simulate_mouse_move(end, MouseButton::Left, Default::default());
+    visual.simulate_mouse_up(end, MouseButton::Left, Default::default());
+    draw(&mut visual);
+    handle
+        .update(&mut visual.cx, |w, window, cx| {
+            let curve = w.shapes.iter().find(|s| s.name == "curve").unwrap();
+            let rect = w.shapes.iter().find(|s| s.name == "box").unwrap();
+            assert!(rect.stroke.enabled);
+            assert_eq!(rect.stroke.width, 20.);
+            assert_eq!(curve.stroke_layers, std::slice::from_ref(&rect.stroke));
+            assert_eq!(curve.stroke.color, gpui::rgb(0x0000ff));
+            w.undo_redo(false, window, cx);
+            assert_eq!(w.batch_stroke_width(), Some(12.));
+            w.undo_redo(false, window, cx);
+            assert_eq!(w.batch_stroke_width(), Some(1.));
+        })
+        .unwrap();
+    click(&mut visual, "shadow-add");
+    click(&mut visual, "shadow-toggle-0");
+    handle
+        .update(&mut visual.cx, |w, window, cx| {
+            let curve = w.shapes.iter().find(|s| s.name == "curve").unwrap().id;
+            let rect = w.shapes.iter().find(|s| s.name == "box").unwrap().id;
+            assert!(w.hierarchy.effects[&curve][0].enabled());
+            assert!(!w.hierarchy.effects[&curve][1].enabled());
+            assert_eq!(
+                w.hierarchy.effects[&curve][1],
+                w.hierarchy.effects[&rect][0]
+            );
+            w.undo_redo(false, window, cx);
+            w.undo_redo(false, window, cx);
+            assert_eq!(w.hierarchy.effects.remove(&curve).unwrap().len(), 1);
+            assert!(!w.hierarchy.effects.contains_key(&rect));
+            let selection = w.selection_ids();
+            w.undo_redo(false, window, cx);
+            assert_eq!(w.selection_ids(), selection);
+            w.undo_redo(true, window, cx);
+            assert_eq!(w.selection_ids(), selection);
+            assert!(
+                w.shapes
+                    .iter()
+                    .find(|s| s.id == rect)
+                    .unwrap()
+                    .stroke
+                    .enabled
+            );
+            w.undo_redo(false, window, cx);
+            assert!(w.shapes.iter().all(|s| s.stroke_layers.is_empty()));
+            w.shapes.iter_mut().find(|s| s.id == curve).unwrap().stroke = original;
+            assert!(
+                !w.shapes
+                    .iter()
+                    .find(|s| s.id == rect)
+                    .unwrap()
+                    .stroke
+                    .enabled
+            );
+        })
+        .unwrap();
     handle
         .update(&mut visual.cx, |w, window, cx| {
             assert!(w.svg.error.is_none(), "{:?}", w.svg.error);

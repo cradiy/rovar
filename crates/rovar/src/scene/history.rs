@@ -1,7 +1,7 @@
 use crate::{
     scene::artboard::{Artboard, Rect},
     scene::property::{Property, TextProperty},
-    scene::shape::Shape,
+    scene::shape::{Shape, Stroke},
     scene::text::Snapshot,
 };
 use std::{cell::RefCell, ops::Range, rc::Rc};
@@ -59,6 +59,10 @@ pub(crate) struct PaintTarget {
 /// No entities are retained, so deleted objects do not retain UI subscriptions.
 #[derive(Clone)]
 pub(crate) enum Change {
+    Strokes {
+        values: std::collections::BTreeMap<usize, (Stroke, Vec<Stroke>)>,
+        selection: std::collections::BTreeSet<usize>,
+    },
     PaintTarget {
         before: PaintTarget,
         after: PaintTarget,
@@ -105,6 +109,7 @@ pub(crate) enum Change {
 
 #[derive(Clone, PartialEq, Eq)]
 pub(crate) enum Group {
+    StrokeColor(Vec<usize>),
     PrototypeColor(usize, super::presentation::Trigger),
     Effect(Vec<usize>, usize, usize),
     ExportSuffix(Vec<usize>, usize),
