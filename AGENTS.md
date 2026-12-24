@@ -6,6 +6,11 @@ These rules apply throughout the repository.
 
 - Write all AI-facing instructions, including `AGENTS.md` and other agent guidance files, in English.
 
+## Numeric Controls
+
+- All editable numeric properties must support both direct text entry and horizontal drag adjustment on the field label or leading icon. Show a horizontal resize cursor and update the value and canvas live.
+- Follow the existing inspector's step sizes, limits, and Shift multiplier. Treat each drag as one undo step. Escape must restore the original value, and a click without dragging must leave it unchanged.
+
 ## Documentation
 
 - Use README files to introduce the project, its main capabilities, and basic usage. Do not turn them into development logs, change journals, or lists of implementation details.

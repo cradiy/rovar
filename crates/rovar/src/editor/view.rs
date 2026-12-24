@@ -180,6 +180,7 @@ impl Render for Workspace {
                             | GestureKind::GradientSeam { style: false, .. }
                             | GestureKind::LayoutProperty { .. }
                             | GestureKind::EffectProperty { .. }
+                            | GestureKind::BatchStrokeWidth { .. }
                             | GestureKind::Panel { .. }
                             | GestureKind::MultiProperty { .. }
                     )

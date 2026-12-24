@@ -163,6 +163,13 @@ impl Workspace {
                     self.finish_multi_property(cx);
                     None
                 }
+                GestureKind::BatchStrokeWidth { original } => {
+                    let changed = self
+                        .batch_stroke_width()
+                        .is_some_and(|width| width != original);
+                    self.finish_property_scrub(changed, cx);
+                    None
+                }
                 GestureKind::Property { index, original } => {
                     let changed = self
                         .field_value(index, cx)
@@ -458,6 +465,7 @@ impl Workspace {
                 | Change::Shape { id, .. }
                 | Change::TextRect { id, .. } => Some(*id),
                 Change::Hierarchy { .. }
+                | Change::Strokes { .. }
                 | Change::NodeSelection { .. }
                 | Change::PaintTarget { .. }
                 | Change::Pages { .. } => None,
@@ -484,6 +492,19 @@ impl Workspace {
         for change in changes.into_iter().rev() {
             match change {
                 Change::Pages { .. } => unreachable!("page operations are replayed atomically"),
+                Change::Strokes {
+                    mut values,
+                    selection,
+                } => {
+                    for shape in &mut self.shapes {
+                        if let Some((stroke, layers)) = values.get_mut(&shape.id) {
+                            std::mem::swap(stroke, &mut shape.stroke);
+                            std::mem::swap(layers, &mut shape.stroke_layers);
+                        }
+                    }
+                    restored_selection = Some(selection.clone());
+                    inverse.push(Change::Strokes { values, selection });
+                }
                 Change::PaintTarget { before, after } => {
                     inverse.push(Change::PaintTarget {
                         before: after,

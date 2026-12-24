@@ -1,6 +1,7 @@
 //! Property controls, bindings, and paint editors for the current selection.
 
 use crate::ui::theme::Color;
+mod batch_stroke;
 mod bindings;
 pub(super) mod composition;
 mod effects;

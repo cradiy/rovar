@@ -52,6 +52,9 @@ pub(super) enum GestureKind {
         index: usize,
         original: f32,
     },
+    BatchStrokeWidth {
+        original: f32,
+    },
     EffectProperty {
         index: usize,
         field: usize,
@@ -147,6 +150,7 @@ impl Workspace {
             GestureKind::Panel { .. }
             | GestureKind::Property { .. }
             | GestureKind::LayoutProperty { .. }
+            | GestureKind::BatchStrokeWidth { .. }
             | GestureKind::EffectProperty { .. }
             | GestureKind::ColorStyleProperty { .. }
             | GestureKind::ColorStyleStop { .. }
@@ -312,6 +316,9 @@ impl Workspace {
             GestureKind::LayoutProperty { index, original } => {
                 self.scrub_layout_number(index, original, delta.x, shift, cx)
             }
+            GestureKind::BatchStrokeWidth { original } => {
+                self.scrub_batch_stroke_width(original, delta.x, shift, cx)
+            }
             GestureKind::EffectProperty {
                 index,
                 field,
@@ -459,7 +466,9 @@ impl Workspace {
                 GestureKind::FillGradientStop { .. } => self.finish_property_scrub(false, cx),
                 GestureKind::PointGradient { .. } => self.finish_property_scrub(false, cx),
                 GestureKind::LayoutProperty { .. } => self.finish_layout_scrub(false, cx),
-                GestureKind::EffectProperty { .. } => self.finish_property_scrub(false, cx),
+                GestureKind::BatchStrokeWidth { .. } | GestureKind::EffectProperty { .. } => {
+                    self.finish_property_scrub(false, cx)
+                }
                 GestureKind::ColorStyleProperty { angle, original } => {
                     self.set_style_number(angle, original, cx);
                 }

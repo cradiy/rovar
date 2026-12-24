@@ -128,6 +128,14 @@ impl Workspace {
         for change in changes {
             match change {
                 Change::Hierarchy { value, .. } => self.hierarchy = value,
+                Change::Strokes { mut values, .. } => {
+                    for shape in &mut self.shapes {
+                        if let Some((stroke, layers)) = values.remove(&shape.id) {
+                            shape.stroke = stroke;
+                            shape.stroke_layers = layers;
+                        }
+                    }
+                }
                 Change::Layer { id, value } => {
                     if let Some(layer) = self.layer_state_mut(id) {
                         *layer = value;
