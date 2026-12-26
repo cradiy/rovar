@@ -96,7 +96,7 @@ impl Workspace {
     }
     pub(super) fn change_text_color(
         &mut self,
-        color: gpui::Rgba,
+        color: rovar_core::paint::Rgba,
         alpha_only: bool,
         cx: &mut Context<Self>,
     ) {

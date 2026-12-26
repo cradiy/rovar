@@ -9,7 +9,7 @@ pub(super) struct GradientPopupLayout {
     list_height: Pixels,
     anchor_height: Pixels,
     viewport: gpui::Size<Pixels>,
-    kind: gpui::GradientKind,
+    kind: rovar_core::paint::GradientKind,
 }
 
 impl Workspace {
@@ -83,10 +83,10 @@ impl Workspace {
     }
     fn gradient_kind_control(
         &self,
-        selected: gpui::GradientKind,
+        selected: rovar_core::paint::GradientKind,
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
-        use gpui::GradientKind;
+        use rovar_core::paint::GradientKind;
         use uic::components::dropdown::dropdown;
         let choices = [
             (
@@ -351,13 +351,16 @@ impl Workspace {
                         .items_center()
                         .gap(px(6.))
                         .child(self.gradient_kind_control(gradient.kind, cx))
-                        .when(gradient.kind != gpui::GradientKind::Radial, |el| {
-                            el.child(div().w(px(74.)).child(self.paint_input_field(
-                                if text_selected && !action { 12 } else { 7 },
-                                t("angle"),
-                                cx,
-                            )))
-                        })
+                        .when(
+                            gradient.kind != rovar_core::paint::GradientKind::Radial,
+                            |el| {
+                                el.child(div().w(px(74.)).child(self.paint_input_field(
+                                    if text_selected && !action { 12 } else { 7 },
+                                    t("angle"),
+                                    cx,
+                                )))
+                            },
+                        )
                         .child(
                             icon_button(
                                 "gradient-reverse",
@@ -371,35 +374,39 @@ impl Workspace {
                                 cx.notify();
                             })),
                         )
-                        .when(gradient.kind != gpui::GradientKind::Radial, |el| {
-                            el.child(
-                                icon_button(
-                                    "gradient-rotate",
-                                    t("rotate-quarter"),
-                                    GpuiIcons::LucideRotateCw,
-                                    false,
+                        .when(
+                            gradient.kind != rovar_core::paint::GradientKind::Radial,
+                            |el| {
+                                el.child(
+                                    icon_button(
+                                        "gradient-rotate",
+                                        t("rotate-quarter"),
+                                        GpuiIcons::LucideRotateCw,
+                                        false,
+                                    )
+                                    .on_click(cx.listener(
+                                        |this, _, _, cx| {
+                                            this.mutate_gradient(
+                                                |g| g.angle = (g.angle + 90.).rem_euclid(360.),
+                                                cx,
+                                            );
+                                            this.sync_fields(cx);
+                                            cx.notify();
+                                        },
+                                    )),
                                 )
-                                .on_click(cx.listener(
-                                    |this, _, _, cx| {
-                                        this.mutate_gradient(
-                                            |g| g.angle = (g.angle + 90.).rem_euclid(360.),
-                                            cx,
-                                        );
-                                        this.sync_fields(cx);
-                                        cx.notify();
-                                    },
-                                )),
-                            )
-                        }),
+                            },
+                        ),
                 )
                 .child(
                     div()
                         .flex()
                         .child(self.gradient_track(false, &gradient, cx)),
                 )
-                .when(gradient.kind == gpui::GradientKind::Angular, |el| {
-                    el.child(self.gradient_seam_control(false, cx))
-                })
+                .when(
+                    gradient.kind == rovar_core::paint::GradientKind::Angular,
+                    |el| el.child(self.gradient_seam_control(false, cx)),
+                )
                 .child(
                     div()
                         .flex()
@@ -524,11 +531,11 @@ impl Workspace {
                                                                     Color::Checker.color(),
                                                                     4.,
                                                                 ))
-                                                                .child(
-                                                                    div()
-                                                                        .size_full()
-                                                                        .bg(stop.color),
-                                                                ),
+                                                                .child(div().size_full().bg(
+                                                                    crate::scene::paint::color(
+                                                                        stop.color,
+                                                                    ),
+                                                                )),
                                                         ),
                                                 ),
                                             )
@@ -632,11 +639,13 @@ impl Workspace {
             })
             .unwrap_or_else(|| {
                 viewport.height
-                    - px(if gradient.kind == gpui::GradientKind::Angular {
-                        520.
-                    } else {
-                        482.
-                    })
+                    - px(
+                        if gradient.kind == rovar_core::paint::GradientKind::Angular {
+                            520.
+                        } else {
+                            482.
+                        },
+                    )
             });
         px(gradient.stops().len() as f32 * 42. - 4.).min(capacity.max(px(38.)))
     }

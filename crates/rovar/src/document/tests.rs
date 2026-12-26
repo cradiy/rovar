@@ -76,7 +76,7 @@ fn reordering_pages_updates_the_preview_and_preserves_unchanged_blocks(
     second.id = uuid::Uuid::new_v4().to_string();
     second.name = "Details".into();
     second.shapes[0].rect.x += 300.;
-    second.shapes[0].color = gpui::rgb(0x3366ff);
+    second.shapes[0].color = rovar_core::paint::rgb(0x3366ff);
     let key = format!("page/{}/shape/1", second.id);
     document.pages.push(second);
     let first = serde_json::to_vec(&document).unwrap();
@@ -148,13 +148,13 @@ fn fixture() -> Document {
             height: 120.,
         },
     );
-    shape.color = gpui::Rgba {
+    shape.color = rovar_core::paint::Rgba {
         r: 0.12345,
         g: 0.56789,
         b: 0.98765,
         a: 0.42123,
     };
-    shape.gradient.kind = gpui::GradientKind::Diamond;
+    shape.gradient.kind = rovar_core::paint::GradientKind::Diamond;
     shape.fill_mode = FillMode::Linear;
     Document::single(crate::document::Page {
         name: "Page 1".into(),
@@ -389,7 +389,7 @@ fn component_baselines_allow_consecutive_saves_with_fractional_geometry(
     let mut document = fixture();
     document.pages[0].shapes[0].rect.x = 687.28;
     document.pages[0].shapes[0].rect.y = 339.17;
-    document.pages[0].shapes[0].color = gpui::rgb(0xd9d9d9);
+    document.pages[0].shapes[0].color = rovar_core::paint::rgb(0xd9d9d9);
     let id = uuid::Uuid::new_v4().to_string();
     let template = crate::scene::components::extract(&document.pages[0], 1).unwrap();
     document.pages[0].hierarchy.components.insert(

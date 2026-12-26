@@ -519,7 +519,10 @@ fn property_paint_reuses_inspector_and_preserves_canvas_color(cx: &mut TestAppCo
         .update(&mut visual.cx, |w, _, cx| {
             let paint = w.action_paint().unwrap();
             assert_eq!(paint.mode, FillMode::Linear);
-            assert_eq!(paint.gradient.kind, gpui::GradientKind::Angular);
+            assert_eq!(
+                paint.gradient.kind,
+                rovar_core::paint::GradientKind::Angular
+            );
             assert_eq!(paint.gradient.stops().len(), 3);
             let property = w.inspector_action().unwrap().2.clone();
             let mut playback = w.snapshot_page(cx).0;
@@ -576,7 +579,7 @@ fn action_image_crop_and_archive_keep_assets_without_editing_the_target(cx: &mut
                 Some(Action::SetProperty {
                     target,
                     property: Property::Fill(Paint::new(
-                        rgb(0xffffff),
+                        rovar_core::paint::rgb(0xffffff),
                         FillMode::Image,
                         Default::default(),
                         crate::scene::image_fill::ImageFill {
@@ -2642,7 +2645,7 @@ fn navigation_merge_aligns_handles_before_merging(cx: &mut TestAppContext) {
             base.pages[0].hierarchy.start = None;
             base.pages[0].hierarchy.interactions.clear();
             let mut local = base.clone();
-            local.pages[0].shapes[0].color = rgb(0x00ff00);
+            local.pages[0].shapes[0].color = rovar_core::paint::rgb(0x00ff00);
             let mut remote = base.clone();
             let page = &mut remote.pages[0];
             for board in &mut page.boards {
@@ -2679,7 +2682,7 @@ fn navigation_merge_aligns_handles_before_merging(cx: &mut TestAppContext) {
                 page.hierarchy.interactions[&button].click.clone().unwrap(),
                 Action::Navigate { target: second }
             );
-            assert_eq!(page.shapes[0].color, rgb(0x00ff00));
+            assert_eq!(page.shapes[0].color, rovar_core::paint::rgb(0x00ff00));
         })
         .unwrap();
 }

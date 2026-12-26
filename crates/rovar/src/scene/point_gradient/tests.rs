@@ -1,4 +1,7 @@
 use super::*;
+#[cfg(not(target_family = "wasm"))]
+use crate::scene::paint::PointPaint;
+use rovar_core::{geometry::point, paint::rgb};
 
 #[test]
 fn transparent_sources_do_not_add_dark_fringes_and_small_radii_remain_finite() {
@@ -8,14 +11,17 @@ fn transparent_sources_do_not_add_dark_fringes_and_small_radii_remain_finite() {
         p.radius = 0.01;
     }
     for p in &mut gradient.points[1..] {
-        p.color = gpui::rgba(0);
+        p.color = rovar_core::paint::rgba(0);
     }
     let c = gradient.sample(point(0.15, 0.2), 200., 100.);
     assert_eq!(c, rgb(0xff0000));
     let c = gradient.sample(point(0.5, 0.5), 200., 100.);
     assert!([c.r, c.g, c.b, c.a].into_iter().all(f32::is_finite));
     gradient.points[0].color.a = 0.;
-    assert_eq!(gradient.sample(point(0.5, 0.5), 200., 100.), gpui::rgba(0));
+    assert_eq!(
+        gradient.sample(point(0.5, 0.5), 200., 100.),
+        rovar_core::paint::rgba(0)
+    );
 }
 
 #[cfg(not(target_family = "wasm"))]
@@ -29,7 +35,7 @@ fn gpu_point_gradient_matches_export_reference_across_zoom_and_alpha() {
             gpui_wgpu::WgpuOffscreenRenderer::new(size(DevicePixels(width), DevicePixels(height)))
                 .unwrap();
         let bounds = Bounds::new(
-            point(ScaledPixels(0.), ScaledPixels(0.)),
+            gpui::point(ScaledPixels(0.), ScaledPixels(0.)),
             size(ScaledPixels(width as f32), ScaledPixels(height as f32)),
         );
         let mut gradient = PointGradient::default();
@@ -69,7 +75,7 @@ fn gpu_point_gradient_matches_export_reference_across_zoom_and_alpha() {
             reference.insert_primitive(Quad {
                 bounds,
                 content_mask: ContentMask { bounds },
-                background: c.into(),
+                background: crate::scene::paint::color(c).into(),
                 ..Default::default()
             });
             reference.finish();

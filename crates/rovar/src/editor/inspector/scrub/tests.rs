@@ -25,7 +25,7 @@ fn solid_paint_opacity_stays_in_sync_before_and_after_opening_the_picker(cx: &mu
         .update(&mut visual.cx, |w, _, cx| {
             w.edit_shape(|s| {
                 s.stroke.enabled = true;
-                s.stroke.color = rgb(0x1fa786).opacity(0.62);
+                s.stroke.color = rovar_core::paint::rgb(0x1fa786).opacity(0.62);
                 s.stroke_layers.push(crate::scene::shape::Stroke {
                     enabled: true,
                     opacity: 0.17,

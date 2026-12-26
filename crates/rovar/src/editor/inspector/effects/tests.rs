@@ -201,7 +201,7 @@ fn shadow_controls_preserve_undo_storage_clipboard_and_component_updates(cx: &mu
             assert_eq!(shadows[0].shadow().unwrap().blur, 16.);
             assert_eq!(
                 shadows[0].shadow().unwrap().color,
-                gpui::Rgba {
+                rovar_core::paint::Rgba {
                     r: 1.,
                     g: 0.,
                     b: 0.,
@@ -275,7 +275,7 @@ fn shadow_exports_preserve_silhouettes_stack_order_and_expanded_bounds(cx: &mut 
                     height: 40.,
                 },
             );
-            shape.color = rgb(0xffffff);
+            shape.color = rovar_core::paint::rgb(0xffffff);
             this.shapes.push(shape);
             this.next_id = 2;
             this.select_shape(1, cx);
@@ -287,7 +287,7 @@ fn shadow_exports_preserve_silhouettes_stack_order_and_expanded_bounds(cx: &mut 
                         y: 0.,
                         blur: 0.,
                         spread: 0.,
-                        color: rgb(0xff0000),
+                        color: rovar_core::paint::rgb(0xff0000),
                         ..Default::default()
                     }),
                     Effect::Shadow(Shadow {
@@ -295,7 +295,7 @@ fn shadow_exports_preserve_silhouettes_stack_order_and_expanded_bounds(cx: &mut 
                         y: 0.,
                         blur: 0.,
                         spread: 0.,
-                        color: rgb(0x0000ff),
+                        color: rovar_core::paint::rgb(0x0000ff),
                         ..Default::default()
                     }),
                     Effect::Shadow(Shadow {
@@ -304,7 +304,7 @@ fn shadow_exports_preserve_silhouettes_stack_order_and_expanded_bounds(cx: &mut 
                         y: 0.,
                         blur: 0.,
                         spread: 0.,
-                        color: rgb(0x00ff00),
+                        color: rovar_core::paint::rgb(0x00ff00),
                         ..Default::default()
                     }),
                 ],
@@ -384,7 +384,7 @@ fn inner_shadow_exports_clip_to_the_contour_and_keep_signed_spread(cx: &mut Test
                 height: 40.,
             };
             let mut shape = Shape::new(1, None, ShapeKind::Ellipse, rect);
-            shape.color = rgb(0xffffff);
+            shape.color = rovar_core::paint::rgb(0xffffff);
             this.shapes.push(shape);
             this.next_id = 2;
             this.select_shape(1, cx);
@@ -394,7 +394,7 @@ fn inner_shadow_exports_clip_to_the_contour_and_keep_signed_spread(cx: &mut Test
                 y: 0.,
                 blur: 0.,
                 spread: 0.,
-                color: rgb(0xff0000),
+                color: rovar_core::paint::rgb(0xff0000),
                 ..Default::default()
             };
             this.hierarchy.effects.insert(
@@ -402,7 +402,7 @@ fn inner_shadow_exports_clip_to_the_contour_and_keep_signed_spread(cx: &mut Test
                 vec![
                     Effect::Shadow(inner.clone()),
                     Effect::Shadow(Shadow {
-                        color: rgb(0x0000ff),
+                        color: rovar_core::paint::rgb(0x0000ff),
                         ..inner
                     }),
                 ],
@@ -448,7 +448,7 @@ fn inner_shadow_exports_clip_to_the_contour_and_keep_signed_spread(cx: &mut Test
             this.shapes[0].fill_enabled = false;
             this.shapes[0].stroke.enabled = true;
             this.shapes[0].stroke.width = 8.;
-            this.shapes[0].stroke.color = rgb(0xffffff);
+            this.shapes[0].stroke.color = rovar_core::paint::rgb(0xffffff);
             let png = render(this, window, cx);
             assert_eq!(
                 png.get_pixel(20, 20).0[3],

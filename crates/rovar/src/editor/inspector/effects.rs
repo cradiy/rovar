@@ -23,7 +23,7 @@ pub(in crate::editor) struct Controls {
 
 struct Row {
     kind: Kind,
-    color: gpui::Rgba,
+    color: rovar_core::paint::Rgba,
     inputs: [Entity<TextInput>; 6],
     picker: Entity<ColorPickerState>,
     popover: Entity<PopoverState>,
@@ -125,7 +125,7 @@ fn field_values(effect: &Effect) -> [String; 6] {
     }
 }
 
-fn effect_color(effect: &Effect) -> Option<gpui::Rgba> {
+fn effect_color(effect: &Effect) -> Option<rovar_core::paint::Rgba> {
     match effect {
         Effect::Shadow(s) => Some(s.color),
         Effect::Glow(g) => Some(g.color),
@@ -133,7 +133,7 @@ fn effect_color(effect: &Effect) -> Option<gpui::Rgba> {
     }
 }
 
-fn effect_color_mut(effect: &mut Effect) -> Option<&mut gpui::Rgba> {
+fn effect_color_mut(effect: &mut Effect) -> Option<&mut rovar_core::paint::Rgba> {
     match effect {
         Effect::Shadow(s) => Some(&mut s.color),
         Effect::Glow(g) => Some(&mut g.color),
@@ -373,7 +373,7 @@ impl Workspace {
                     && let Ok(value) = u32::from_str_radix(hex, 16)
                 {
                     let alpha = g.color.a;
-                    g.color = rgb(value);
+                    g.color = rovar_core::paint::rgb(value);
                     g.color.a = alpha;
                 }
             } else if let Ok(value) = value.trim().parse::<f32>()
@@ -435,8 +435,9 @@ impl Workspace {
                 && row.color != color
             {
                 row.color = color;
-                row.picker
-                    .update(cx, |picker, cx| picker.set_value(color, cx));
+                row.picker.update(cx, |picker, cx| {
+                    picker.set_value(crate::scene::paint::color(color), cx)
+                });
             }
             for (input, value) in row.inputs.iter().zip(field_values(&effect)) {
                 input.update(cx, |input, cx| {
@@ -498,13 +499,15 @@ impl Workspace {
                     ));
                     input
                 });
-                let picker = cx.new(|cx| ColorPickerState::new(color, cx));
+                let picker =
+                    cx.new(|cx| ColorPickerState::new(crate::scene::paint::color(color), cx));
                 let picker_target = self.inspector.effects.target.clone();
                 subscriptions.push(cx.subscribe(
                     &picker,
                     move |this, _, event: &ColorPickerEvent, cx| {
                         let (ColorPickerEvent::Preview(color) | ColorPickerEvent::Commit(color)) =
                             *event;
+                        let color = crate::scene::paint::from_color(color);
                         if picker_target != (this.pages.active.clone(), this.effect_targets()) {
                             return;
                         }
@@ -953,7 +956,7 @@ impl Workspace {
 
 pub(super) fn color_swatch(
     id: String,
-    color: gpui::Rgba,
+    color: rovar_core::paint::Rgba,
     popover: &Entity<PopoverState>,
     picker: &Entity<ColorPickerState>,
     size: f32,
@@ -973,7 +976,7 @@ pub(super) fn color_swatch(
                 .rounded(px(5.))
                 .border_1()
                 .border_color(BORDER.color())
-                .bg(color)
+                .bg(crate::scene::paint::color(color))
                 .cursor_pointer(),
         )
         .content(move |_, _| {

@@ -155,7 +155,7 @@ fn layer_blur_export_preserves_color_alpha_bounds_and_shadow_composition(cx: &mu
                 height: 40.,
             };
             let mut shape = Shape::new(1, None, ShapeKind::Rectangle, rect);
-            shape.color = gpui::rgba(0xff000080);
+            shape.color = rovar_core::paint::rgba(0xff000080);
             this.shapes.push(shape);
             this.next_id = 2;
             this.select_shape(1, cx);
@@ -218,7 +218,7 @@ fn layer_blur_export_preserves_color_alpha_bounds_and_shadow_composition(cx: &mu
                     x: 60.,
                     y: 0.,
                     blur: 0.,
-                    color: rgb(0x0000ff),
+                    color: rovar_core::paint::rgb(0x0000ff),
                     ..Default::default()
                 }));
             let (bounds, png) = render(this, window, cx);

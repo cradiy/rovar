@@ -127,7 +127,7 @@ fn prototype_variants_are_independent_and_playback_is_temporary(cx: &mut TestApp
             w.add_variant(window, cx);
             let third = w.selected_component().unwrap().1.component;
             let second_shape = w.shapes.iter_mut().find(|s| s.id == second_master).unwrap();
-            second_shape.color = rgb(0xff3300);
+            second_shape.color = rovar_core::paint::rgb(0xff3300);
             second_shape.rect.width = 160.;
             second_shape.rect.height = 90.;
             w.history.borrow_mut().mark_changed();
@@ -375,7 +375,7 @@ fn variants_switch_preserves_overrides_position_and_undo(cx: &mut TestAppContext
                 .iter_mut()
                 .find(|s| s.id == shape)
                 .unwrap()
-                .color = rgb(0x00ff00);
+                .color = rovar_core::paint::rgb(0x00ff00);
             this.history.borrow_mut().mark_changed();
             this.components.revision = None;
             this.sync_components(window, cx);
@@ -398,7 +398,7 @@ fn variants_switch_preserves_overrides_position_and_undo(cx: &mut TestAppContext
                 .iter_mut()
                 .find(|s| s.id == shape)
                 .unwrap()
-                .color = rgb(0xff0000);
+                .color = rovar_core::paint::rgb(0xff0000);
             this.history.borrow_mut().mark_changed();
             let before = this.snapshot_page(cx).0;
             let page = this.pages.active.clone();
@@ -410,7 +410,7 @@ fn variants_switch_preserves_overrides_position_and_undo(cx: &mut TestAppContext
                 "My button"
             );
             let current_shape = current.shapes.iter().find(|s| s.id == shape).unwrap();
-            assert_eq!(current_shape.color, rgb(0xff0000));
+            assert_eq!(current_shape.color, rovar_core::paint::rgb(0xff0000));
             assert_eq!(current_shape.rect.width, 90.);
             assert_eq!(this.world_rect(root).unwrap().x, 700.);
             assert_eq!(this.world_rect(root).unwrap().y, 300.);
@@ -445,7 +445,7 @@ fn variants_switch_preserves_overrides_position_and_undo(cx: &mut TestAppContext
             );
             assert_eq!(
                 current.shapes.iter().find(|s| s.id == shape).unwrap().color,
-                rgb(0xff0000)
+                rovar_core::paint::rgb(0xff0000)
             );
             assert_eq!(
                 current.texts.iter().find(|t| t.id == text).unwrap().content,

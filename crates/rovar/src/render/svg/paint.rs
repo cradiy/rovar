@@ -1,6 +1,6 @@
 use super::*;
 use crate::scene::artboard::LinearGradient;
-use gpui::{GradientKind, Rgba};
+use rovar_core::paint::{GradientKind, Rgba};
 
 fn color(c: Rgba) -> String {
     format!(
@@ -161,7 +161,7 @@ fn point_paint(
     let height = (r.height * scale).ceil().clamp(1., 1024.) as u32;
     let pixels = image::RgbaImage::from_fn(width, height, |x, y| {
         let c = gradient.sample(
-            gpui::point(
+            rovar_core::geometry::point(
                 (x as f32 + 0.5) / width as f32,
                 (y as f32 + 0.5) / height as f32,
             ),

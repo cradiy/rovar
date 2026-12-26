@@ -27,9 +27,9 @@ fn contour_glow_controls_history_storage_and_component_instances(cx: &mut TestAp
         edge_width: 2.5,
         intensity: 1.75,
         threshold: 0.25,
-        color: gpui::Rgba {
+        color: rovar_core::paint::Rgba {
             a: 0.6,
-            ..rgb(0xaa22ff)
+            ..rovar_core::paint::rgb(0xaa22ff)
         },
     });
     let depth = handle

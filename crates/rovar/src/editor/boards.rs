@@ -64,7 +64,7 @@ impl Workspace {
             name: crate::i18n::message("frame-name", &[("id", id.to_string())]),
             image_fill: Default::default(),
             rect,
-            color: rgb(0xffffff),
+            color: rovar_core::paint::rgb(0xffffff),
             fill_mode: FillMode::Solid,
             gradient: Default::default(),
         });

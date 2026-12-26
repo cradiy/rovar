@@ -1,7 +1,8 @@
 use super::{TextStyle, VerticalAlign};
 use crate::scene::artboard::{FillMode, LinearGradient};
 use crate::scene::property::TextProperty;
-use gpui::{Rgba, SharedString, TextAlign};
+use gpui::{SharedString, TextAlign};
+use rovar_core::paint::Rgba;
 pub(crate) use rovar_core::text::paragraph_range;
 
 #[derive(Clone, Debug)]

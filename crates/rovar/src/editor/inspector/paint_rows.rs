@@ -1,4 +1,5 @@
 use super::*;
+use crate::scene::paint::PaintBackground;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(super) struct Key {
@@ -106,7 +107,7 @@ impl Workspace {
         let swatch = if mode == FillMode::Linear {
             gradient.background()
         } else {
-            color.into()
+            crate::scene::paint::color(color).into()
         };
         Some((value, mode, swatch.opacity(opacity), image, opacity))
     }

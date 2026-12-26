@@ -139,7 +139,7 @@ fn color_styles_apply_to_selected_text_and_manual_color_detaches_with_undo(
                         Some(id.clone()),
                         crate::scene::color_styles::ColorStyle {
                             name: "Brand".into(),
-                            color: gpui::rgb(0x334455),
+                            color: rovar_core::paint::rgb(0x334455),
                             gradient: None,
                         },
                     ),
@@ -211,7 +211,7 @@ fn rich_styles_follow_unicode_edits_composition_and_undo(cx: &mut TestAppContext
                 text.move_cursor(1, false);
                 text.move_cursor(8, true);
                 text.apply_style(StyleChange::Size(48.), cx);
-                text.apply_style(StyleChange::Color(gpui::rgb(0xff0000)), cx);
+                text.apply_style(StyleChange::Color(rovar_core::paint::rgb(0xff0000)), cx);
                 text.apply_style(
                     StyleChange::FillMode(crate::scene::artboard::FillMode::Linear),
                     cx,

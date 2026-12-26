@@ -13,6 +13,7 @@ use crate::scene::artboard::{FillMode, LinearGradient, Rect};
 use crate::scene::history::{Change, Group, SharedHistory};
 use gpui::{prelude::*, *};
 use layout::TextLayout;
+use rovar_core::paint::Rgba;
 use std::ops::Range;
 use unicode_segmentation::UnicodeSegmentation;
 
@@ -43,13 +44,8 @@ pub struct TextStyle {
     pub size: f32,
     pub line_height: f32,
     pub spacing: f32,
-    #[serde(with = "crate::document::rgba")]
     pub color: Rgba,
-    #[serde(
-        default,
-        with = "crate::document::rgba::optional",
-        skip_serializing_if = "Option::is_none"
-    )]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub background: Option<Rgba>,
     pub align: TextAlign,
     pub vertical_align: VerticalAlign,
@@ -60,7 +56,7 @@ pub struct TextStyle {
 impl Default for TextStyle {
     fn default() -> Self {
         let mut gradient = LinearGradient::default();
-        gradient.stop_mut(0).unwrap().color = rgb(0x20232b);
+        gradient.stop_mut(0).unwrap().color = rovar_core::paint::rgb(0x20232b);
         Self {
             family: crate::ui::font::SYSTEM.into(),
             color_style: None,
@@ -71,7 +67,7 @@ impl Default for TextStyle {
             size: 24.,
             line_height: 1.5,
             spacing: 0.,
-            color: rgb(0x20232b),
+            color: rovar_core::paint::rgb(0x20232b),
             background: None,
             align: TextAlign::Left,
             vertical_align: VerticalAlign::Baseline,

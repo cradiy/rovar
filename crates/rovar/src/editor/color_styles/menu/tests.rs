@@ -1,6 +1,7 @@
 use super::*;
 use crate::editor::tests::{click, draw, open};
 use crate::scene::paint_layers::Fill;
+use crate::scene::paint_layers::FillPaint;
 use gpui::{TestAppContext, VisualTestContext};
 
 #[gpui::test]
@@ -19,11 +20,11 @@ fn inline_save_preserves_layer_and_popup_position_and_undoes_atomically(cx: &mut
                     height: 60.,
                 },
             );
-            shape.color = rgb(0x123456);
+            shape.color = rovar_core::paint::rgb(0x123456);
             let mut fill = Fill::from_shape(&shape);
             fill.fill_mode = FillMode::Linear;
             fill.opacity = 0.55;
-            fill.gradient.stop_mut(0).unwrap().color = gpui::rgba(0x9977bb80);
+            fill.gradient.stop_mut(0).unwrap().color = rovar_core::paint::rgba(0x9977bb80);
             shape.fill_layers.push(fill);
             w.shapes.push(shape);
             w.next_id = 2;
@@ -87,7 +88,7 @@ fn inline_save_preserves_layer_and_popup_position_and_undoes_atomically(cx: &mut
             assert_eq!(w.colors.palette[id].name, "Brand / Iris");
             assert_eq!(w.colors.palette[id].gradient.as_ref(), Some(&fill.gradient));
             assert_eq!(fill.opacity, 0.55);
-            assert_eq!(w.shapes[0].color, rgb(0x123456));
+            assert_eq!(w.shapes[0].color, rovar_core::paint::rgb(0x123456));
             assert!(w.shapes[0].color_style.is_none());
             w.undo_redo(false, window, cx);
             assert!(w.colors.palette.is_empty());
@@ -120,7 +121,7 @@ fn style_search_library_save_and_changed_target_keep_document_values(cx: &mut Te
                         height: 60.,
                     },
                 );
-                shape.color = rgb(0x8877aa);
+                shape.color = rovar_core::paint::rgb(0x8877aa);
                 w.shapes.push(shape);
             }
             w.next_id = 3;
@@ -130,7 +131,7 @@ fn style_search_library_save_and_changed_target_keep_document_values(cx: &mut Te
                     id.into(),
                     ColorStyle {
                         name: name.into(),
-                        color: rgb(0xaabbcc),
+                        color: rovar_core::paint::rgb(0xaabbcc),
                         gradient: None,
                     },
                 );
@@ -155,13 +156,13 @@ fn style_search_library_save_and_changed_target_keep_document_values(cx: &mut Te
             assert_eq!(library.read(cx).colors.len(), 1);
             assert_eq!(
                 library.read(cx).colors.values().next().unwrap().color,
-                rgb(0x8877aa)
+                rovar_core::paint::rgb(0x8877aa)
             );
             assert_eq!(w.colors.palette.len(), 2);
             assert!(
                 w.shapes
                     .iter()
-                    .all(|s| s.color_style.is_none() && s.color == rgb(0x8877aa))
+                    .all(|s| s.color_style.is_none() && s.color == rovar_core::paint::rgb(0x8877aa))
             );
         })
         .unwrap();

@@ -855,7 +855,7 @@ fn selection_properties_and_gradient_keep_other_characters_unchanged(cx: &mut Te
             assert_eq!(
                 text.effective_style()
                     .editable_color(this.inspector.active_stop),
-                rgb(0xff0000)
+                rovar_core::paint::rgb(0xff0000)
             );
             assert_eq!(this.boards[0].fill_mode, FillMode::Solid);
             let focus = text.focus.clone();

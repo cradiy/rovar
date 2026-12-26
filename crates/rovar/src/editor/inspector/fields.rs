@@ -1,6 +1,8 @@
 //! Reusable inspector input controls.
 
 use super::*;
+use crate::scene::image_fill::ImagePaint;
+use crate::scene::paint::PaintBackground;
 use crate::ui::theme::Color;
 
 impl Workspace {
@@ -125,13 +127,14 @@ impl Workspace {
         let swatch = if index == 22 {
             self.selected_text()
                 .and_then(|text| text.editor.read(cx).effective_style().background)
-                .map(Into::into)
+                .map(|c| crate::scene::paint::color(c).into())
         } else if is_color && action {
             self.action_paint().map(|p| {
                 if popup && p.mode == FillMode::Linear {
                     p.gradient.background()
                 } else {
-                    p.board().editable_color(self.inspector.active_stop).into()
+                    crate::scene::paint::color(p.board().editable_color(self.inspector.active_stop))
+                        .into()
                 }
             })
         } else if index == 5 && !self.multi_selection.is_empty() {
@@ -144,8 +147,7 @@ impl Workspace {
             Some(if popup && shape.paint_mode(stroke) == FillMode::Linear {
                 shape.paint_gradient(stroke).background()
             } else {
-                shape
-                    .paint_color(self.shape_paint_stop(stroke), stroke)
+                crate::scene::paint::color(shape.paint_color(self.shape_paint_stop(stroke), stroke))
                     .into()
             })
         } else if is_color {

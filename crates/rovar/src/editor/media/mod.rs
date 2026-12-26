@@ -1,6 +1,7 @@
 use super::*;
 use crate::asset::{AssetContent, FileAsset};
 use crate::i18n::t;
+use crate::scene::image_fill::ImagePaint;
 use crate::ui::theme::Color;
 use gpui::AnimationExt as _;
 use gpui_media::{MediaBackend, MediaOutputSink, MediaPlaybackRequest};

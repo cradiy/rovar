@@ -65,7 +65,7 @@ fn revealed_containers_cover_sibling_hotspots_without_reordering_the_document(
                     height: 30.,
                 },
             );
-            hotspot.color = gpui::transparent_black().into();
+            hotspot.color = rovar_core::paint::Rgba::default();
             w.shapes.push(hotspot);
             let toggle = Action::SetProperty {
                 target: popup,

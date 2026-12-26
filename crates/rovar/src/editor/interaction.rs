@@ -76,7 +76,7 @@ pub(super) enum GestureKind {
     },
     PointGradient {
         index: usize,
-        original: Point<f32>,
+        original: rovar_core::geometry::Point,
         rect: Rect,
         angle: f32,
         zoom: f32,

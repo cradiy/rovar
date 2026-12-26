@@ -1,4 +1,5 @@
 use super::*;
+use crate::scene::paint::PaintBackground;
 use crate::ui::theme::Color;
 use gpui::App;
 use std::{cell::Cell, ops::Range, rc::Rc};

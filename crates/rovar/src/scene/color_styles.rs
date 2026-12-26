@@ -2,65 +2,9 @@ use crate::{
     document::Page,
     scene::artboard::{FillMode, LinearGradient},
 };
-use gpui::Rgba;
-use serde::{Deserialize, Serialize};
-use std::collections::BTreeMap;
+use rovar_core::paint::Rgba;
 
-pub(crate) type Palette = BTreeMap<String, ColorStyle>;
-pub(crate) const DEFAULT_STYLE_COLOR: u32 = 0xb4a2ee;
-
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-pub(crate) struct ColorStyle {
-    pub name: String,
-    #[serde(with = "crate::document::rgba")]
-    pub color: Rgba,
-    pub gradient: Option<LinearGradient>,
-}
-
-impl ColorStyle {
-    pub fn background(&self) -> gpui::Background {
-        self.gradient
-            .as_ref()
-            .map_or_else(|| self.color.into(), LinearGradient::background)
-    }
-
-    pub fn apply(&self, color: &mut Rgba, mode: &mut FillMode, gradient: &mut LinearGradient) {
-        *color = self.color;
-        *mode = if let Some(value) = &self.gradient {
-            *gradient = value.clone();
-            FillMode::Linear
-        } else {
-            FillMode::Solid
-        };
-    }
-
-    pub fn validate(&self) -> anyhow::Result<()> {
-        anyhow::ensure!(
-            !self.name.trim().is_empty() && self.name.chars().count() <= 200,
-            "Color name must contain 1–200 characters"
-        );
-        anyhow::ensure!(
-            [self.color.r, self.color.g, self.color.b, self.color.a]
-                .iter()
-                .all(|v| v.is_finite() && (0. ..=1.).contains(v)),
-            "Invalid color"
-        );
-        if let Some(gradient) = &self.gradient {
-            gradient.validate()?;
-            anyhow::ensure!(
-                gradient
-                    .stops()
-                    .iter()
-                    .all(|s| [s.color.r, s.color.g, s.color.b, s.color.a]
-                        .iter()
-                        .all(|v| v.is_finite() && (0. ..=1.).contains(v))),
-                "Invalid gradient color"
-            );
-        }
-        Ok(())
-    }
-}
-
+pub(crate) use rovar_core::paint::{ColorStyle, DEFAULT_STYLE_COLOR, Palette};
 /// Materialize referenced colors so renderers and exports use the same values.
 /// Removing a definition detaches its uses without changing their appearance.
 pub(crate) fn resolve(page: &mut Page, palette: &Palette) {

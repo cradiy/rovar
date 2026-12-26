@@ -195,9 +195,12 @@ impl Workspace {
             let delta = crate::scene::rotation::vector(delta, -crop.rotation);
             let source = crop.source();
             crop.image.placement = original;
-            crop.image
-                .placement
-                .pan(delta, crop.frame, source, crop.image.fit);
+            crop.image.placement.pan(
+                rovar_core::geometry::point(delta.x, delta.y),
+                crop.frame,
+                source,
+                crop.image.fit,
+            );
         }
     }
 
@@ -216,7 +219,7 @@ impl Workspace {
             let anchor = anchor.unwrap_or_else(|| crate::scene::rotation::center(crop.frame));
             crop.image.placement.zoom_at(
                 crop.image.placement.zoom * factor,
-                anchor,
+                rovar_core::geometry::point(anchor.x, anchor.y),
                 crop.frame,
                 source,
                 crop.image.fit,

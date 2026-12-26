@@ -27,7 +27,7 @@ fn fixture() -> Page {
         name: "Frame".into(),
         rect: rect(100., 200., 300., 160.),
         layer: Default::default(),
-        color: gpui::rgb(0xffffff),
+        color: rovar_core::paint::rgb(0xffffff),
         fill_mode: Default::default(),
         gradient: Default::default(),
         image_fill: Default::default(),

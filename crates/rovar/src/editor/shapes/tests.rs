@@ -283,12 +283,18 @@ fn paint_layer_reordering_and_removal_keep_the_edit_target(cx: &mut TestAppConte
         window
             .update(&mut visual.cx, |w, window, cx| {
                 let gradient = w.fill_state(cx).unwrap().1;
-                assert_eq!(gradient.stop(1).unwrap().color, rgb(0x12ab34));
-                assert_ne!(gradient.stop(0).unwrap().color, rgb(0x12ab34));
+                assert_eq!(
+                    gradient.stop(1).unwrap().color,
+                    rovar_core::paint::rgb(0x12ab34)
+                );
+                assert_ne!(
+                    gradient.stop(0).unwrap().color,
+                    rovar_core::paint::rgb(0x12ab34)
+                );
                 w.replay_history(false, window, cx);
                 assert_ne!(
                     w.fill_state(cx).unwrap().1.stop(1).unwrap().color,
-                    rgb(0x12ab34)
+                    rovar_core::paint::rgb(0x12ab34)
                 );
             })
             .unwrap();
@@ -353,15 +359,18 @@ fn paint_layers_edit_reorder_remove_and_undo_without_changing_other_layers(
     click(&mut visual, "toggle-fill-layer-0");
     window
         .update(&mut visual.cx, |w, _, _| {
-            assert_eq!(w.shapes[0].color, rgb(0xd9d9d9));
-            assert_eq!(w.shapes[0].fill_layers[0].color, rgb(0xff0000));
+            assert_eq!(w.shapes[0].color, rovar_core::paint::rgb(0xd9d9d9));
+            assert_eq!(
+                w.shapes[0].fill_layers[0].color,
+                rovar_core::paint::rgb(0xff0000)
+            );
             assert_eq!(w.shapes[0].fill_layers[0].opacity, 0.5);
         })
         .unwrap();
     click(&mut visual, "move-fill-up");
     window
         .update(&mut visual.cx, |w, _, _| {
-            assert_eq!(w.shapes[0].color, rgb(0xff0000));
+            assert_eq!(w.shapes[0].color, rovar_core::paint::rgb(0xff0000));
             assert_eq!(w.shapes[0].fill_opacity, 0.5);
             assert_eq!(w.paint_layer_index(false), 1);
         })
@@ -369,7 +378,7 @@ fn paint_layers_edit_reorder_remove_and_undo_without_changing_other_layers(
     click(&mut visual, "remove-fill-layer-0");
     window
         .update(&mut visual.cx, |w, _, _| {
-            assert_eq!(w.shapes[0].color, rgb(0xd9d9d9));
+            assert_eq!(w.shapes[0].color, rovar_core::paint::rgb(0xd9d9d9));
             assert!(w.shapes[0].fill_layers.is_empty());
         })
         .unwrap();
@@ -424,8 +433,11 @@ fn paint_sections_stay_visible_and_popovers_keep_target_and_stops(cx: &mut TestA
     visual.simulate_keystrokes("secondary-a 4 0 enter");
     window
         .update(&mut visual.cx, |this, _, cx| {
-            assert_eq!(this.shapes[0].color, rgb(0xff0000));
-            assert_eq!(this.shapes[0].stroke.color, rgb(0x0000ff));
+            assert_eq!(this.shapes[0].color, rovar_core::paint::rgb(0xff0000));
+            assert_eq!(
+                this.shapes[0].stroke.color,
+                rovar_core::paint::rgb(0x0000ff)
+            );
             assert_eq!(this.shapes[0].stroke.opacity, 0.4);
             assert_eq!(this.inspector.fields[5].read(cx).value().as_ref(), "FF0000");
             assert_eq!(
@@ -790,7 +802,7 @@ fn fill_stroke_and_corner_modes_preserve_independent_values_and_undo(cx: &mut Te
     let geometry = window
         .update(&mut visual.cx, |this, _, _| {
             let shape = &this.shapes[0];
-            assert_eq!(shape.color, rgb(0xff0000));
+            assert_eq!(shape.color, rovar_core::paint::rgb(0xff0000));
             assert_eq!(shape.fill_mode, FillMode::Solid);
             assert_eq!(shape.stroke.gradient.stops().len(), 4);
             assert_eq!(shape.stroke.width, 20.);
@@ -863,7 +875,7 @@ fn fill_stroke_and_corner_modes_preserve_independent_values_and_undo(cx: &mut Te
     draw(&mut visual);
     window
         .update(&mut visual.cx, |this, _, _| {
-            assert_eq!(this.shapes[0].color, rgb(0xff0000));
+            assert_eq!(this.shapes[0].color, rovar_core::paint::rgb(0xff0000));
             assert_eq!(
                 this.shapes[0]
                     .paint_color(this.inspector.active_stop, true)

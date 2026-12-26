@@ -1,5 +1,5 @@
 use super::artboard::Rect;
-use gpui::Rgba;
+use rovar_core::paint::Rgba;
 
 pub(crate) mod backdrop;
 pub(crate) mod glow;
@@ -131,7 +131,6 @@ pub(crate) struct Shadow {
     /// Blur diameter; Gaussian standard deviation is half this value.
     pub blur: f32,
     pub spread: f32,
-    #[serde(with = "crate::document::rgba")]
     #[cfg_attr(any(unix, windows), schemars(with = "[f32; 4]"))]
     pub color: Rgba,
 }
@@ -145,7 +144,7 @@ impl Default for Shadow {
             y: 4.,
             blur: 8.,
             spread: 0.,
-            color: gpui::rgba(0x00000040),
+            color: rovar_core::paint::rgba(0x00000040),
         }
     }
 }

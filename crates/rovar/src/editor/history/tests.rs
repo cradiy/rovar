@@ -282,7 +282,10 @@ fn picker_preview_commit_groups_board_and_text_colors(cx: &mut TestAppContext) {
                 } else {
                     &this.boards[0].gradient
                 };
-                assert_eq!(gradient.stop(1).unwrap().color, rgb(0x0000ff));
+                assert_eq!(
+                    gradient.stop(1).unwrap().color,
+                    rovar_core::paint::rgb(0x0000ff)
+                );
             })
             .unwrap();
     }

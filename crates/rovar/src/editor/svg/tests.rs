@@ -47,7 +47,7 @@ fn svg_import_creates_editable_group_preserves_transforms_and_undo(cx: &mut Test
             let curve = w.shapes.iter_mut().find(|s| s.name == "curve").unwrap();
             let original = curve.stroke.clone();
             curve.stroke.enabled = true;
-            curve.stroke.color = gpui::rgb(0x0000ff);
+            curve.stroke.color = rovar_core::paint::rgb(0x0000ff);
             w.hierarchy
                 .effects
                 .insert(curve.id, vec![Default::default()]);
@@ -92,7 +92,7 @@ fn svg_import_creates_editable_group_preserves_transforms_and_undo(cx: &mut Test
             assert!(rect.stroke.enabled);
             assert_eq!(rect.stroke.width, 20.);
             assert_eq!(curve.stroke_layers, std::slice::from_ref(&rect.stroke));
-            assert_eq!(curve.stroke.color, gpui::rgb(0x0000ff));
+            assert_eq!(curve.stroke.color, rovar_core::paint::rgb(0x0000ff));
             w.undo_redo(false, window, cx);
             assert_eq!(w.batch_stroke_width(), Some(12.));
             w.undo_redo(false, window, cx);
@@ -159,7 +159,7 @@ fn svg_import_creates_editable_group_preserves_transforms_and_undo(cx: &mut Test
             );
             let shape = w.shapes.iter().find(|s| s.name == "box").unwrap().clone();
             assert_eq!((shape.rect.width, shape.rect.height), (20., 30.));
-            assert_eq!(shape.color, gpui::rgb(0xff0000));
+            assert_eq!(shape.color, rovar_core::paint::rgb(0xff0000));
             let saved = serde_json::to_value(w.snapshot_page(cx).0).unwrap();
             let page = crate::document::Page::decode(&serde_json::to_vec(&saved).unwrap()).unwrap();
             assert!(page.assets.is_empty());

@@ -151,7 +151,11 @@ impl Workspace {
         })
     }
 
-    pub(in crate::editor) fn sync_picker(&mut self, mut color: gpui::Rgba, cx: &mut Context<Self>) {
+    pub(in crate::editor) fn sync_picker(
+        &mut self,
+        mut color: rovar_core::paint::Rgba,
+        cx: &mut Context<Self>,
+    ) {
         let index = if self.selected_shape.is_some() && self.inspector.stroke_editing {
             17
         } else {
@@ -174,7 +178,9 @@ impl Workspace {
             .into_iter()
             .any(|delta| delta.abs() > 0.000001)
             {
-                picker.update(cx, |picker, cx| picker.set_value(color, cx));
+                picker.update(cx, |picker, cx| {
+                    picker.set_value(crate::scene::paint::color(color), cx)
+                });
             }
         }
     }
@@ -488,7 +494,7 @@ mod tests {
                 width: 640.,
                 height: 480.,
             },
-            color: rgb(0xffffff),
+            color: rovar_core::paint::rgb(0xffffff),
             fill_mode: FillMode::Solid,
             gradient: Default::default(),
         };

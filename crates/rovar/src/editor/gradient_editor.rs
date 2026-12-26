@@ -1,4 +1,5 @@
 use super::*;
+use crate::scene::paint::PaintBackground;
 use crate::ui::theme::Color;
 use crate::{i18n::t, scene::artboard::LinearGradient};
 use std::{cell::Cell, rc::Rc};
@@ -12,7 +13,7 @@ impl Workspace {
     ) -> impl IntoElement + use<> {
         let mut ramp = gradient.clone();
         ramp.angle = 90.;
-        ramp.kind = gpui::GradientKind::Linear;
+        ramp.kind = rovar_core::paint::GradientKind::Linear;
         let active = if style {
             self.colors.dialog.as_ref().unwrap().active_stop
         } else {
@@ -107,7 +108,11 @@ impl Workspace {
                                     .rounded(px(2.))
                                     .overflow_hidden()
                                     .bg(gpui::checkerboard(Color::Checker.color(), 4.))
-                                    .child(div().size_full().bg(stop.color)),
+                                    .child(
+                                        div()
+                                            .size_full()
+                                            .bg(crate::scene::paint::color(stop.color)),
+                                    ),
                             )
                             .tooltip(move |_, cx| cx.new(|_| toolbar::ToolTip(hint.clone())).into())
                             .on_mouse_down(

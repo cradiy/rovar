@@ -44,11 +44,14 @@ impl Workspace {
             })
     }
 
-    pub(in crate::editor) fn multi_picker_color(&self, cx: &gpui::App) -> Option<gpui::Rgba> {
+    pub(in crate::editor) fn multi_picker_color(
+        &self,
+        cx: &gpui::App,
+    ) -> Option<rovar_core::paint::Rgba> {
         self.object_color(*self.multi_property_ids(Color).first()?, cx)
     }
 
-    fn object_color(&self, id: usize, cx: &gpui::App) -> Option<gpui::Rgba> {
+    fn object_color(&self, id: usize, cx: &gpui::App) -> Option<rovar_core::paint::Rgba> {
         self.boards
             .iter()
             .find(|b| b.id == id)
@@ -202,7 +205,7 @@ impl Workspace {
     fn set_batch_color(
         &mut self,
         id: usize,
-        color: gpui::Rgba,
+        color: rovar_core::paint::Rgba,
         alpha_only: bool,
         cx: &mut Context<Self>,
     ) {
@@ -266,7 +269,7 @@ impl Workspace {
                 return false;
             };
             for id in self.multi_property_ids(property) {
-                self.set_batch_color(id, rgb(color), false, cx);
+                self.set_batch_color(id, rovar_core::paint::rgb(color), false, cx);
             }
         } else {
             let Ok(value) = value.trim().parse::<f32>() else {

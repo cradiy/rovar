@@ -1,4 +1,8 @@
 use super::*;
+use crate::scene::image_fill::ImagePaint;
+use crate::scene::paint::PaintBackground;
+use crate::scene::paint::PointPaint;
+use crate::scene::paint_layers::FillPaint;
 use crate::scene::shape::{Shape, ShapeKind};
 use crate::ui::theme::Color;
 use gpui::{AnyElement, CursorStyle, Path, canvas};
@@ -645,7 +649,7 @@ impl Workspace {
                 .filter_map(crate::scene::effects::Effect::shadow)
                 .filter(|shadow| shadow.visible())
                 .map(|shadow| gpui::BoxShadow {
-                    color: shadow.color.into(),
+                    color: crate::scene::paint::color(shadow.color).into(),
                     offset: point(px(shadow.x * zoom), px(shadow.y * zoom)),
                     blur_radius: px(shadow.blur * 0.5 * zoom),
                     spread_radius: px(shadow.spread * zoom),

@@ -114,7 +114,8 @@ fn main_changes_propagate_across_pages_preserving_text_overrides_and_undo(cx: &m
                 index: 0,
                 value: Some(Box::new(this.shapes[0].clone())),
             };
-            this.shapes.iter_mut().find(|s| s.id == 2).unwrap().color = rgb(0x8866ff);
+            this.shapes.iter_mut().find(|s| s.id == 2).unwrap().color =
+                rovar_core::paint::rgb(0x8866ff);
             this.history.borrow_mut().record(vec![before], None);
             this.texts[0].editor.update(cx, |editor, cx| {
                 editor.replace_text_in_range(Some(0..6), "Primary action", window, cx);
@@ -123,7 +124,7 @@ fn main_changes_propagate_across_pages_preserving_text_overrides_and_undo(cx: &m
             this.switch_page(&second, window, cx);
             assert_eq!(
                 this.shapes.iter().find(|s| s.id == shape).unwrap().color,
-                rgb(0x8866ff)
+                rovar_core::paint::rgb(0x8866ff)
             );
             assert_eq!(
                 this.texts

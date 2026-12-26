@@ -1,4 +1,5 @@
 use super::*;
+use crate::scene::paint::PaintBackground;
 use std::{rc::Rc, sync::Arc};
 
 #[derive(Clone)]
@@ -51,7 +52,7 @@ fn shape(
         color: if style.fill_mode == FillMode::Linear {
             gpui::white()
         } else {
-            style.color.into()
+            crate::scene::paint::color(style.color).into()
         },
         background_color: None,
         underline: style.underline.then_some(UnderlineStyle {
@@ -439,7 +440,7 @@ impl TextLayout {
                                 fragment.line.ascent + fragment.line.descent.abs(),
                             ),
                         ),
-                        color,
+                        crate::scene::paint::color(color),
                     ));
                 }
             }

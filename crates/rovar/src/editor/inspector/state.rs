@@ -135,6 +135,7 @@ impl State {
                 move |this, _, event: &ColorPickerEvent, cx| {
                     let (ColorPickerEvent::Preview(color) | ColorPickerEvent::Commit(color)) =
                         *event;
+                    let color = crate::scene::paint::from_color(color);
                     if this.action_paint().is_some() {
                         let stop = this.inspector.active_stop;
                         this.edit_action_paint(
@@ -254,6 +255,7 @@ impl State {
                     return;
                 }
                 let (ColorPickerEvent::Preview(color) | ColorPickerEvent::Commit(color)) = *event;
+                let color = crate::scene::paint::from_color(color);
                 if let Some(text) = this.selected_text() {
                     text.editor.update(cx, |editor, cx| {
                         editor.apply_style(StyleChange::Background(Some(color)), cx)

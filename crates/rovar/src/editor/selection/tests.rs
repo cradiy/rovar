@@ -611,10 +611,14 @@ fn mixed_properties_apply_only_one_field_and_scrub_as_one_undo(cx: &mut TestAppC
     draw(&mut visual);
     window
         .update(&mut visual.cx, |this, _, cx| {
-            assert!(this.shapes.iter().all(|s| s.color == rgb(0xff0000)));
+            assert!(
+                this.shapes
+                    .iter()
+                    .all(|s| s.color == rovar_core::paint::rgb(0xff0000))
+            );
             assert_eq!(
                 this.texts[0].editor.read(cx).effective_style().color,
-                rgb(0xff0000)
+                rovar_core::paint::rgb(0xff0000)
             );
         })
         .unwrap();
@@ -622,10 +626,10 @@ fn mixed_properties_apply_only_one_field_and_scrub_as_one_undo(cx: &mut TestAppC
     draw(&mut visual);
     window
         .update(&mut visual.cx, |this, _, cx| {
-            assert_eq!(this.shapes[0].color, rgb(0xd9d9d9));
+            assert_eq!(this.shapes[0].color, rovar_core::paint::rgb(0xd9d9d9));
             assert_eq!(
                 this.texts[0].editor.read(cx).effective_style().color,
-                rgb(0x20232b)
+                rovar_core::paint::rgb(0x20232b)
             );
         })
         .unwrap();

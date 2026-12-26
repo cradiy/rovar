@@ -1,30 +1,22 @@
 //! Additional paints are stored bottom-to-top, above the original paint.
+use super::paint::{PaintBackground, PointPaint};
 use super::{
-    artboard::{Artboard, FillMode, LinearGradient},
-    image_fill::ImageFill,
+    artboard::{Artboard, FillMode},
+    image_fill::ImagePaint,
     shape::Shape,
 };
-use gpui::{Background, Rgba};
-use serde::{Deserialize, Serialize};
-
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-pub struct Fill {
-    pub enabled: bool,
-    #[serde(default)]
-    pub hidden: bool,
-    #[serde(default = "opacity")]
-    pub opacity: f32,
-    pub color_style: Option<String>,
-    #[serde(with = "crate::document::rgba")]
-    pub color: Rgba,
-    pub fill_mode: FillMode,
-    pub gradient: LinearGradient,
-    pub image_fill: ImageFill,
-    pub image_hash: Option<String>,
+use gpui::Background;
+pub type Fill = rovar_core::paint::Fill<std::sync::Arc<crate::asset::FileAsset>>;
+pub(crate) trait FillPaint: Sized {
+    fn from_shape(s: &Shape) -> Self;
+    fn from_board(b: &Artboard) -> Self;
+    fn apply_shape(&self, s: &mut Shape);
+    fn apply_board(&self, b: &mut Artboard);
+    fn background(&self) -> Background;
+    fn paint(&self, bounds: gpui::Bounds<gpui::Pixels>, window: &mut gpui::Window, cx: &gpui::App);
 }
-
-impl Fill {
-    pub fn from_shape(s: &Shape) -> Self {
+impl FillPaint for Fill {
+    fn from_shape(s: &Shape) -> Self {
         Self {
             enabled: s.fill_enabled,
             hidden: s.fill_hidden,
@@ -37,7 +29,7 @@ impl Fill {
             image_hash: s.image_fill.asset.as_ref().map(|a| a.hash.clone()),
         }
     }
-    pub fn from_board(b: &Artboard) -> Self {
+    fn from_board(b: &Artboard) -> Self {
         Self {
             enabled: b.fill_enabled,
             hidden: b.fill_hidden,
@@ -50,7 +42,7 @@ impl Fill {
             image_hash: b.image_fill.asset.as_ref().map(|a| a.hash.clone()),
         }
     }
-    pub fn apply_shape(&self, s: &mut Shape) {
+    fn apply_shape(&self, s: &mut Shape) {
         s.fill_enabled = self.enabled;
         s.fill_hidden = self.hidden;
         s.fill_opacity = self.opacity;
@@ -60,7 +52,7 @@ impl Fill {
         s.gradient = self.gradient.clone();
         s.image_fill = self.image_fill.clone();
     }
-    pub fn apply_board(&self, b: &mut Artboard) {
+    fn apply_board(&self, b: &mut Artboard) {
         b.fill_enabled = self.enabled;
         b.fill_hidden = self.hidden;
         b.fill_opacity = self.opacity;
@@ -70,50 +62,18 @@ impl Fill {
         b.gradient = self.gradient.clone();
         b.image_fill = self.image_fill.clone();
     }
-    pub fn background(&self) -> Background {
+    fn background(&self) -> Background {
         if self.hidden {
             return gpui::rgba(0).into();
         }
         let background: Background = match self.fill_mode {
-            FillMode::Solid => self.color.into(),
+            FillMode::Solid => super::paint::color(self.color).into(),
             FillMode::Linear => self.gradient.background(),
             _ => gpui::rgba(0).into(),
         };
         background.opacity(self.opacity)
     }
-    pub fn validate(&self) -> anyhow::Result<()> {
-        self.gradient.validate()?;
-        anyhow::ensure!((0. ..=1.).contains(&self.opacity), "Invalid paint opacity");
-        self.image_fill.placement.validate()?;
-        anyhow::ensure!(
-            [
-                self.color.r,
-                self.color.g,
-                self.color.b,
-                self.color.a,
-                self.image_fill.opacity
-            ]
-            .into_iter()
-            .all(|v| v.is_finite() && (0. ..=1.).contains(&v)),
-            "Invalid paint layer"
-        );
-        anyhow::ensure!(
-            self.image_hash
-                .as_ref()
-                .is_none_or(|h| h.len() == 64 && h.bytes().all(|b| b.is_ascii_hexdigit())),
-            "Invalid paint image"
-        );
-        if let FillMode::Points(g) = self.fill_mode {
-            g.validate()?;
-        }
-        Ok(())
-    }
-    pub fn paint(
-        &self,
-        bounds: gpui::Bounds<gpui::Pixels>,
-        window: &mut gpui::Window,
-        cx: &gpui::App,
-    ) {
+    fn paint(&self, bounds: gpui::Bounds<gpui::Pixels>, window: &mut gpui::Window, cx: &gpui::App) {
         if !self.enabled || self.hidden {
             return;
         }
@@ -133,9 +93,7 @@ impl Fill {
 pub fn enabled() -> bool {
     true
 }
-pub fn opacity() -> f32 {
-    1.
-}
+pub use rovar_core::paint::opacity;
 pub fn point_opacity(
     mut gradient: super::point_gradient::PointGradient,
     opacity: f32,

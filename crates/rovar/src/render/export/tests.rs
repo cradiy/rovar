@@ -1,4 +1,6 @@
 use super::*;
+use crate::scene::paint::PaintBackground;
+use crate::scene::paint_layers::FillPaint;
 use crate::{
     document::{AssetUse, Text},
     scene::artboard::{Artboard, FillMode},
@@ -6,7 +8,7 @@ use crate::{
     scene::shape::{Shape, ShapeKind, StrokeAlign},
     scene::text::{TextStyle, styles::StyledText},
 };
-use gpui::{GradientKind, rgb};
+use rovar_core::paint::{GradientKind, rgb};
 
 fn rect(x: f32, y: f32, width: f32, height: f32) -> Rect {
     Rect {
@@ -233,7 +235,7 @@ fn background_blur_respects_rotated_rounded_and_elliptical_contours_and_board_cl
 #[test]
 fn background_blur_replaces_transparent_backdrop_without_doubling_alpha() {
     let mut doc = background_blur_scene();
-    doc.shapes[0].color = gpui::rgba(0xff000080);
+    doc.shapes[0].color = rovar_core::paint::rgba(0xff000080);
     doc.shapes[1].fill_enabled = false;
     let pixels = png(&job(&doc, rect(0., 0., 100., 100.)), 1);
     assert_eq!(pixels.get_pixel(49, 10).0[3], 128);
@@ -353,7 +355,7 @@ fn artboard_bounds_clip_children_without_editor_checkerboard() {
         layer: Default::default(),
         name: "Board".into(),
         rect: bounds,
-        color: gpui::rgba(0),
+        color: rovar_core::paint::rgba(0),
         fill_mode: FillMode::Solid,
         gradient: Default::default(),
         image_fill: Default::default(),
@@ -376,7 +378,7 @@ fn artboard_bounds_clip_children_without_editor_checkerboard() {
 fn point_gradient_export_roundtrips_color_alpha_and_contour_at_multiple_scales() {
     use crate::scene::point_gradient::PointGradient;
     let mut gradient = PointGradient::default();
-    gradient.points[0].position = gpui::point(0.3, 0.2);
+    gradient.points[0].position = rovar_core::geometry::point(0.3, 0.2);
     gradient.points[0].radius = 0.25;
     gradient.points[1].color.a = 0.;
     gradient.points[2].color.a = 0.35;
@@ -395,7 +397,7 @@ fn point_gradient_export_roundtrips_color_alpha_and_contour_at_multiple_scales()
         for (x, y) in [(30, 30), (60, 40), (90, 45)] {
             let (x, y) = (x * scale, y * scale);
             let expected = gradient.sample(
-                gpui::point(
+                rovar_core::geometry::point(
                     (x as f32 + 0.5) / (120 * scale) as f32,
                     (y as f32 + 0.5) / (80 * scale) as f32,
                 ),
@@ -548,7 +550,7 @@ fn twenty_stop_gradient_survives_storage_gpui_conversion_and_export() {
     for (index, stop) in gradient.stops().iter().enumerate() {
         assert_eq!(
             background.gradient_stops()[index],
-            gpui::linear_color_stop(stop.color, stop.position)
+            gpui::linear_color_stop(crate::scene::paint::color(stop.color), stop.position)
         );
         if index < 19 {
             assert_eq!(background.gradient_midpoint_at(index), Some(0.25));
@@ -681,7 +683,7 @@ fn svg_text_is_outlined_and_png_contains_the_glyphs() {
         crate::scene::text::StyleChange::Weight(700.),
         crate::scene::text::StyleChange::Underline(true),
         crate::scene::text::StyleChange::Strikethrough(true),
-        crate::scene::text::StyleChange::Background(Some(gpui::rgba(0x00ff0080))),
+        crate::scene::text::StyleChange::Background(Some(rovar_core::paint::rgba(0x00ff0080))),
     ] {
         let mut styles = doc.texts[0].styles.clone();
         styles.apply(0..5, &change, true);

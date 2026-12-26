@@ -135,11 +135,11 @@ fn component_edits_sync_other_pages_and_undo_with_overrides_and_bindings(cx: &mu
         assert!(result["changed_pages"].as_array().unwrap().contains(&json!(second_id)));
         let page=w.snapshot_page(cx).0;
         let local=page.shapes.iter().find(|s|s.id==instance).unwrap();
-        assert_eq!(local.color,gpui::rgb(0xff0000));
+        assert_eq!(local.color,rovar_core::paint::rgb(0xff0000));
         assert_eq!(local.radius,12.);
         let remote=&w.pages.entries.iter().find(|s|s.page.id==second_id).unwrap().page;
         let remote_shape=remote.shapes.iter().find(|s|s.id==other).unwrap();
-        assert_eq!(remote_shape.color,gpui::rgb(0x00ff00));
+        assert_eq!(remote_shape.color,rovar_core::paint::rgb(0x00ff00));
         assert_eq!(remote_shape.radius,12.);
         w.undo_redo(false,window,cx);
         assert!(w.snapshot_page(cx).0==before);
@@ -155,7 +155,7 @@ fn component_edits_sync_other_pages_and_undo_with_overrides_and_bindings(cx: &mu
         let detach=apply(w,json!([{"op":"detach_component","id":ids["$instance"]}]));
         execute(w,&detach,window,cx).unwrap();
         assert!(!w.hierarchy.components.contains_key(&instance));
-        assert_eq!(w.shapes.iter().find(|s|s.id==instance).unwrap().color,gpui::rgb(0xff0000));
+        assert_eq!(w.shapes.iter().find(|s|s.id==instance).unwrap().color,rovar_core::paint::rgb(0xff0000));
         let revision=w.document_revision();
         let before=w.snapshot_page(cx).0;
         let invalid=apply(w,json!([

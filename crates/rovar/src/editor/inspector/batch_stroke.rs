@@ -1,5 +1,6 @@
 use super::effects::button;
 use super::*;
+use crate::scene::paint::PaintBackground;
 use crate::scene::shape::Stroke;
 use std::collections::{BTreeMap, BTreeSet};
 use uic::components::popover::PopoverState;
@@ -80,8 +81,12 @@ impl Workspace {
                 ));
                 input
             });
-            let picker =
-                cx.new(|cx| ColorPickerState::new(shared.map_or_else(|| rgb(0), |s| s.color), cx));
+            let picker = cx.new(|cx| {
+                ColorPickerState::new(
+                    shared.map_or_else(|| rgb(0), |s| crate::scene::paint::color(s.color)),
+                    cx,
+                )
+            });
             subscriptions.push(cx.subscribe(
                 &picker,
                 |this, picker, event: &ColorPickerEvent, cx| {
@@ -93,6 +98,7 @@ impl Workspace {
                     }
                     let (ColorPickerEvent::Preview(color) | ColorPickerEvent::Commit(color)) =
                         *event;
+                    let color = crate::scene::paint::from_color(color);
                     let ids = c.targets.iter().map(|(id, _)| *id).collect();
                     this.history
                         .borrow_mut()
@@ -130,9 +136,9 @@ impl Workspace {
                 .as_ref()
                 .is_some_and(|s| s.color != stroke.color)
             {
-                controls
-                    .picker
-                    .update(cx, |p, cx| p.set_value(stroke.color, cx));
+                controls.picker.update(cx, |p, cx| {
+                    p.set_value(crate::scene::paint::color(stroke.color), cx)
+                });
             }
             for (input, value) in controls
                 .inputs
@@ -300,7 +306,7 @@ impl Workspace {
                     && hex(stroke.color) != value.to_ascii_uppercase()
                 {
                     let alpha = stroke.color.a;
-                    stroke.color = rgb(rgb_value);
+                    stroke.color = rovar_core::paint::rgb(rgb_value);
                     stroke.color.a = alpha;
                     stroke.color_style = None;
                 }

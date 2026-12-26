@@ -39,12 +39,12 @@ fn thumbnail_preserves_rich_text_alignment_wrapping_and_clipped_overflow(
     styles.replace(0..0, content.len());
     styles.apply(
         0..content.len(),
-        &StyleChange::Color(gpui::rgb(0xff0000)),
+        &StyleChange::Color(rovar_core::paint::rgb(0xff0000)),
         true,
     );
     styles.apply(
         3..content.len(),
-        &StyleChange::Color(gpui::rgb(0x00ff00)),
+        &StyleChange::Color(rovar_core::paint::rgb(0x00ff00)),
         false,
     );
     styles.apply(0..2, &StyleChange::Size(48.), false);
@@ -68,7 +68,7 @@ fn thumbnail_preserves_rich_text_alignment_wrapping_and_clipped_overflow(
             layer: Default::default(),
             name: "Frame".into(),
             rect: rect(0., 0., 400., 240.),
-            color: gpui::rgb(0xffffff),
+            color: rovar_core::paint::rgb(0xffffff),
             fill_mode: Default::default(),
             gradient: Default::default(),
             image_fill: Default::default(),

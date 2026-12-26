@@ -44,15 +44,7 @@ pub(crate) enum StrokeAlign {
     Outside,
 }
 
-#[derive(Clone, Copy, Debug, Default, PartialEq, Deserialize, Serialize, JsonSchema)]
-#[serde(rename_all = "snake_case")]
-pub(crate) enum GradientKind {
-    #[default]
-    Linear,
-    Radial,
-    Angular,
-    Diamond,
-}
+use rovar_core::paint::GradientKind;
 
 #[derive(Clone, Debug, PartialEq, Deserialize, Serialize, JsonSchema)]
 #[serde(deny_unknown_fields)]

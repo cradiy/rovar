@@ -195,7 +195,7 @@ impl Workspace {
         (mode == FillMode::Linear).then(|| gradient.clone())
     }
 
-    pub(super) fn update_gradient_color(&mut self, color: gpui::Rgba) {
+    pub(super) fn update_gradient_color(&mut self, color: rovar_core::paint::Rgba) {
         if let Some(dialog) = &mut self.colors.dialog {
             if let Some(gradient) = &mut dialog.gradient {
                 if let Some(stop) = gradient.stop_mut(dialog.active_stop) {
@@ -237,9 +237,9 @@ impl Workspace {
         self.colors
             .value
             .update(cx, |input, cx| input.set_value(color_hex(color), cx));
-        self.colors
-            .picker
-            .update(cx, |picker, cx| picker.set_value(color, cx));
+        self.colors.picker.update(cx, |picker, cx| {
+            picker.set_value(crate::scene::paint::color(color), cx)
+        });
         self.colors.angle.update(cx, |input, cx| {
             input.set_value(inspector::number(angle), cx)
         });
@@ -254,7 +254,8 @@ impl Workspace {
     }
 
     pub(super) fn set_style_gradient(&mut self, enabled: bool, cx: &mut Context<Self>) {
-        let color = parse_color(&self.colors.value.read(cx).value()).unwrap_or(ACCENT.color());
+        let color = parse_color(&self.colors.value.read(cx).value())
+            .unwrap_or_else(|| crate::scene::paint::from_color(ACCENT.color()));
         let Some(dialog) = &mut self.colors.dialog else {
             return;
         };
@@ -266,7 +267,7 @@ impl Workspace {
             dialog.gradient = Some(dialog.saved_gradient.take().unwrap_or_else(|| {
                 let mut gradient = LinearGradient::default();
                 gradient.stop_mut(0).unwrap().color = color;
-                gradient.stop_mut(1).unwrap().color = gpui::Rgba { a: 0., ..color };
+                gradient.stop_mut(1).unwrap().color = rovar_core::paint::Rgba { a: 0., ..color };
                 gradient
             }));
             if !dialog
@@ -286,9 +287,9 @@ impl Workspace {
             self.colors
                 .value
                 .update(cx, |i, cx| i.set_value(color_hex(color), cx));
-            self.colors
-                .picker
-                .update(cx, |p, cx| p.set_value(color, cx));
+            self.colors.picker.update(cx, |p, cx| {
+                p.set_value(crate::scene::paint::color(color), cx)
+            });
         }
         cx.notify();
     }

@@ -1,5 +1,6 @@
 use super::{Effect, MAX_RADIUS};
-use gpui::{Bounds, EffectShader, EffectUniforms, Pixels, Rgba, SubtreeEffectPass, Window, px};
+use gpui::{Bounds, EffectShader, EffectUniforms, Pixels, SubtreeEffectPass, Window, px};
+use rovar_core::paint::Rgba;
 
 #[cfg(test)]
 mod tests;
@@ -8,7 +9,6 @@ mod tests;
 #[cfg_attr(any(unix, windows), derive(schemars::JsonSchema))]
 pub(crate) struct Glow {
     pub enabled: bool,
-    #[serde(with = "crate::document::rgba")]
     #[cfg_attr(any(unix, windows), schemars(with = "[f32; 4]"))]
     pub color: Rgba,
     pub radius: f32,
@@ -21,7 +21,7 @@ impl Default for Glow {
     fn default() -> Self {
         Self {
             enabled: true,
-            color: gpui::rgb(0x76deff),
+            color: rovar_core::paint::rgb(0x76deff),
             radius: 18.,
             edge_width: 1.5,
             intensity: 1.3,

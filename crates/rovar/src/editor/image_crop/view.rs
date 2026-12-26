@@ -1,5 +1,6 @@
 use super::*;
 use crate::i18n::t;
+use crate::scene::image_fill::ImagePaint;
 use crate::ui::theme::Color;
 
 impl Workspace {

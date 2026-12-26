@@ -375,7 +375,7 @@ pub(super) fn apply(
                     rect,
                     layer: Default::default(),
                     name: "Frame".into(),
-                    color: gpui::rgb(0xffffff),
+                    color: rovar_core::paint::rgb(0xffffff),
                     color_style: None,
                     fill_mode: FillMode::Solid,
                     gradient: Default::default(),
@@ -547,7 +547,7 @@ fn update(page: &mut Page, id: usize, props: p::Properties, creating: bool) -> R
                 return Err(Error::invalid("fill must be #RRGGBBAA"));
             }
             u32::from_str_radix(&value[1..], 16)
-                .map(gpui::rgba)
+                .map(rovar_core::paint::rgba)
                 .map_err(|_| Error::invalid("Invalid fill color"))
         })
         .transpose()?;

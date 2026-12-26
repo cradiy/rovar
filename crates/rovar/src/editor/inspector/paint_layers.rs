@@ -1,6 +1,7 @@
 use super::*;
 use crate::scene::history::PaintTarget;
 use crate::scene::paint_layers::Fill;
+use crate::scene::paint_layers::FillPaint;
 use std::borrow::Cow;
 
 impl Workspace {
@@ -320,7 +321,7 @@ impl Workspace {
                 } else if b.fill_layers.is_empty() {
                     let mut fill =
                         Fill::from_shape(&Shape::new(0, None, ShapeKind::Rectangle, b.rect));
-                    fill.color = rgb(0xffffff);
+                    fill.color = rovar_core::paint::rgb(0xffffff);
                     fill.apply_board(b);
                     b.fill_enabled = false;
                 } else {

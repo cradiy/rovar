@@ -8,7 +8,7 @@ use gpui::TestAppContext;
 fn style(name: &str, color: u32) -> ColorStyle {
     ColorStyle {
         name: name.into(),
-        color: rgb(color),
+        color: rovar_core::paint::rgb(color),
         gradient: None,
     }
 }
@@ -16,10 +16,10 @@ fn style(name: &str, color: u32) -> ColorStyle {
 fn gradient_style(name: &str, color: u32) -> ColorStyle {
     let mut style = style(name, color);
     let mut gradient = crate::scene::artboard::LinearGradient::default();
-    gradient.kind = gpui::GradientKind::Radial;
+    gradient.kind = rovar_core::paint::GradientKind::Radial;
     gradient.angle = 37.;
-    gradient.stop_mut(0).unwrap().color = rgb(color);
-    gradient.stop_mut(1).unwrap().color = gpui::rgba(0x8855ff40);
+    gradient.stop_mut(0).unwrap().color = rovar_core::paint::rgb(color);
+    gradient.stop_mut(1).unwrap().color = rovar_core::paint::rgba(0x8855ff40);
     gradient.add_stop();
     style.gradient = Some(gradient);
     style
@@ -120,8 +120,8 @@ fn cross_document_paste_preserves_conflicting_colors_and_undo_removes_import(
             w.set_document_color(id.clone(), Some(style("Other brand", 0xff0000)), window, cx);
             w.paste_selection(window, cx);
             assert_eq!(w.shapes.len(), 2);
-            assert_eq!(w.shapes[0].color, rgb(0xff0000));
-            assert_eq!(w.shapes[1].color, rgb(0xaabbcc));
+            assert_eq!(w.shapes[0].color, rovar_core::paint::rgb(0xff0000));
+            assert_eq!(w.shapes[1].color, rovar_core::paint::rgb(0xaabbcc));
             assert_eq!(w.shapes[1].fill_mode, FillMode::Linear);
             assert_eq!(
                 w.shapes[1].gradient,
@@ -133,7 +133,10 @@ fn cross_document_paste_preserves_conflicting_colors_and_undo_removes_import(
             w.undo_redo(false, window, cx);
             assert_eq!(w.shapes.len(), 1);
             assert_eq!(w.colors.palette.len(), 1);
-            assert_eq!(w.colors.palette[&id].color, rgb(0xff0000));
+            assert_eq!(
+                w.colors.palette[&id].color,
+                rovar_core::paint::rgb(0xff0000)
+            );
             w.undo_redo(true, window, cx);
             assert_eq!(w.shapes[1].color_style.as_deref(), Some(imported.as_str()));
         })
@@ -174,7 +177,10 @@ fn color_dialog_saves_and_cancel_keeps_existing_style(cx: &mut TestAppContext) {
     window
         .update(&mut visual.cx, |w, window, cx| {
             let id = w.colors.palette.keys().next().unwrap().clone();
-            assert_eq!(w.colors.palette[&id].color, gpui::rgba(0x12345680));
+            assert_eq!(
+                w.colors.palette[&id].color,
+                rovar_core::paint::rgba(0x12345680)
+            );
             w.open_color_dialog(Scope::Document, Some(id), false, window, cx);
             w.colors
                 .value
@@ -188,7 +194,7 @@ fn color_dialog_saves_and_cancel_keeps_existing_style(cx: &mut TestAppContext) {
         .update(&mut visual.cx, |w, _, _| {
             assert_eq!(
                 w.colors.palette.values().next().unwrap().color,
-                gpui::rgba(0x12345680)
+                rovar_core::paint::rgba(0x12345680)
             );
         })
         .unwrap();
@@ -210,7 +216,7 @@ fn document(id: &str) -> Document {
                 height: 50.,
             },
         );
-        shape.color = rgb(0xaabbcc);
+        shape.color = rovar_core::paint::rgb(0xaabbcc);
         shape.color_style = Some(id.into());
         page.shapes.push(shape);
         page.next_id = 2;
@@ -268,7 +274,10 @@ fn gradient_dialog_selects_stops_and_saves_angle_color_and_position(cx: &mut Tes
             let gradient = style.gradient.as_ref().unwrap();
             assert_eq!(gradient.angle, 135.);
             assert_eq!(gradient.stop(2).unwrap().position, 0.3);
-            assert_eq!(gradient.stop(2).unwrap().color, gpui::rgba(0x22aaff80));
+            assert_eq!(
+                gradient.stop(2).unwrap().color,
+                rovar_core::paint::rgba(0x22aaff80)
+            );
         })
         .unwrap();
 }
@@ -609,7 +618,7 @@ fn document_colors_update_all_pages_delete_without_repainting_and_undo(cx: &mut 
             current
                 .pages
                 .iter()
-                .all(|p| p.shapes[0].color == rgb(0xff4466))
+                .all(|p| p.shapes[0].color == rovar_core::paint::rgb(0xff4466))
         );
         assert!(
             current
@@ -639,7 +648,8 @@ fn document_colors_update_all_pages_delete_without_repainting_and_undo(cx: &mut 
             current
                 .pages
                 .iter()
-                .all(|p| p.shapes[0].color_style.is_none() && p.shapes[0].color == rgb(0xff4466))
+                .all(|p| p.shapes[0].color_style.is_none()
+                    && p.shapes[0].color == rovar_core::paint::rgb(0xff4466))
         );
         w.undo_redo(false, window, cx);
         let restored = Document::decode(&w.snapshot_document(&doc.id, cx).unwrap().0).unwrap();
@@ -655,9 +665,9 @@ fn document_colors_update_all_pages_delete_without_repainting_and_undo(cx: &mut 
                 .all(|p| p.shapes[0].color_style.as_deref() == Some(&id))
         );
         w.undo_redo(false, window, cx);
-        assert_eq!(w.shapes[0].color, rgb(0xaabbcc));
+        assert_eq!(w.shapes[0].color, rovar_core::paint::rgb(0xaabbcc));
         w.select_shape(1, cx);
-        w.edit_shape(|s| s.color = rgb(0xffffff));
+        w.edit_shape(|s| s.color = rovar_core::paint::rgb(0xffffff));
         assert!(w.shapes[0].color_style.is_none());
         w.undo_redo(false, window, cx);
         assert_eq!(w.shapes[0].color_style.as_deref(), Some(id.as_str()));
@@ -703,7 +713,7 @@ fn library_colors_copy_values_and_persist_without_changing_applied_objects(
         w.attach_library(library.clone(), cx);
         w.select_shape(1, cx);
         w.apply_color_style(Scope::Local, &id, false, window, cx);
-        assert_eq!(w.shapes[0].color, rgb(0x336699));
+        assert_eq!(w.shapes[0].color, rovar_core::paint::rgb(0x336699));
         assert!(w.shapes[0].color_style.is_none());
         assert_eq!(w.shapes[0].fill_mode, FillMode::Linear);
         assert_eq!(
@@ -714,7 +724,7 @@ fn library_colors_copy_values_and_persist_without_changing_applied_objects(
             l.set_color(id.clone(), Some(style("Updated", 0xff0000)), cx)
                 .unwrap()
         });
-        assert_eq!(w.shapes[0].color, rgb(0x336699));
+        assert_eq!(w.shapes[0].color, rovar_core::paint::rgb(0x336699));
         w.undo_redo(false, window, cx);
         assert!(w.shapes[0].color_style.is_some());
     });
@@ -722,5 +732,5 @@ fn library_colors_copy_values_and_persist_without_changing_applied_objects(
     let saved: Palette =
         serde_json::from_slice(&std::fs::read(root.path().join("components/colors.json")).unwrap())
             .unwrap();
-    assert_eq!(saved[&id].color, rgb(0xff0000));
+    assert_eq!(saved[&id].color, rovar_core::paint::rgb(0xff0000));
 }

@@ -37,7 +37,9 @@ impl Workspace {
                                     .rounded(px(3.))
                                     .overflow_hidden()
                                     .bg(gpui::checkerboard(Color::Checker.color(), 4.))
-                                    .child(div().size_full().bg(p.color)),
+                                    .child(
+                                        div().size_full().bg(crate::scene::paint::color(p.color)),
+                                    ),
                             )
                             .on_click(cx.listener(move |this, _, _, cx| {
                                 this.history.borrow_mut().break_group();
@@ -127,7 +129,12 @@ impl Workspace {
                     .p(px(2.))
                     .shadow_sm()
                     .cursor(gpui::CursorStyle::ClosedHand)
-                    .child(div().size_full().rounded_full().bg(p.color))
+                    .child(
+                        div()
+                            .size_full()
+                            .rounded_full()
+                            .bg(crate::scene::paint::color(p.color)),
+                    )
                     .on_mouse_down(
                         MouseButton::Left,
                         cx.listener(move |this, event, window, cx| {
@@ -185,7 +192,7 @@ impl Workspace {
     ) {
         let change = |mode: &mut FillMode| {
             if let FillMode::Points(g) = mode {
-                g.points[index].position = position;
+                g.points[index].position = rovar_core::geometry::point(position.x, position.y);
             }
         };
         if self.selected_shape.is_some() {

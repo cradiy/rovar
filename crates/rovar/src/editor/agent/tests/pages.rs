@@ -214,7 +214,7 @@ fn inactive_master_edits_refresh_visible_instances_without_switching_pages(
         let result = execute(w, &edit, window, cx).unwrap();
         assert_eq!(result["changed_pages"].as_array().unwrap().len(), 2);
         assert_eq!(w.pages.active, instance_page);
-        assert_eq!(w.shapes[0].color, gpui::rgb(0xab3456));
+        assert_eq!(w.shapes[0].color, rovar_core::paint::rgb(0xab3456));
         assert_eq!(w.shapes[0].radius, 12.);
         assert_eq!(w.selection_ids(), [id].into());
         assert_eq!(w.view_state(), view);

@@ -7,7 +7,7 @@ use crate::{
 fn style(name: &str, color: u32) -> ColorStyle {
     ColorStyle {
         name: name.into(),
-        color: gpui::rgb(color),
+        color: rovar_core::paint::rgb(color),
         gradient: Some(crate::scene::artboard::LinearGradient::default()),
     }
 }

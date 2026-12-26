@@ -1,5 +1,6 @@
 use super::*;
 use crate::document::Page;
+use crate::scene::image_fill::ImagePaint;
 use crate::scene::layer::LayerGroup;
 #[cfg(test)]
 mod tests;
@@ -446,7 +447,7 @@ pub(in crate::editor) fn insert_nodes(
                     })
                     .collect();
                 shape.set_bezier(&nodes, *closed);
-                shape.color = gpui::Rgba {
+                shape.color = rovar_core::paint::Rgba {
                     r: color[0],
                     g: color[1],
                     b: color[2],

@@ -94,8 +94,8 @@ fn operands(this: &mut Workspace, cx: &mut Context<Workspace>) {
         Shape::new(1, None, ShapeKind::Rectangle, rect(0., 0., 100., 100.)),
         Shape::new(2, None, ShapeKind::Rectangle, rect(25., 25., 50., 50.)),
     ];
-    this.shapes[0].color = gpui::rgba(0xff0000ff);
-    this.shapes[1].color = gpui::rgba(0x0000ffff);
+    this.shapes[0].color = rovar_core::paint::rgba(0xff0000ff);
+    this.shapes[1].color = rovar_core::paint::rgba(0x0000ffff);
     this.next_id = 3;
     this.set_selection(BTreeSet::from([1, 2]), cx);
 }
@@ -173,7 +173,7 @@ fn boolean_properties_transform_the_result_and_edit_only_its_paint_source(cx: &m
             assert_eq!(this.field_value(3, cx).as_deref(), Some("100"));
             let top = this.shapes[1].clone();
             assert!(this.edit_multi_field(Property::Color, "00FF00", cx));
-            assert_eq!(this.shapes[0].color, gpui::rgb(0x00ff00));
+            assert_eq!(this.shapes[0].color, rovar_core::paint::rgb(0x00ff00));
             assert_eq!(this.shapes[1], top);
             this.undo_redo(false, window, cx);
             assert_eq!(this.field_value(5, cx).as_deref(), Some("FF0000"));

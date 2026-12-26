@@ -19,8 +19,8 @@ fn setup(this: &mut Workspace, cx: &mut Context<Workspace>) {
         Shape::new(1, None, ShapeKind::Ellipse, rect(0., 0., 100., 100.)),
         Shape::new(2, None, ShapeKind::Rectangle, rect(-50., -50., 200., 200.)),
     ];
-    this.shapes[0].color = gpui::rgba(0xff000000);
-    this.shapes[1].color = gpui::rgb(0x0000ff);
+    this.shapes[0].color = rovar_core::paint::rgba(0xff000000);
+    this.shapes[1].color = rovar_core::paint::rgb(0x0000ff);
     this.next_id = 3;
     this.set_selection(BTreeSet::from([1, 2]), cx);
 }
@@ -285,7 +285,7 @@ fn boolean_mask_holes_nested_masks_and_component_instances(cx: &mut TestAppConte
                 ShapeKind::Rectangle,
                 rect(-20., -20., 140., 140.),
             ));
-            this.shapes[2].color = gpui::rgb(0x00ff00);
+            this.shapes[2].color = rovar_core::paint::rgb(0x00ff00);
             this.next_id = 5;
             this.set_selection(BTreeSet::from([3, 4]), cx);
             this.create_mask(window, cx);

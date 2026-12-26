@@ -255,7 +255,7 @@ mod tests {
                 w.shapes[0].layer.locked = false;
                 w.view.pan.x = 100.;
                 w.view.zoom = 0.25;
-                w.shapes[0].color = rgb(0xff0000);
+                w.shapes[0].color = rovar_core::paint::rgb(0xff0000);
                 assert!(Rc::ptr_eq(&original, &w.scene_index()));
                 // Drag previews have not recorded a history change yet.
                 w.shapes[0].rect.x = 50.;
@@ -285,7 +285,7 @@ mod tests {
                     name: "Frame".into(),
                     rect,
                     layer: Default::default(),
-                    color: rgb(0xffffff),
+                    color: rovar_core::paint::rgb(0xffffff),
                     color_style: None,
                     image_fill: Default::default(),
                     fill_mode: FillMode::Solid,

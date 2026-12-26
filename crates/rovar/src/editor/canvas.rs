@@ -1,5 +1,6 @@
 use super::*;
 use crate::i18n::t;
+use crate::scene::paint_layers::FillPaint;
 use crate::ui::theme::Color;
 use gpui::{CursorStyle, DispatchPhase, HitboxBehavior, MouseMoveEvent, MouseUpEvent, canvas};
 
@@ -1007,7 +1008,7 @@ mod cache_tests {
                     match change {
                         0 => w.view.pan.x += 15.,
                         1 => {
-                            w.shapes[0].color = gpui::rgb(0x194e73);
+                            w.shapes[0].color = rovar_core::paint::rgb(0x194e73);
                             w.history.borrow_mut().mark_changed();
                         }
                         2 => {
@@ -1015,7 +1016,7 @@ mod cache_tests {
                         }
                         _ => {
                             w.history.borrow_mut().begin_preview();
-                            w.shapes[0].color = gpui::rgb(0x739a24);
+                            w.shapes[0].color = rovar_core::paint::rgb(0x739a24);
                         }
                     }
                     cx.notify();

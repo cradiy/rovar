@@ -1,6 +1,34 @@
-use super::ImageFit;
-use crate::scene::artboard::Rect;
-use gpui::Point;
+use crate::geometry::{Point, Rect, center};
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[cfg_attr(any(unix, windows), derive(schemars::JsonSchema))]
+pub enum ImageFit {
+    #[default]
+    Cover,
+    Contain,
+}
+
+#[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
+#[cfg_attr(any(unix, windows), derive(schemars::JsonSchema))]
+#[serde(bound(serialize = "", deserialize = ""))]
+#[cfg_attr(any(unix, windows), schemars(bound = ""))]
+pub struct ImageFill<A> {
+    #[serde(skip)]
+    pub asset: Option<A>,
+    pub fit: ImageFit,
+    pub opacity: f32,
+    #[serde(default)]
+    pub placement: Placement,
+}
+impl<A> Default for ImageFill<A> {
+    fn default() -> Self {
+        Self {
+            asset: None,
+            fit: ImageFit::Cover,
+            opacity: 1.,
+            placement: Placement::default(),
+        }
+    }
+}
 
 /// Image magnification relative to its fit, with offsets in frame dimensions.
 #[derive(Clone, Copy, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
@@ -54,11 +82,11 @@ impl Placement {
 
     fn constrain(&mut self, frame: Rect, source: [u32; 2], fit: ImageFit) {
         let rect = self.rect(frame, source, fit);
-        let delta = crate::scene::rotation::center(rect) - crate::scene::rotation::center(frame);
+        let delta = center(rect) - center(frame);
         self.offset = [delta.x / frame.width, delta.y / frame.height];
     }
 
-    pub fn pan(&mut self, delta: Point<f32>, frame: Rect, source: [u32; 2], fit: ImageFit) {
+    pub fn pan(&mut self, delta: Point, frame: Rect, source: [u32; 2], fit: ImageFit) {
         self.offset[0] += delta.x / frame.width;
         self.offset[1] += delta.y / frame.height;
         self.constrain(frame, source, fit);
@@ -67,7 +95,7 @@ impl Placement {
     pub fn zoom_at(
         &mut self,
         zoom: f32,
-        anchor: Point<f32>,
+        anchor: Point,
         frame: Rect,
         source: [u32; 2],
         fit: ImageFit,
@@ -76,8 +104,8 @@ impl Placement {
         let zoom = zoom.clamp(1., 16.);
         let ratio = zoom / self.zoom;
         self.zoom = zoom;
-        let center = anchor + (crate::scene::rotation::center(before) - anchor) * ratio;
-        let delta = center - crate::scene::rotation::center(frame);
+        let zoomed_center = anchor + (center(before) - anchor) * ratio;
+        let delta = zoomed_center - center(frame);
         self.offset = [delta.x / frame.width, delta.y / frame.height];
         self.constrain(frame, source, fit);
     }
@@ -86,7 +114,7 @@ impl Placement {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use gpui::point;
+    use crate::geometry::point;
 
     #[test]
     fn crop_stays_covered_and_zoom_preserves_the_image_point_under_the_pointer() {

@@ -275,7 +275,7 @@ fn angular_seam_drag_keeps_colors_and_can_be_undone(cx: &mut TestAppContext) {
     click(&mut visual, "fill-linear");
     window
         .update(&mut visual.cx, |w, _, cx| {
-            w.mutate_gradient(|g| g.kind = gpui::GradientKind::Angular, cx);
+            w.mutate_gradient(|g| g.kind = rovar_core::paint::GradientKind::Angular, cx);
             cx.notify();
         })
         .unwrap();
@@ -635,9 +635,9 @@ fn gradient_geometry_reverse_and_stop_edits_preserve_modes_and_history(cx: &mut 
     click(&mut visual, "property-8");
     visual.simulate_keystrokes("secondary-a 3 0 enter");
     for (id, kind) in [
-        ("gradient-radial", gpui::GradientKind::Radial),
-        ("gradient-angular", gpui::GradientKind::Angular),
-        ("gradient-diamond", gpui::GradientKind::Diamond),
+        ("gradient-radial", rovar_core::paint::GradientKind::Radial),
+        ("gradient-angular", rovar_core::paint::GradientKind::Angular),
+        ("gradient-diamond", rovar_core::paint::GradientKind::Diamond),
     ] {
         let panel = visual.debug_bounds("color-panel").unwrap();
         let picker = visual.debug_bounds("color-picker-sv").unwrap();
@@ -676,7 +676,7 @@ fn gradient_geometry_reverse_and_stop_edits_preserve_modes_and_history(cx: &mut 
         .update(&mut visual.cx, |this, window, cx| {
             assert_eq!(
                 this.selected_shape().unwrap().gradient.kind,
-                gpui::GradientKind::Diamond
+                rovar_core::paint::GradientKind::Diamond
             );
             this.replay_history(false, window, cx);
             assert_eq!(this.selected_shape().unwrap().fill_mode, FillMode::Solid);

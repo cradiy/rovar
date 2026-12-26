@@ -15,7 +15,7 @@ fn failed_color_writes_keep_the_latest_edit_for_refresh_retry(cx: &mut gpui::Tes
     let id = uuid::Uuid::new_v4().to_string();
     let style = |color| crate::scene::color_styles::ColorStyle {
         name: "Brand".into(),
-        color: gpui::rgb(color),
+        color: rovar_core::paint::rgb(color),
         gradient: None,
     };
     library.update(cx, |library, cx| {

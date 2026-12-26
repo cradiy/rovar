@@ -22,7 +22,7 @@ fn color_style_bindings_target_layers_and_unicode_ranges_and_delete_without_repa
         let style=result["created_color_styles"]["$accent"].clone();
         let ids=&result["created"];
         let page=w.snapshot_page(cx).0;
-        assert_eq!(page.shapes[0].color,gpui::rgb(0xffffff));
+        assert_eq!(page.shapes[0].color,rovar_core::paint::rgb(0xffffff));
         assert_eq!(page.shapes[0].fill_layers[0].color_style.as_deref(),style.as_str());
         assert_eq!(page.texts[0].styles.at(1).color_style.as_deref(),style.as_str());
         assert!(page.texts[0].styles.at(0).color_style.is_none());
@@ -37,7 +37,7 @@ fn color_style_bindings_target_layers_and_unicode_ranges_and_delete_without_repa
         assert!(changed.shapes[0].fill_layers[0].hidden);
         assert_eq!(changed.shapes[0].stroke.fill_mode,FillMode::Linear);
         assert_eq!(changed.texts[0].styles.at(1).fill_mode,FillMode::Linear);
-        assert_eq!(changed.texts[0].styles.at(0).color,gpui::rgb(0x112233));
+        assert_eq!(changed.texts[0].styles.at(0).color,rovar_core::paint::rgb(0x112233));
         let list=request(w,"colors.list",json!({}));
         let listed=execute(w,&list,window,cx).unwrap();
         let noop=apply(w,json!([{"op":"update_color_style","id":style,"paint":listed["styles"][0]["paint"]}]));
@@ -126,15 +126,15 @@ fn shared_styles_refresh_component_baselines_and_preserve_overrides_across_pages
         let before_pages=w.agent_pages(cx);
         let changed=execute(w,&update,window,cx).unwrap();
         assert!(changed["changed_pages"].as_array().unwrap().contains(&json!(page_id)));
-        assert_eq!(w.shapes[0].color,gpui::rgb(0x00ff00));
-        assert_eq!(w.shapes[1].color,gpui::rgb(0xff0000));
+        assert_eq!(w.shapes[0].color,rovar_core::paint::rgb(0x00ff00));
+        assert_eq!(w.shapes[1].color,rovar_core::paint::rgb(0xff0000));
         let other=&w.pages.entries.iter().find(|s|s.page.id==page_id).unwrap().page;
-        assert_eq!(other.shapes[0].color,gpui::rgb(0x00ff00));
+        assert_eq!(other.shapes[0].color,rovar_core::paint::rgb(0x00ff00));
         let baseline:crate::document::Page=serde_json::from_value(other.hierarchy.components[&id].baseline.clone()).unwrap();
-        assert_eq!(baseline.shapes[0].color,gpui::rgb(0x00ff00));
+        assert_eq!(baseline.shapes[0].color,rovar_core::paint::rgb(0x00ff00));
         let resize=apply(w,json!([{"op":"update","id":result["created"]["$master"],"properties":{"radius":12}}]));
         execute(w,&resize,window,cx).unwrap();
-        assert_eq!(w.shapes[1].color,gpui::rgb(0xff0000));
+        assert_eq!(w.shapes[1].color,rovar_core::paint::rgb(0xff0000));
         assert_eq!(w.shapes[1].radius,12.);
         w.undo_redo(false,window,cx);
         w.undo_redo(false,window,cx);

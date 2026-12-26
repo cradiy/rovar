@@ -101,7 +101,7 @@ pub(super) fn property_caption(label: &'static str) -> Div {
         .child(label)
 }
 
-pub(super) fn hex(color: gpui::Rgba) -> String {
+pub(super) fn hex(color: rovar_core::paint::Rgba) -> String {
     format!(
         "{:02X}{:02X}{:02X}",
         (color.r * 255.).round() as u8,

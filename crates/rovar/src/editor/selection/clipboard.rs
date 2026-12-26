@@ -27,7 +27,7 @@ fn visit_clipboard_colors(
     clipboard: &mut ObjectClipboard,
     mut f: impl FnMut(
         &mut Option<String>,
-        &mut gpui::Rgba,
+        &mut rovar_core::paint::Rgba,
         &mut FillMode,
         &mut crate::scene::artboard::LinearGradient,
     ),

@@ -1,43 +1,26 @@
 use crate::asset::{AssetContent, FileAsset};
 use gpui::{Bounds, Div, Pixels, Window, div, point, prelude::*, px, size};
+pub use rovar_core::image_fill::{ImageFit, Placement};
 use std::sync::Arc;
-mod placement;
-pub use placement::Placement;
-
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
-#[cfg_attr(any(unix, windows), derive(schemars::JsonSchema))]
-pub enum ImageFit {
-    #[default]
-    Cover,
-    Contain,
+pub type ImageFill = rovar_core::image_fill::ImageFill<Arc<FileAsset>>;
+pub(crate) trait ImagePaint: Sized {
+    fn element(&self) -> Div;
+    fn element_with_radii(&self, radii: gpui::Corners<Pixels>) -> Div;
+    fn paint(&self, bounds: Bounds<Pixels>, window: &mut Window, cx: &gpui::App);
+    fn paint_with_radii(
+        &self,
+        bounds: Bounds<Pixels>,
+        radii: gpui::Corners<Pixels>,
+        window: &mut Window,
+        cx: &gpui::App,
+    );
 }
-
-#[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
-#[cfg_attr(any(unix, windows), derive(schemars::JsonSchema))]
-pub struct ImageFill {
-    #[serde(skip)]
-    pub asset: Option<Arc<FileAsset>>,
-    pub fit: ImageFit,
-    pub opacity: f32,
-    #[serde(default)]
-    pub placement: Placement,
-}
-impl Default for ImageFill {
-    fn default() -> Self {
-        Self {
-            asset: None,
-            fit: ImageFit::Cover,
-            opacity: 1.,
-            placement: Placement::default(),
-        }
-    }
-}
-impl ImageFill {
-    pub fn element(&self) -> Div {
+impl ImagePaint for ImageFill {
+    fn element(&self) -> Div {
         self.element_with_radii(Default::default())
     }
 
-    pub fn element_with_radii(&self, radii: gpui::Corners<Pixels>) -> Div {
+    fn element_with_radii(&self, radii: gpui::Corners<Pixels>) -> Div {
         let fill = self.clone();
         div().overflow_hidden().opacity(self.opacity).child(
             gpui::canvas(
@@ -48,11 +31,11 @@ impl ImageFill {
         )
     }
 
-    pub fn paint(&self, bounds: Bounds<Pixels>, window: &mut Window, cx: &gpui::App) {
+    fn paint(&self, bounds: Bounds<Pixels>, window: &mut Window, cx: &gpui::App) {
         self.paint_with_radii(bounds, Default::default(), window, cx);
     }
 
-    pub(crate) fn paint_with_radii(
+    fn paint_with_radii(
         &self,
         bounds: Bounds<Pixels>,
         radii: gpui::Corners<Pixels>,

@@ -133,7 +133,7 @@ pub(super) fn apply_shape_field(
             return false;
         };
         let alpha = target.a;
-        *target = rgb(value);
+        *target = rovar_core::paint::rgb(value);
         target.a = alpha;
         return true;
     }
@@ -235,9 +235,12 @@ pub(super) fn apply_text_field(
         };
         text.editor.update(cx, |editor, cx| {
             if property == TextBackgroundColor {
-                editor.apply_style(StyleChange::BackgroundColor(rgb(color)), cx);
+                editor.apply_style(
+                    StyleChange::BackgroundColor(rovar_core::paint::rgb(color)),
+                    cx,
+                );
             } else {
-                editor.apply_color(rgb(color), stop, false, cx);
+                editor.apply_color(rovar_core::paint::rgb(color), stop, false, cx);
             }
         });
         return true;
@@ -318,7 +321,7 @@ pub(super) fn apply_field(
             return false;
         };
         let alpha = target.a;
-        *target = rgb(value);
+        *target = rovar_core::paint::rgb(value);
         target.a = alpha;
         return true;
     }

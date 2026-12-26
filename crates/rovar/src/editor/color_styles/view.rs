@@ -1,4 +1,5 @@
 use super::*;
+use crate::scene::paint::PaintBackground;
 use crate::ui::theme::Color;
 use uic::components::{
     color_picker::{AlphaSlider, ColorPicker, ColorPickerAppearance},
@@ -228,10 +229,10 @@ impl Workspace {
             .child(
                 div().flex().gap(px(3.)).children(
                     [
-                        (gpui::GradientKind::Linear, "gradient-linear"),
-                        (gpui::GradientKind::Radial, "gradient-radial"),
-                        (gpui::GradientKind::Angular, "gradient-angular"),
-                        (gpui::GradientKind::Diamond, "gradient-diamond"),
+                        (rovar_core::paint::GradientKind::Linear, "gradient-linear"),
+                        (rovar_core::paint::GradientKind::Radial, "gradient-radial"),
+                        (rovar_core::paint::GradientKind::Angular, "gradient-angular"),
+                        (rovar_core::paint::GradientKind::Diamond, "gradient-diamond"),
                     ]
                     .map(|(kind, key)| {
                         button(key, t(key))
@@ -289,9 +290,10 @@ impl Workspace {
                     .child(self.style_number_input(true, cx))
                     .child(self.style_number_input(false, cx)),
             )
-            .when(gradient.kind == gpui::GradientKind::Angular, |el| {
-                el.child(self.gradient_seam_control(true, cx))
-            })
+            .when(
+                gradient.kind == rovar_core::paint::GradientKind::Angular,
+                |el| el.child(self.gradient_seam_control(true, cx)),
+            )
     }
 
     fn style_number_input(&self, angle: bool, cx: &mut Context<Self>) -> Div {
@@ -359,11 +361,12 @@ impl Workspace {
         cx: &mut Context<Self>,
     ) -> impl IntoElement + use<> {
         let dialog = self.colors.dialog.as_ref().unwrap();
-        let color = parse_color(&self.colors.value.read(cx).value()).unwrap_or(rgb(0x303039));
-        let preview = dialog
-            .gradient
-            .as_ref()
-            .map_or_else(|| color.into(), |g| g.background());
+        let color = parse_color(&self.colors.value.read(cx).value())
+            .unwrap_or(rovar_core::paint::rgb(0x303039));
+        let preview = dialog.gradient.as_ref().map_or_else(
+            || crate::scene::paint::color(color).into(),
+            |g| g.background(),
+        );
         div()
             .absolute()
             .inset_0()

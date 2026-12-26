@@ -18,7 +18,7 @@ pub(crate) struct Paint {
 
 impl Paint {
     pub fn new(
-        color: gpui::Rgba,
+        color: rovar_core::paint::Rgba,
         mode: FillMode,
         gradient: LinearGradient,
         image: ImageFill,

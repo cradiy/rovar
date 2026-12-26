@@ -81,20 +81,20 @@ pub(crate) enum Direction {
     Grid,
 }
 
-pub(crate) fn color(value: &str) -> Option<gpui::Rgba> {
+pub(crate) fn color(value: &str) -> Option<rovar_core::paint::Rgba> {
     let hex = value.strip_prefix('#')?;
     if !hex.bytes().all(|byte| byte.is_ascii_hexdigit()) {
         return None;
     }
     let value = u32::from_str_radix(hex, 16).ok()?;
     match hex.len() {
-        6 => Some(gpui::rgb(value)),
-        8 => Some(gpui::rgba(value)),
+        6 => Some(rovar_core::paint::rgb(value)),
+        8 => Some(rovar_core::paint::rgba(value)),
         _ => None,
     }
 }
 
-pub(crate) fn hex(color: gpui::Rgba) -> String {
+pub(crate) fn hex(color: rovar_core::paint::Rgba) -> String {
     format!(
         "#{:02X}{:02X}{:02X}{:02X}",
         (color.r * 255.).round() as u8,

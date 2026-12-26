@@ -16,9 +16,9 @@ impl Workspace {
             .into_iter()
             .any(|delta| delta.abs() > 0.000001)
             {
-                self.inspector
-                    .background_picker
-                    .update(cx, |picker, cx| picker.set_value(color, cx));
+                self.inspector.background_picker.update(cx, |picker, cx| {
+                    picker.set_value(crate::scene::paint::color(color), cx)
+                });
             }
         }
     }
@@ -64,7 +64,9 @@ impl Workspace {
                                 this.inspector.paint_popovers[2]
                                     .update(cx, |state, cx| state.close(window, cx));
                                 this.change_text_style(
-                                    StyleChange::Background((!enabled).then(|| rgb(0xffe066))),
+                                    StyleChange::Background(
+                                        (!enabled).then(|| rovar_core::paint::rgb(0xffe066)),
+                                    ),
                                     cx,
                                 );
                                 this.sync_fields(cx);

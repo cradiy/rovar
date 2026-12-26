@@ -1,39 +1,35 @@
 use super::*;
+use crate::scene::paint_layers::FillPaint;
 use crate::{
     agent::protocol::appearance as dto,
     document::{AssetUse, Page},
     scene::{
-        artboard::{FillMode, GradientStop, LinearGradient},
+        artboard::{FillMode, LinearGradient},
         image_fill::ImageFill,
         paint_layers::Fill,
         shape::{Stroke, StrokeAlign},
     },
 };
 
-fn color(value: &str) -> Result<gpui::Rgba> {
+fn color(value: &str) -> Result<rovar_core::paint::Rgba> {
     crate::scene::presentation::property::color(value)
         .ok_or_else(|| Error::invalid("Color must be #RRGGBB or #RRGGBBAA"))
 }
 
 pub(super) fn describe_paint(
-    color: gpui::Rgba,
+    color: rovar_core::paint::Rgba,
     mode: FillMode,
     gradient: &LinearGradient,
     image: &ImageFill,
     image_hash: Option<&str>,
 ) -> dto::Paint {
-    use dto::{GradientKind as K, Paint};
+    use dto::Paint;
     match mode {
         FillMode::Solid => Paint::Solid {
             color: crate::scene::presentation::property::hex(color),
         },
         FillMode::Linear => Paint::Gradient {
-            kind: match gradient.kind {
-                gpui::GradientKind::Linear => K::Linear,
-                gpui::GradientKind::Radial => K::Radial,
-                gpui::GradientKind::Angular => K::Angular,
-                gpui::GradientKind::Diamond => K::Diamond,
-            },
+            kind: gradient.kind,
             angle: gradient.angle,
             seam_width: gradient.seam_width,
             stops: gradient
@@ -136,13 +132,13 @@ pub(super) fn describe(page: &Page, id: usize, properties: &mut Value) {
 }
 
 pub(super) fn paint(page: &Page, value: &dto::Paint) -> Result<Fill> {
-    use dto::{GradientKind as K, Paint};
+    use dto::Paint;
     let mut fill = Fill {
         enabled: true,
         hidden: false,
         opacity: 1.,
         color_style: None,
-        color: gpui::rgb(0xffffff),
+        color: rovar_core::paint::rgb(0xffffff),
         fill_mode: FillMode::Solid,
         gradient: Default::default(),
         image_fill: Default::default(),
@@ -182,7 +178,7 @@ pub(super) fn paint(page: &Page, value: &dto::Paint) -> Result<Fill> {
                             id
                         }
                     };
-                    Ok(GradientStop {
+                    Ok(rovar_core::paint::GradientStop {
                         id,
                         position: stop.position,
                         midpoint: stop.midpoint,
@@ -190,18 +186,8 @@ pub(super) fn paint(page: &Page, value: &dto::Paint) -> Result<Fill> {
                     })
                 })
                 .collect::<Result<Vec<_>>>()?;
-            fill.gradient = LinearGradient::from_stops(
-                *angle,
-                match kind {
-                    K::Linear => gpui::GradientKind::Linear,
-                    K::Radial => gpui::GradientKind::Radial,
-                    K::Angular => gpui::GradientKind::Angular,
-                    K::Diamond => gpui::GradientKind::Diamond,
-                },
-                *seam_width,
-                stops,
-            )
-            .map_err(|e| Error::invalid(e.to_string()))?;
+            fill.gradient = LinearGradient::from_stops(*angle, *kind, *seam_width, stops)
+                .map_err(|e| Error::invalid(e.to_string()))?;
             fill.fill_mode = FillMode::Linear;
         }
         Paint::Points { gradient } => fill.fill_mode = FillMode::Points(*gradient),

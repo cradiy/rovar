@@ -1,6 +1,6 @@
 use crate::i18n::t;
 use crate::scene::artboard::{FillMode, LinearGradient, Rect};
-use gpui::{Background, Point, Rgba, rgb};
+use gpui::{Background, Point};
 use std::sync::Arc;
 mod vector;
 pub(crate) use vector::arrow_wings;
@@ -23,59 +23,9 @@ pub(crate) fn label(kind: ShapeKind) -> &'static str {
     }
 }
 
-#[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
-pub(crate) struct Stroke {
-    #[serde(default)]
-    pub hidden: bool,
-    #[serde(default = "super::paint_layers::opacity")]
-    pub opacity: f32,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub color_style: Option<String>,
-    pub enabled: bool,
-    pub width: f32,
-    pub align: StrokeAlign,
-    #[serde(with = "crate::document::rgba")]
-    pub color: Rgba,
-    pub fill_mode: FillMode,
-    pub gradient: LinearGradient,
-}
-
-impl Default for Stroke {
-    fn default() -> Self {
-        Self {
-            opacity: 1.,
-            hidden: false,
-            color_style: None,
-            enabled: false,
-            width: 1.,
-            align: StrokeAlign::Inside,
-            color: rgb(0x27232f),
-            fill_mode: FillMode::Solid,
-            gradient: LinearGradient::default(),
-        }
-    }
-}
-
-impl Stroke {
-    pub fn background(&self) -> Background {
-        if self.hidden {
-            return gpui::rgba(0).into();
-        }
-        let background: Background = match self.fill_mode {
-            FillMode::Solid => self.color.into(),
-            FillMode::Linear => self.gradient.background(),
-            FillMode::Image | FillMode::Points(_) => gpui::rgba(0).into(),
-        };
-        background.opacity(self.opacity)
-    }
-    pub fn outset(&self) -> f32 {
-        if !self.enabled {
-            return 0.;
-        }
-        self.align.outset(self.width)
-    }
-}
-
+use super::paint::PaintBackground;
+pub(crate) use rovar_core::paint::Stroke;
+use rovar_core::paint::{Rgba, rgb};
 pub(crate) use rovar_core::path::PathPoints;
 
 #[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
@@ -115,7 +65,6 @@ pub(crate) struct Shape {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub stroke_layers: Vec<Stroke>,
     pub stroke: Stroke,
-    #[serde(with = "crate::document::rgba")]
     pub color: Rgba,
     pub fill_mode: FillMode,
     pub gradient: LinearGradient,
@@ -173,7 +122,7 @@ impl Shape {
     }
     pub fn background(&self) -> Background {
         let background: Background = match self.fill_mode {
-            FillMode::Solid => self.color.into(),
+            FillMode::Solid => super::paint::color(self.color).into(),
             FillMode::Linear => self.gradient.background(),
             FillMode::Image | FillMode::Points(_) => gpui::rgba(0).into(),
         };

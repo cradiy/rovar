@@ -192,7 +192,7 @@ fn merged_documents_keep_action_only_images_from_both_sides(cx: &mut TestAppCont
         let asset = crate::asset::FileAsset::load(image_path.clone()).unwrap();
         let mut edited = base.clone();
         let paint = Paint::new(
-            gpui::white().into(),
+            rovar_core::paint::rgb(0xffffff),
             FillMode::Image,
             Default::default(),
             ImageFill {

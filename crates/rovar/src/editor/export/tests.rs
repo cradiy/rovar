@@ -234,7 +234,7 @@ fn exported_text_keeps_wrapping_rich_styles_and_alignment(cx: &mut TestAppContex
                 ..Default::default()
             };
             let red = TextStyle {
-                color: rgb(0xff0000),
+                color: rovar_core::paint::rgb(0xff0000),
                 ..style.clone()
             };
             doc.pages[0].texts = vec![crate::document::Text {
@@ -273,7 +273,7 @@ fn exported_text_keeps_wrapping_rich_styles_and_alignment(cx: &mut TestAppContex
             let jobs = this.component_export_jobs(window, cx).unwrap();
             let text = &jobs[0].text[&10];
             assert!(text.len() >= 3);
-            assert_eq!(text[0].style.color, rgb(0xff0000));
+            assert_eq!(text[0].style.color, rovar_core::paint::rgb(0xff0000));
             assert!(text.iter().any(|f| f.x > 1.));
             assert!(
                 text.iter()

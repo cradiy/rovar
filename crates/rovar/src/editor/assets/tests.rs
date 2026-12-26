@@ -1,4 +1,5 @@
 use super::*;
+use crate::scene::paint_layers::FillPaint;
 use crate::{scene::artboard::Artboard, scene::layer::LayerGroup};
 use gpui::{EntityInputHandler, TestAppContext, VisualTestContext};
 use std::collections::BTreeSet;
@@ -57,7 +58,7 @@ fn library_saves_preserve_action_and_paint_layer_only_images(cx: &mut TestAppCon
             editor.create_component(window, cx);
             let component = editor.components.definitions.keys().next().unwrap().clone();
             let paint = Paint::new(
-                gpui::white().into(),
+                rovar_core::paint::rgb(0xffffff),
                 FillMode::Image,
                 Default::default(),
                 ImageFill {
@@ -302,7 +303,7 @@ fn saved_group_embeds_media_and_inserts_independent_objects_with_one_undo(cx: &m
             assert_ne!(editor.shapes[0].id, editor.shapes[1].id);
             assert_eq!(editor.components.definitions.len(), 1);
             assert_eq!(editor.hierarchy.components.len(), 2);
-            editor.shapes[0].color = rgb(0xff0000);
+            editor.shapes[0].color = rovar_core::paint::rgb(0xff0000);
             assert_ne!(editor.shapes[0].color, editor.shapes[1].color);
             let (json, sources) = editor
                 .snapshot_document(&uuid::Uuid::new_v4().to_string(), cx)
@@ -493,7 +494,7 @@ fn board(id: usize, rect: Rect) -> Artboard {
         id,
         rect,
         name: "Frame".into(),
-        color: rgb(0xffffff),
+        color: rovar_core::paint::rgb(0xffffff),
         fill_mode: crate::scene::artboard::FillMode::Solid,
         gradient: Default::default(),
         image_fill: Default::default(),

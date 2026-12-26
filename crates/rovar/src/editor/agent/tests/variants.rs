@@ -97,7 +97,7 @@ fn switching_variants_preserves_instance_identity_overrides_interactions_and_und
         assert_eq!(after.node_ids()[&instance],uuids[&instance]);
         assert_eq!(after.node_ids()[&label],uuids[&label]);
         assert_eq!(after.texts.iter().find(|t|t.id==label).unwrap().content,"Custom label");
-        assert_eq!(after.shapes.iter().find(|s|s.id==background).unwrap().color,gpui::rgb(0x5566dd));
+        assert_eq!(after.shapes.iter().find(|s|s.id==background).unwrap().color,rovar_core::paint::rgb(0x5566dd));
         assert!(components::bounds(&before,instance)==components::bounds(&after,instance));
         assert_eq!(after.hierarchy.interactions[&instance].click,Some(crate::scene::presentation::Action::Back));
         assert_eq!(after.hierarchy.components[&instance].component,defs["$active"].as_str().unwrap());

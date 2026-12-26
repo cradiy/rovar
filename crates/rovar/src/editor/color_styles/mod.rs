@@ -1,6 +1,7 @@
 use super::*;
 use crate::i18n::t;
 use crate::scene::color_styles::{ColorStyle, DEFAULT_STYLE_COLOR, Palette};
+use crate::scene::paint_layers::FillPaint;
 use assets::Scope;
 use gpui::Focusable;
 use uic::components::popover::PopoverState;
@@ -18,7 +19,7 @@ pub(super) struct Dialog {
     existing: bool,
     pub(in crate::editor) gradient: Option<crate::scene::artboard::LinearGradient>,
     saved_gradient: Option<crate::scene::artboard::LinearGradient>,
-    solid: gpui::Rgba,
+    solid: rovar_core::paint::Rgba,
     scrub: Option<gradient::Scrub>,
     stop_before: Option<(crate::scene::artboard::LinearGradient, usize)>,
     pub(super) active_stop: usize,
@@ -77,6 +78,7 @@ impl State {
         subscriptions.push(
             cx.subscribe(&picker, |this, _, event: &ColorPickerEvent, cx| {
                 let (ColorPickerEvent::Preview(color) | ColorPickerEvent::Commit(color)) = *event;
+                let color = crate::scene::paint::from_color(color);
                 this.colors
                     .value
                     .update(cx, |input, cx| input.set_value(color_hex(color), cx));
@@ -90,9 +92,9 @@ impl State {
                 && value == &this.colors.value.read(cx).value()
                 && let Some(color) = parse_color(value)
             {
-                this.colors
-                    .picker
-                    .update(cx, |picker, cx| picker.set_value(color, cx));
+                this.colors.picker.update(cx, |picker, cx| {
+                    picker.set_value(crate::scene::paint::color(color), cx)
+                });
                 this.colors.error = None;
                 this.update_gradient_color(color);
             }
@@ -155,7 +157,11 @@ impl Workspace {
         }
     }
 
-    fn color_source(&self, stroke: bool, cx: &gpui::App) -> Option<(gpui::Rgba, Option<String>)> {
+    fn color_source(
+        &self,
+        stroke: bool,
+        cx: &gpui::App,
+    ) -> Option<(rovar_core::paint::Rgba, Option<String>)> {
         if let Some(shape) = self.paint_shape() {
             if !self.layer_editable(shape.id) {
                 return None;
@@ -336,7 +342,7 @@ impl Workspace {
             name: t("color-style-default").into(),
             color: self
                 .color_source(stroke, cx)
-                .map_or(rgb(DEFAULT_STYLE_COLOR), |s| s.0),
+                .map_or(rovar_core::paint::rgb(DEFAULT_STYLE_COLOR), |s| s.0),
             gradient: self.selected_gradient(stroke, cx),
         });
         for menu in &self.colors.menu {
@@ -354,9 +360,9 @@ impl Workspace {
             stop_before: None,
         });
         self.colors.error = None;
-        self.colors
-            .picker
-            .update(cx, |picker, cx| picker.set_value(style.color, cx));
+        self.colors.picker.update(cx, |picker, cx| {
+            picker.set_value(crate::scene::paint::color(style.color), cx)
+        });
         self.colors
             .name
             .update(cx, |i, cx| i.set_value(style.name, cx));
@@ -461,7 +467,7 @@ impl Workspace {
     }
 }
 
-fn color_hex(color: gpui::Rgba) -> String {
+fn color_hex(color: rovar_core::paint::Rgba) -> String {
     format!(
         "#{:02X}{:02X}{:02X}{:02X}",
         (color.r * 255.).round() as u8,
@@ -471,12 +477,16 @@ fn color_hex(color: gpui::Rgba) -> String {
     )
 }
 
-fn parse_color(value: &str) -> Option<gpui::Rgba> {
+fn parse_color(value: &str) -> Option<rovar_core::paint::Rgba> {
     let value = value.trim().trim_start_matches('#');
     if !matches!(value.len(), 6 | 8) {
         return None;
     }
     let alpha = value.len() == 8;
     let value = u32::from_str_radix(value, 16).ok()?;
-    Some(if alpha { gpui::rgba(value) } else { rgb(value) })
+    Some(if alpha {
+        rovar_core::paint::rgba(value)
+    } else {
+        rovar_core::paint::rgb(value)
+    })
 }

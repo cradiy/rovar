@@ -21,8 +21,8 @@ fn setup(this: &mut Workspace, cx: &mut Context<Workspace>) {
         Shape::new(1, None, ShapeKind::Rectangle, rect(0., 40.)),
         Shape::new(2, None, ShapeKind::Rectangle, rect(20., 40.)),
     ];
-    this.shapes[0].color = rgb(0x4080c0);
-    this.shapes[1].color = rgb(0xc06040);
+    this.shapes[0].color = rovar_core::paint::rgb(0x4080c0);
+    this.shapes[1].color = rovar_core::paint::rgb(0xc06040);
     this.next_id = 3;
     this.set_selection(BTreeSet::from([1, 2]), cx);
     this.view.zoom = 1.;
