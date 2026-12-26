@@ -17,16 +17,9 @@ impl Workspace {
         let Some(plan) = self.spacing_plan() else {
             return overlay;
         };
-        for index in 0..plan.items.len() - 1 {
-            let end = interval(plan.items[index].1, plan.axis).1;
-            let start = interval(plan.items[index + 1].1, plan.axis).0;
-            let midpoint = (start + end) / 2.;
-            let p = self.view.screen(if plan.axis == 0 {
-                point(midpoint, plan.cross)
-            } else {
-                point(plan.cross, midpoint)
-            });
-            let horizontal = plan.axis == 0;
+        for (index, (position, gap)) in plan.handles().enumerate() {
+            let p = self.view.screen(ui(position));
+            let horizontal = plan.axis() == 0;
             let cursor = if horizontal {
                 gpui::CursorStyle::ResizeLeftRight
             } else {
@@ -127,7 +120,7 @@ impl Workspace {
                                 .text_color(Color::Component.color())
                                 .cursor_text()
                                 .hover(|s| s.bg(Color::Hover.color()))
-                                .child(label(plan.gap(index)))
+                                .child(label(gap))
                                 .on_mouse_down(
                                     MouseButton::Left,
                                     cx.listener(move |this, _, window, cx| {

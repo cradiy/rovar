@@ -286,8 +286,8 @@ impl Workspace {
             GestureKind::SelectionResize { original, handle } => {
                 self.resize_selection(original, handle, delta / self.view.zoom, shift, cx);
             }
-            GestureKind::Spacing { axis, original } => {
-                self.move_spacing(axis, original, delta, cx);
+            GestureKind::Spacing { original, .. } => {
+                self.move_spacing(original, delta, cx);
             }
             GestureKind::MultiProperty { property } => {
                 self.move_multi_property(property, delta.x, shift, cx)

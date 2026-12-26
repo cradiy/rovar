@@ -483,15 +483,16 @@ impl Workspace {
                         .child(t("align-distribute"))
                 },
                 |mut menu| {
+                    let selection = self.layout_selection();
                     for action in LayoutAction::ALL {
-                        let (key, label, glyph) = action.details();
+                        let (key, label, glyph) = layout::action_details(action);
                         menu = menu.item(item(
                             key,
                             label,
                             glyph,
                             "",
                             Command::Layout(action),
-                            self.can_layout(action),
+                            selection.supports(action),
                         ));
                     }
                     menu

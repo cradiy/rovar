@@ -105,7 +105,7 @@ fn group_alignment_moves_members_once_and_single_root_has_no_alignment_frame(
             this.set_selection(BTreeSet::from([1, 2]), cx);
             this.group_selection(cx);
             let group = *this.selection_ids().first().unwrap();
-            assert!(!this.can_layout(LayoutAction::Left));
+            assert!(!this.layout_selection().supports(LayoutAction::Left));
             this.set_selection(BTreeSet::from([group, 3]), cx);
             let before = this.world_rect(group).unwrap();
             this.arrange_selection(LayoutAction::Right, cx);

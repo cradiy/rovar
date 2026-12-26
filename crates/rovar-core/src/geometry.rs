@@ -94,6 +94,17 @@ pub fn around(p: Point, center: Point, angle: f32) -> Point {
     center + vector(p - center, angle)
 }
 
+pub fn union(a: Rect, b: Rect) -> Rect {
+    let x = a.x.min(b.x);
+    let y = a.y.min(b.y);
+    Rect {
+        x,
+        y,
+        width: (a.x + a.width).max(b.x + b.width) - x,
+        height: (a.y + a.height).max(b.y + b.height) - y,
+    }
+}
+
 /// Rectangle intersection on both rectangles' edge normals, excluding the empty
 /// corners of a rotated object's axis-aligned bounding box from marquee hits.
 pub fn intersects(rect: Rect, angle: f32, marquee: Rect) -> bool {

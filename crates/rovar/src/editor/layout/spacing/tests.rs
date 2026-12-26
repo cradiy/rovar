@@ -32,7 +32,7 @@ fn vertical_gap_moves_layout_group_as_a_unit_and_undo_restores_its_frame(cx: &mu
             let frame = this.world_rect(group).unwrap();
             let child = this.world_rect(2).unwrap();
             let plan = this.spacing_plan().unwrap();
-            assert_eq!(plan.axis, 1);
+            assert_eq!(plan.axis(), 1);
             let before = this.before_geometry();
             this.apply_spacing(&plan, 90.);
             this.history.borrow_mut().record(before, None);

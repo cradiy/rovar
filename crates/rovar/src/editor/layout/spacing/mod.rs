@@ -1,23 +1,9 @@
 use super::*;
-use rovar_core::measurement::interval;
+use crate::scene::bezier::{local, ui};
+use rovar_core::arrangement::SpacingPlan as Plan;
 #[cfg(test)]
 mod tests;
 mod view;
-
-#[derive(Clone)]
-struct Plan {
-    axis: usize,
-    items: Vec<(usize, Rect)>,
-    cross: f32,
-}
-impl Plan {
-    fn gap(&self, index: usize) -> f32 {
-        interval(self.items[index + 1].1, self.axis).0 - interval(self.items[index].1, self.axis).1
-    }
-    fn ids(&self) -> BTreeSet<usize> {
-        self.items.iter().map(|(id, _)| *id).collect()
-    }
-}
 
 pub(in crate::editor) struct State {
     input: Entity<TextInput>,
@@ -77,56 +63,14 @@ impl Workspace {
             .into_iter()
             .map(|id| self.world_bounds(id).map(|r| (id, r)))
             .collect::<Option<Vec<_>>>()?;
-        for axis in 0..2 {
-            let low = rects
-                .iter()
-                .map(|(_, r)| interval(*r, 1 - axis).0)
-                .fold(f32::NEG_INFINITY, f32::max);
-            let high = rects
-                .iter()
-                .map(|(_, r)| interval(*r, 1 - axis).1)
-                .fold(f32::INFINITY, f32::min);
-            if low >= high {
-                continue;
-            }
-            let mut items = rects.clone();
-            items.sort_by(|a, b| {
-                interval(a.1, axis)
-                    .0
-                    .total_cmp(&interval(b.1, axis).0)
-                    .then(a.0.cmp(&b.0))
-            });
-            if items
-                .windows(2)
-                .any(|pair| interval(pair[0].1, axis).1 > interval(pair[1].1, axis).0 + 0.001)
-            {
-                continue;
-            }
-            return Some(Plan {
-                axis,
-                items,
-                cross: (low + high) / 2.,
-            });
-        }
-        None
+        Plan::new(rects)
     }
 
     fn apply_spacing(&mut self, plan: &Plan, gap: f32) {
-        let mut next = interval(plan.items[0].1, plan.axis).0;
-        for &(id, original) in &plan.items {
+        for (id, target) in plan.positions(gap) {
             if let Some(current) = self.world_bounds(id) {
-                let delta = next - interval(current, plan.axis).0;
-                self.translate_root(
-                    id,
-                    if plan.axis == 0 {
-                        point(delta, 0.)
-                    } else {
-                        point(0., delta)
-                    },
-                );
+                self.translate_root(id, ui(plan.delta(current, target)));
             }
-            let (start, end) = interval(original, plan.axis);
-            next += end - start + gap;
         }
     }
 
@@ -143,14 +87,14 @@ impl Workspace {
         let Some(plan) = self.spacing_plan() else {
             return;
         };
-        if index + 1 >= plan.items.len() {
+        let Some(original) = plan.gap(index) else {
             return;
-        }
+        };
         self.finish_spacing_input(false, cx);
         self.seal_text_edits(cx);
         let kind = GestureKind::Spacing {
-            axis: plan.axis,
-            original: plan.gap(index),
+            axis: plan.axis(),
+            original,
         };
         let before = self.before_geometry();
         self.spacing.drag = Some((plan, before));
@@ -159,29 +103,19 @@ impl Workspace {
 
     pub(in crate::editor) fn move_spacing(
         &mut self,
-        axis: usize,
         original: f32,
         delta: Point<f32>,
         cx: &mut Context<Self>,
     ) {
-        let Some((plan, _)) = &self.spacing.drag else {
+        let Some((plan, before)) = self.spacing.drag.take() else {
             return;
         };
-        let plan = plan.clone();
-        let distance = if axis == 0 { delta.x } else { delta.y };
-        if distance.abs() < 3. {
-            // Returning to the starting point restores unequal gaps too.
-            let before = self.spacing.drag.take().unwrap();
-            self.restore_batch(&before.1, cx);
-            self.spacing.drag = Some(before);
+        if let Some(gap) = plan.dragged_gap(original, local(delta), self.view.zoom) {
+            self.apply_spacing(&plan, gap);
         } else {
-            self.apply_spacing(
-                &plan,
-                (original + distance / self.view.zoom)
-                    .round()
-                    .clamp(0., 100_000.),
-            );
+            self.restore_batch(&before, cx);
         }
+        self.spacing.drag = Some((plan, before));
         self.sync_fields(cx);
     }
 
@@ -203,10 +137,10 @@ impl Workspace {
         let Some(plan) = self.spacing_plan() else {
             return;
         };
-        if index + 1 >= plan.items.len() {
+        let Some(original) = plan.gap(index) else {
             return;
-        }
-        let value = plan.gap(index).to_string();
+        };
+        let value = original.to_string();
         self.spacing
             .input
             .update(cx, |input, cx| input.set_value(value, cx));
@@ -221,35 +155,27 @@ impl Workspace {
         commit: bool,
         cx: &mut Context<Self>,
     ) -> bool {
-        let Some((plan, index)) = self.spacing.edit.clone() else {
+        let Some((plan, index)) = self.spacing.edit.as_ref() else {
             return true;
         };
         if !commit
-            || self.spacing.input.read(cx).value().as_ref() == plan.gap(index).to_string()
+            || self.spacing.input.read(cx).value().as_ref() == plan.gap(*index).unwrap().to_string()
             || self
                 .spacing_plan()
-                .is_none_or(|current| current.ids() != plan.ids() || current.axis != plan.axis)
+                .is_none_or(|current| current.ids() != plan.ids() || current.axis() != plan.axis())
         {
             self.spacing.edit = None;
             self.spacing.invalid = false;
             cx.notify();
             return true;
         }
-        let value = self
-            .spacing
-            .input
-            .read(cx)
-            .value()
-            .trim()
-            .parse::<f32>()
-            .ok()
-            .filter(|v| v.is_finite() && (0. ..=100_000.).contains(v));
+        let value = Plan::parse_gap(self.spacing.input.read(cx).value().as_ref());
         let Some(value) = value else {
             self.spacing.invalid = true;
             cx.notify();
             return false;
         };
-        self.spacing.edit = None;
+        let (plan, _) = self.spacing.edit.take().unwrap();
         self.spacing.invalid = false;
         self.seal_text_edits(cx);
         let before = self.before_geometry();
