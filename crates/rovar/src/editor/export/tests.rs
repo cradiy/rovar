@@ -321,7 +321,6 @@ fn video_selection_exports_original_and_hides_image_options(cx: &mut TestAppCont
                 width: 1440,
                 height: 2560,
                 content: std::sync::OnceLock::from(Ok(AssetContent::Video(Arc::new(poster)))),
-                video: true,
             }));
             this.shapes = vec![
                 video,

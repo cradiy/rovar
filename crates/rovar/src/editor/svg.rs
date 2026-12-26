@@ -102,7 +102,7 @@ impl Workspace {
                 return;
             }
             let result = if crate::svg::is_svg(&path) {
-                FileAsset::load_async(path, cx.background_executor()).await
+                crate::asset::load_async(path, cx.background_executor()).await
             } else {
                 Err(anyhow::anyhow!("Choose an SVG file"))
             };

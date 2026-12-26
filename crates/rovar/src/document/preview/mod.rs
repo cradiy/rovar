@@ -43,12 +43,7 @@ pub(crate) fn cache(
         let sources = loaded
             .assets
             .values()
-            .map(|asset| AssetSource {
-                hash: asset.hash.clone(),
-                name: asset.name(),
-                path: asset.source.clone(),
-                size: [asset.width, asset.height],
-            })
+            .map(|asset| asset.source_info())
             .collect::<Vec<_>>();
         render(document.first_page(), &sources, text_system)
     })();

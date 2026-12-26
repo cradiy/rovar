@@ -14,8 +14,7 @@ pub(crate) struct SvgAsset {
 }
 
 pub(crate) fn is_svg(path: &Path) -> bool {
-    path.extension()
-        .is_some_and(|ext| ext.eq_ignore_ascii_case("svg"))
+    rovar_core::asset::kind(path) == rovar_core::shape::ShapeKind::Svg
 }
 
 pub(crate) fn decode(source: &Source) -> Result<(u32, u32, AssetContent)> {

@@ -74,7 +74,7 @@ impl Workspace {
             let Some(path) = paths.into_iter().next() else {
                 return;
             };
-            let asset = crate::asset::FileAsset::load_async(path, cx.background_executor())
+            let asset = crate::asset::load_async(path, cx.background_executor())
                 .await
                 .and_then(|asset| {
                     anyhow::ensure!(!asset.kind().is_playable(), "{}", t("image-required"));

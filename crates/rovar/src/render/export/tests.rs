@@ -602,7 +602,7 @@ fn image_export_embeds_full_pixels_and_preserves_fit_opacity_and_clipping() {
     image::RgbaImage::from_pixel(40, 20, image::Rgba([23, 87, 145, 255]))
         .save(&source)
         .unwrap();
-    let asset = crate::asset::FileAsset::load_image(&source).unwrap();
+    let asset = crate::asset::FileAsset::load(source.clone()).unwrap();
     std::fs::remove_file(&source).unwrap();
     let mut shape = Shape::new(1, None, ShapeKind::Ellipse, rect(0., 0., 40., 40.));
     shape.fill_mode = FillMode::Image;
@@ -741,7 +741,7 @@ fn cropped_media_and_image_fills_export_the_same_selected_source_region() {
     })
     .save(&path)
     .unwrap();
-    let asset = crate::asset::FileAsset::load_image(&path).unwrap();
+    let asset = crate::asset::FileAsset::load(path.clone()).unwrap();
     for media in [false, true] {
         let mut shape = Shape::new(
             1,

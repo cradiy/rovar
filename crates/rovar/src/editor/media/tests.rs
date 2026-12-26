@@ -409,7 +409,6 @@ fn hidden_video_pauses_and_deletion_drops_playback_without_putting_it_in_history
                     width: 1920,
                     height: 1080,
                     content: std::sync::OnceLock::from(Ok(AssetContent::Video(Arc::new(poster)))),
-                    video: true,
                 }),
                 None,
                 window,

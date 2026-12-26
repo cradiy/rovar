@@ -3,7 +3,7 @@ use rovar_format::{Reader, Writer};
 use std::io::Read;
 
 use crate::scene::color_styles::ColorStyle;
-use rovar_core::document::{Index, METADATA_LIMIT, Manifest, Media, PageIndex, objects};
+use rovar_core::document::{Index, METADATA_LIMIT, Manifest, Media, PageIndex, decode_hash};
 
 fn manifest(reader: &Reader) -> Result<Index<ColorStyle>> {
     rovar_core::document::manifest(reader)
@@ -11,98 +11,6 @@ fn manifest(reader: &Reader) -> Result<Index<ColorStyle>> {
 
 pub(crate) fn read_id(reader: &Reader) -> Result<String> {
     Ok(manifest(reader)?.id().to_owned())
-}
-
-fn read_page(reader: &Reader, prefix: &str, info: PageIndex, legacy: bool) -> Result<Page> {
-    let mut page = Page {
-        id: info.id,
-        name: info.name,
-        next_id: info.next_id,
-        boards: objects(reader, prefix, "board", &info.boards)?,
-        shapes: objects(reader, prefix, "shape", &info.shapes)?,
-        texts: objects(reader, prefix, "text", &info.texts)?,
-        hierarchy: serde_json::from_slice(
-            &reader.read(&format!("{prefix}hierarchy"), METADATA_LIMIT)?,
-        )?,
-        assets: info.assets,
-    };
-    ensure!(
-        page.boards.iter().map(|x| x.id).eq(info.boards)
-            && page.shapes.iter().map(|x| x.id).eq(info.shapes)
-            && page.texts.iter().map(|x| x.id).eq(info.texts),
-        "Object index differs from page"
-    );
-    if legacy {
-        page.upgrade_node_ids();
-    }
-    page.validate()?;
-    Ok(page)
-}
-
-pub(crate) fn read_document(reader: &Reader) -> Result<Document> {
-    let document = match manifest(reader)? {
-        Index::Pages(info) => {
-            let mut pages = Vec::with_capacity(info.pages.len());
-            for id in info.pages {
-                let index: PageIndex =
-                    serde_json::from_slice(&reader.read(&format!("page/{id}"), METADATA_LIMIT)?)?;
-                ensure!(index.id == id, "Page index differs from document");
-                pages.push(read_page(
-                    reader,
-                    &format!("page/{id}/"),
-                    index,
-                    info.schema < 3,
-                )?);
-            }
-            let mut components = crate::scene::components::Definitions::new();
-            for id in info.components {
-                ensure!(uuid::Uuid::parse_str(&id).is_ok(), "Invalid component ID");
-                let mut definition: crate::scene::components::Definition = serde_json::from_slice(
-                    &reader.read(&format!("component/{id}"), METADATA_LIMIT)?,
-                )?;
-                if info.schema < 3 {
-                    definition.page.upgrade_node_ids();
-                }
-                ensure!(
-                    components.insert(id, definition).is_none(),
-                    "Duplicate component ID"
-                );
-            }
-            Document {
-                id: info.id,
-                colors: info.colors,
-                pages,
-                components,
-                component_sets: info.component_sets,
-            }
-        }
-        Index::Single(info) => {
-            ensure!(info.schema == 1, "Invalid single-page schema");
-            let page = read_page(
-                reader,
-                "",
-                PageIndex {
-                    id: info.id.clone(),
-                    name: "Page 1".into(),
-                    next_id: info.next_id,
-                    boards: info.boards,
-                    shapes: info.shapes,
-                    texts: info.texts,
-                    assets: info.assets,
-                },
-                true,
-            )?;
-            Document {
-                id: info.id,
-                colors: Default::default(),
-                pages: vec![page],
-                components: Default::default(),
-                component_sets: Default::default(),
-            }
-        }
-    };
-    document.validate()?;
-    Ok(document)
 }
 
 pub(crate) fn save(
@@ -121,7 +29,7 @@ pub(crate) fn save(
         return save_as(path, json, sources, text_system);
     }
     let mut writer = Writer::open(path)?;
-    let previous = read_document(&writer.snapshot())?;
+    let previous = Document::read(&writer.snapshot())?;
     ensure!(
         serde_json::to_vec(&previous)? == expected,
         "The file changed outside this tab. Export your changes separately"
@@ -259,15 +167,6 @@ fn put_json(writer: &mut Writer, key: &str, kind: &str, value: &impl Serialize) 
     writer.put_bytes(key, kind, &bytes)
 }
 
-fn decode_hash(value: &str) -> Result<[u8; 32]> {
-    ensure!(value.len() == 64 && value.is_ascii(), "Invalid media hash");
-    let mut digest = [0; 32];
-    for (i, byte) in digest.iter_mut().enumerate() {
-        *byte = u8::from_str_radix(&value[i * 2..i * 2 + 2], 16)?;
-    }
-    Ok(digest)
-}
-
 pub(crate) fn cache_preview(path: &Path, directory: &Path) -> Result<Option<String>> {
     let reader = Reader::open(path)?;
     if reader.entry("preview").is_none() {
@@ -308,38 +207,13 @@ pub(crate) fn load(path: &Path) -> Result<Loaded> {
     let reader = Reader::from_file(solor_io::open_regular_file(path)?.0)?;
     #[cfg(target_family = "wasm")]
     let reader = Reader::open(path)?;
-    let info = manifest(&reader)?;
-    let document = read_document(&reader)?;
-    let json = serde_json::to_vec(&document)?;
-    let mut assets = BTreeMap::new();
-    for hash in document.asset_hashes() {
-        if assets.contains_key(hash) {
-            continue;
-        }
-        let meta = info.media().get(hash).context("Missing media metadata")?;
-        ensure!(meta.size.iter().all(|v| *v > 0), "Invalid media dimensions");
-        let block = reader.block(&format!("media/{hash}"))?;
-        ensure!(
-            block.info.kind == "media" && block.info.hash == decode_hash(hash)?,
-            "Invalid media block"
-        );
+    Loaded::read(&reader, |meta, hash, block| {
         let source = crate::asset::Source::block(block, &meta.name);
-        assets.insert(
+        crate::asset::FileAsset::deferred(
+            meta.name.clone().into(),
+            source,
             hash.to_owned(),
-            crate::asset::FileAsset::deferred(
-                meta.name.clone().into(),
-                source,
-                hash.to_owned(),
-                meta.size,
-            ),
-        );
-    }
-    Ok(Loaded {
-        json,
-        assets,
-        needs_upgrade: match info {
-            Index::Single(_) => true,
-            Index::Pages(info) => info.schema < 3 || info.previous_cover.is_some(),
-        },
+            meta.size,
+        )
     })
 }

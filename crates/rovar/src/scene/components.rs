@@ -19,17 +19,7 @@ pub(crate) fn sources(page: &Page) -> Vec<crate::document::AssetSource> {
             page.extra_fills()
                 .filter_map(|f| f.image_fill.asset.as_ref()),
         )
-        .map(|a| {
-            (
-                a.hash.clone(),
-                crate::document::AssetSource {
-                    hash: a.hash.clone(),
-                    name: a.name(),
-                    path: a.source.clone(),
-                    size: [a.width, a.height],
-                },
-            )
-        })
+        .map(|a| (a.hash.clone(), a.source_info()))
         .collect::<BTreeMap<_, _>>()
         .into_values()
         .collect()

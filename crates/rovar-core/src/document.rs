@@ -1,3 +1,5 @@
+mod archive;
+pub use archive::{Loaded, decode_hash};
 pub mod identity;
 mod validation;
 use crate::{geometry::Rect, layer::LayerState, text::StyledText};
@@ -88,12 +90,6 @@ impl<Color> Index<Color> {
         match self {
             Self::Pages(info) => &info.id,
             Self::Single(info) => &info.id,
-        }
-    }
-    pub fn media(&self) -> &BTreeMap<String, Media> {
-        match self {
-            Self::Pages(info) => &info.media,
-            Self::Single(info) => &info.media,
         }
     }
 }

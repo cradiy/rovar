@@ -1265,7 +1265,6 @@ fn video_actions_author_roundtrip_and_remap_with_their_targets(cx: &mut TestAppC
                 width: 160,
                 height: 90,
                 content: std::sync::OnceLock::from(Err("No decoder in authoring test".into())),
-                video: true,
             }));
             w.shapes.push(shape);
             w.set_selection(BTreeSet::from([button]), cx);

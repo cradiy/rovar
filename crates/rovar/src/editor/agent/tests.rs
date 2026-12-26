@@ -250,7 +250,6 @@ fn interactions_resolve_targets_preserve_other_triggers_and_undo_atomically(
             source: crate::asset::Source::file(tempfile::NamedTempFile::new().unwrap().into_temp_path()),
             hash: "0".repeat(64), width: 40, height: 40,
             content: std::sync::OnceLock::from(Err("No decoder in authoring test".into())),
-            video: false,
         }));
         let media = apply(this, json!([{"op":"set_interaction","id":uid,"trigger":"click",
             "action":{"type":"media","target":uid,"command":{"type":"toggle"}}}]));

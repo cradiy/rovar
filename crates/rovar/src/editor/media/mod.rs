@@ -194,7 +194,8 @@ impl Workspace {
             let hash = asset.hash.clone();
             let page = self.pages.active.clone();
             cx.spawn(async move |this, cx| {
-                let result = asset.ensure_decoded_async(cx.background_executor()).await;
+                let result =
+                    crate::asset::ensure_decoded_async(asset, cx.background_executor()).await;
                 let _ = this.update(cx, |this, cx| {
                     this.media.decoding.remove(&hash);
                     if let Err(error) = result
@@ -288,7 +289,7 @@ impl Workspace {
             } else if !kind.accepts(&path) {
                 Err(anyhow::anyhow!(kind.error()))
             } else {
-                FileAsset::load_async(path, cx.background_executor()).await
+                crate::asset::load_async(path, cx.background_executor()).await
             };
             let _ = this.update_in(cx, |this, window, cx| {
                 if this.media.import_request != request {
