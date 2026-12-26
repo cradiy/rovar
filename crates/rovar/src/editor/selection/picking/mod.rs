@@ -8,24 +8,7 @@ mod tests;
 impl Workspace {
     pub(in crate::editor) fn layers_at(&self, position: Point<Pixels>) -> Vec<usize> {
         let world = self.board_point(None, position);
-        let index = self.scene_index();
-        index
-            .order
-            .iter()
-            .copied()
-            .rev()
-            .filter(|id| {
-                self.indexed_world_rect(*id, &index).is_some_and(|rect| {
-                    rovar_core::selection::hit(
-                        rect,
-                        self.object_rotation(*id),
-                        crate::scene::bezier::local(world),
-                        6. / self.view.zoom,
-                    )
-                })
-            })
-            .filter(|id| self.mask_hit(*id, world))
-            .collect()
+        self.model.layers_at(crate::scene::bezier::local(world))
     }
 
     fn pick_glyph(&self, id: usize) -> GpuiIcons {

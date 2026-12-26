@@ -215,12 +215,6 @@ impl Workspace {
         shared
     }
 
-    pub(in crate::editor) fn effect_padding(&self, id: usize) -> f32 {
-        self.hierarchy.effects.get(&id).map_or(0., |effects| {
-            crate::scene::effects::padding(effects) * self.view.zoom
-        })
-    }
-
     // Primitive-to-path edits cannot retain a backdrop whose clipping geometry
     // is unsupported. Record removal alongside the shape edit for one-step undo.
     pub(in crate::editor) fn remove_unsupported_background_blur(

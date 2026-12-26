@@ -119,7 +119,7 @@ impl Workspace {
             order
                 .iter()
                 .copied()
-                .filter(|id| self.playback_visible(*id, viewport))
+                .filter(|id| self.playback_visible(&self.presentation.scroll, *id, viewport))
                 .collect()
         } else {
             index.visible_order(viewport, self.view.zoom, retained)

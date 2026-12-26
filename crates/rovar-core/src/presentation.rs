@@ -1,6 +1,7 @@
 //! Prototype triggers and destinations. Frame handles are page-local; variant IDs are stable.
 pub mod paint;
 pub mod property;
+pub mod scroll;
 
 #[derive(Clone, Copy, Default, Debug, PartialEq, Eq)]
 pub enum Trigger {

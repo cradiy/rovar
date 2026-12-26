@@ -1,12 +1,11 @@
 use super::*;
-use crate::scene::{bezier::local, mask};
-use rovar_core::geometry::{around, center, point};
+use crate::scene::bezier::local;
+use rovar_core::presentation::scroll::HoverRegion;
 
 pub(super) struct Hover {
     // Capture the original hit region so changing variant geometry or actions
     // cannot cause repeated enter/leave cycles under a stationary pointer.
-    region: mask::Outline,
-    masks: Vec<mask::Outline>,
+    region: HoverRegion,
     view: Viewport,
     bounds: Bounds<Pixels>,
     restore: Option<HoverSnapshot>,
@@ -19,7 +18,7 @@ struct HoverSnapshot {
     raised: Vec<usize>,
     media: Vec<(usize, super::super::media::MediaSnapshot)>,
     media_only: bool,
-    scroll_offsets: std::collections::HashMap<usize, Point<f32>>,
+    scroll_offsets: std::collections::HashMap<usize, rovar_core::geometry::Point>,
     page: crate::document::Page,
     current: usize,
     history: Vec<usize>,
@@ -36,35 +35,11 @@ impl Hover {
             .view
             .world((position - self.bounds.origin).map(f32::from));
         let world = local(world);
-        self.bounds.contains(&position)
-            && self.region.contains(world)
-            && self.masks.iter().all(|mask| mask.contains(world))
+        self.bounds.contains(&position) && self.region.contains(world)
     }
 }
 
 impl Workspace {
-    pub(super) fn prototype_component(&self, source: usize) -> Option<usize> {
-        std::iter::once(source)
-            .chain(self.ancestors(source))
-            .find(|id| self.hierarchy.components.contains_key(id))
-    }
-
-    pub(super) fn prototype_variants(&self, source: usize) -> Vec<(uuid::Uuid, String)> {
-        let Some(root) = self.prototype_component(source) else {
-            return Vec::new();
-        };
-        let component = &self.hierarchy.components[&root].component;
-        self.pages
-            .component_sets
-            .values()
-            .find(|set| set.variants.contains_key(component))
-            .into_iter()
-            .flat_map(|set| &set.variants)
-            .filter(|(id, _)| *id != component)
-            .filter_map(|(id, name)| Some((uuid::Uuid::parse_str(id).ok()?, name.clone())))
-            .collect()
-    }
-
     pub(super) fn activate_prototype(
         &mut self,
         source: usize,
@@ -203,78 +178,9 @@ impl Workspace {
             if let Some((source, action)) = hover {
                 if action.steps().iter().all(|action| !matches!(action, Action::ChangeVariant { target } if !self.prototype_variants(source).iter().any(|(id, _)| id == target)))
                 {
-                    let rect = self.world_rect(source).unwrap();
-                    let mut region = mask::outline(
-                        &self.hierarchy,
-                        &self.shapes,
-                        &self.boards,
-                        &mut self.boolean_cache.borrow_mut(),
-                        source,
-                    );
-                    if region.0.is_empty() {
-                        region.0.push(
-                            [
-                                point(rect.x, rect.y),
-                                point(rect.x + rect.width, rect.y),
-                                point(rect.x + rect.width, rect.y + rect.height),
-                                point(rect.x, rect.y + rect.height),
-                            ]
-                            .map(|p| {
-                                around(
-                                    p,
-                                    center(rect),
-                                    self.object_rotation(source),
-                                )
-                            })
-                            .to_vec(),
-                        );
-                    }
-                    let included = self.layer_ids().into_iter().collect();
-                    let offset = local(self.playback_scroll_offset(source));
-                    for contour in &mut region.0 {
-                        for p in contour {
-                            *p -= offset;
-                        }
-                    }
-                    let mut groups = mask::ancestors(&self.hierarchy, source, &included);
-                    if mask::source(&self.hierarchy, source).is_some() {
-                        groups.push(source);
-                    }
-                    let masks = groups
-                        .into_iter()
-                        .map(|id| {
-                            let source = mask::source(&self.hierarchy, id).unwrap();
-                            let mut outline = mask::outline(
-                                &self.hierarchy,
-                                &self.shapes,
-                                &self.boards,
-                                &mut self.boolean_cache.borrow_mut(),
-                                source,
-                            );
-                            let offset = local(self.playback_scroll_offset(source));
-                            for contour in &mut outline.0 {
-                                for p in contour {
-                                    *p -= offset;
-                                }
-                            }
-                            outline
-                        })
-                        .chain(
-                            self.presentation
-                                .scroll
-                                .nodes
-                                .get(&source)
-                                .and_then(|n| n.clip)
-                                .map(|clip| {
-                                    mask::Outline(vec![vec![
-                                        local(clip.origin),
-                                        local(clip.top_right()),
-                                        local(clip.bottom_right()),
-                                        local(clip.bottom_left()),
-                                    ]])
-                                }),
-                        )
-                        .collect();
+                    let Some(region) = self.hover_region(&self.presentation.scroll, source) else {
+                        return;
+                    };
                     let page = self.snapshot_page_state(cx);
                     let p = self.presentation.playback.as_ref().unwrap();
                     let restore = Some(HoverSnapshot {
@@ -295,7 +201,6 @@ impl Workspace {
                     let (hover_view, hover_bounds) = self.playback_coordinates();
                     self.presentation.playback.as_mut().unwrap().hover = Some(Hover {
                         region,
-                        masks,
                         restore,
                         view: hover_view,
                         bounds: hover_bounds,
@@ -340,8 +245,9 @@ impl Workspace {
             self.freeze_playback_visual(window, cx);
         }
         self.apply_component_page(snapshot.page, window, cx);
-        self.presentation.scroll.offsets = snapshot.scroll_offsets;
-        self.presentation.scroll.dirty = true;
+        self.presentation
+            .scroll
+            .restore_offsets(snapshot.scroll_offsets);
         self.refresh_playback_scroll();
         for (target, state) in snapshot.media {
             self.restore_media(target, state, window, cx);

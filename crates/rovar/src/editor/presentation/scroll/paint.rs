@@ -1,15 +1,6 @@
 use super::*;
 use gpui::{App, ContentMask, Element, ElementId, GlobalElementId, InspectorElementId, LayoutId};
-
-#[derive(Clone, Copy)]
-pub(in crate::editor::presentation) struct Bar {
-    pub container: usize,
-    pub vertical: bool,
-    pub bounds: Bounds<f32>,
-    track: Bounds<f32>,
-    hit_bounds: Bounds<f32>,
-    pub scale: f32,
-}
+use rovar_core::presentation::scroll::Bar;
 
 impl Workspace {
     pub(in crate::editor) fn playback_scrolled_element(
@@ -26,130 +17,21 @@ impl Workspace {
         else {
             return element;
         };
-        if node.offset == point(0., 0.) && node.clip.is_none() {
+        if node.offset == Default::default() && node.clip.is_none() {
             return element;
         }
         let view = self.view;
         Surface {
             child: div().absolute().inset_0().child(element).into_any_element(),
-            offset: node.offset.map(|v| px(-v * view.zoom)),
+            offset: ui(node.offset).map(|v| px(-v * view.zoom)),
             clip: node.clip.map(|clip| {
                 Bounds::new(
-                    view.screen(clip.origin).map(px),
-                    clip.size.map(|v| px(v * view.zoom)),
+                    view.screen(ui(clip.origin())).map(px),
+                    gpui::size(clip.width, clip.height).map(|v| px(v * view.zoom)),
                 )
             }),
         }
         .into_any_element()
-    }
-
-    fn playback_bars(&self, root: usize, zoom: f32) -> Vec<Bar> {
-        let padding = 10. / zoom;
-        let thickness = 6. / zoom;
-        let mut bars = Vec::new();
-        let order = self
-            .presentation
-            .scroll
-            .index
-            .as_ref()
-            .map(|index| index.order.as_slice())
-            .unwrap_or_default();
-        for &id in order {
-            let Some(node) = self.presentation.scroll.nodes.get(&id) else {
-                continue;
-            };
-            if id != root && !node.ancestors.contains(&root) {
-                continue;
-            }
-            let Some(range) = node.range else {
-                continue;
-            };
-            let viewport = node.displayed();
-            for vertical in [false, true] {
-                let (min, max, offset, size) = if vertical {
-                    (
-                        range.min.y,
-                        range.max.y,
-                        self.presentation.scroll.offsets[&id].y,
-                        viewport.size.height,
-                    )
-                } else {
-                    (
-                        range.min.x,
-                        range.max.x,
-                        self.presentation.scroll.offsets[&id].x,
-                        viewport.size.width,
-                    )
-                };
-                if max <= min || size <= padding * 4. {
-                    continue;
-                }
-                let other_axis = if vertical {
-                    range.max.x > range.min.x
-                } else {
-                    range.max.y > range.min.y
-                };
-                let track = size
-                    - padding * 2.
-                    - if other_axis {
-                        thickness + padding / 2.
-                    } else {
-                        0.
-                    };
-                let length = (track * size / (size + max - min))
-                    .max(32. / zoom)
-                    .min(track * 0.85);
-                let scale = (max - min) / (track - length);
-                let position = padding + (offset - min) / scale;
-                let rect = if vertical {
-                    Bounds::new(
-                        viewport.origin
-                            + point(viewport.size.width - padding - thickness, position),
-                        gpui::size(thickness, length),
-                    )
-                } else {
-                    Bounds::new(
-                        viewport.origin
-                            + point(position, viewport.size.height - padding - thickness),
-                        gpui::size(length, thickness),
-                    )
-                };
-                if node
-                    .clip
-                    .is_none_or(|clip| !clip.intersect(&rect).is_empty())
-                {
-                    bars.push(Bar {
-                        container: id,
-                        vertical,
-                        bounds: rect,
-                        track: if vertical {
-                            Bounds::new(
-                                point(rect.origin.x, viewport.origin.y + padding),
-                                gpui::size(thickness, track),
-                            )
-                        } else {
-                            Bounds::new(
-                                point(viewport.origin.x + padding, rect.origin.y),
-                                gpui::size(track, thickness),
-                            )
-                        },
-                        hit_bounds: if vertical {
-                            Bounds::new(
-                                rect.origin - point(4. / zoom, 0.),
-                                gpui::size(14. / zoom, length),
-                            )
-                        } else {
-                            Bounds::new(
-                                rect.origin - point(0., 4. / zoom),
-                                gpui::size(length, 14. / zoom),
-                            )
-                        },
-                        scale,
-                    });
-                }
-            }
-        }
-        bars
     }
 
     pub(in crate::editor::presentation) fn playback_scrollbar(
@@ -158,13 +40,9 @@ impl Workspace {
     ) -> Option<Bar> {
         let p = self.presentation.playback.as_ref()?;
         let root = p.overlay.map_or(p.current, |o| o.target);
-        self.playback_bars(root, self.playback_coordinates().0.zoom)
-            .into_iter()
-            .rev()
-            .find(|bar| {
-                let clip = self.presentation.scroll.nodes[&bar.container].clip;
-                clip.is_none_or(|clip| clip.contains(&world)) && bar.hit_bounds.contains(&world)
-            })
+        self.presentation
+            .scroll
+            .bar_at(root, self.playback_coordinates().0.zoom, local(world))
     }
 
     pub(in crate::editor::presentation) fn playback_scrollbars(
@@ -174,18 +52,20 @@ impl Workspace {
         if !self.presentation.scroll.active {
             return Vec::new();
         }
-        self.playback_bars(root, self.view.zoom)
+        self.presentation
+            .scroll
+            .bars(root, self.view.zoom)
             .into_iter()
             .map(|bar| {
                 let node = &self.presentation.scroll.nodes[&bar.container];
-                let origin = self.view.screen(bar.bounds.origin);
-                let track_origin = self.view.screen(bar.track.origin);
+                let origin = self.view.screen(ui(bar.bounds.origin()));
+                let track_origin = self.view.screen(ui(bar.track.origin()));
                 let track = div()
                     .absolute()
                     .left(px(track_origin.x))
                     .top(px(track_origin.y))
-                    .w(px(bar.track.size.width * self.view.zoom))
-                    .h(px(bar.track.size.height * self.view.zoom))
+                    .w(px(bar.track.width * self.view.zoom))
+                    .h(px(bar.track.height * self.view.zoom))
                     .rounded_full()
                     .bg(gpui::rgba(0x8c939e1c));
                 let element = div()
@@ -203,8 +83,8 @@ impl Workspace {
                     .absolute()
                     .left(px(origin.x))
                     .top(px(origin.y))
-                    .w(px(bar.bounds.size.width * self.view.zoom))
-                    .h(px(bar.bounds.size.height * self.view.zoom))
+                    .w(px(bar.bounds.width * self.view.zoom))
+                    .h(px(bar.bounds.height * self.view.zoom))
                     .rounded_full()
                     .bg(gpui::rgba(0x8c939eaa))
                     .into_any_element();
@@ -218,8 +98,8 @@ impl Workspace {
                     offset: point(px(0.), px(0.)),
                     clip: node.clip.map(|clip| {
                         Bounds::new(
-                            self.view.screen(clip.origin).map(px),
-                            clip.size.map(|v| px(v * self.view.zoom)),
+                            self.view.screen(ui(clip.origin())).map(px),
+                            gpui::size(clip.width, clip.height).map(|v| px(v * self.view.zoom)),
                         )
                     }),
                 }

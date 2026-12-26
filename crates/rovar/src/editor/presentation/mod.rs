@@ -6,7 +6,7 @@ use crate::{
     scene::presentation::{Action, HoverExit, MediaCommand, Transition, Trigger},
     ui::theme::Color,
 };
-use std::{cell::RefCell, collections::BTreeSet};
+use std::collections::BTreeSet;
 use uic::components::dropdown::DropdownState;
 use uic::components::popover::PopoverState;
 mod actions;
@@ -39,6 +39,7 @@ pub(super) struct State {
     media: media::State,
     properties: properties::State,
     pub(in crate::editor) scroll: scroll::State,
+    press: Option<rovar_core::presentation::scroll::Press<std::sync::Arc<crate::asset::FileAsset>>>,
 }
 
 pub(super) struct Playback {
@@ -57,7 +58,6 @@ pub(super) struct Playback {
     visual: transition::Visual,
     overlay: Option<overlay::Overlay>,
     overlay_transition: Transition,
-    hit_order: RefCell<Option<input::HitOrder>>,
 }
 
 impl State {
@@ -76,6 +76,7 @@ impl State {
             media: media::State::new(window, cx),
             properties: properties::State::new(window, cx),
             scroll: scroll::State::default(),
+            press: None,
         }
     }
 }
@@ -147,7 +148,6 @@ impl Workspace {
                 visual: transition::Visual::default(),
                 overlay: None,
                 overlay_transition: Transition::Instant,
-                hit_order: RefCell::new(None),
             });
             player.presentation.scroll.active = true;
             player.refresh_playback_scroll();
@@ -302,7 +302,7 @@ impl Workspace {
                     }
                     let _ = moving.update(cx, |this, cx| {
                         if event.pressed_button != Some(gpui::MouseButton::Left) {
-                            this.presentation.scroll.press = None;
+                            this.presentation.press = None;
                         } else if this.playback_drag(event.position, window, cx) {
                             cx.stop_propagation();
                             return;
@@ -324,7 +324,7 @@ impl Workspace {
                         && event.button == gpui::MouseButton::Left
                     {
                         let _ = releasing.update(cx, |this, cx| {
-                            if this.presentation.scroll.press.is_some() {
+                            if this.presentation.press.is_some() {
                                 this.playback_release(event.position, window, cx);
                             }
                         });
@@ -337,7 +337,7 @@ impl Workspace {
                     }
                     let _ = leaving.update(cx, |this, cx| {
                         this.playback_hover(false, cx);
-                        this.presentation.scroll.press = None;
+                        this.presentation.press = None;
                         this.leave_playback_hover(window, cx);
                     });
                 });

@@ -130,7 +130,11 @@ impl<A: Clone + PartialEq, T> Editor<A, T> {
 
     pub fn mask_hit(&self, id: usize, world: Point) -> bool {
         let included = self.layer_ids().into_iter().collect();
-        let mut groups = mask::ancestors(&self.hierarchy, id, &included);
+        self.mask_hit_in(id, world, &included)
+    }
+
+    fn mask_hit_in(&self, id: usize, world: Point, included: &BTreeSet<usize>) -> bool {
+        let mut groups = mask::ancestors(&self.hierarchy, id, included);
         if mask::source(&self.hierarchy, id).is_some() {
             groups.push(id);
         }
@@ -139,6 +143,40 @@ impl<A: Clone + PartialEq, T> Editor<A, T> {
             self.mask_outline(source).contains(world)
         })
     }
+    pub fn layers_at(&self, world: Point) -> Vec<usize> {
+        let index = self.scene_index();
+        let included = std::cell::OnceCell::new();
+        index
+            .order
+            .iter()
+            .copied()
+            .rev()
+            .filter(|id| {
+                self.indexed_world_rect(*id, &index).is_some_and(|rect| {
+                    crate::selection::hit(
+                        rect,
+                        self.object_rotation(*id),
+                        world,
+                        6. / self.view.zoom,
+                    )
+                })
+            })
+            .filter(|id| {
+                self.mask_hit_in(
+                    *id,
+                    world,
+                    included.get_or_init(|| self.layer_ids().into_iter().collect()),
+                )
+            })
+            .collect()
+    }
+
+    pub fn effect_padding(&self, id: usize) -> f32 {
+        self.hierarchy.effects.get(&id).map_or(0., |effects| {
+            crate::effects::padding(effects) * self.view.zoom
+        })
+    }
+
     pub fn prune_masks(&mut self) {
         for (id, group) in &mut self.hierarchy.groups {
             if group

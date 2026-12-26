@@ -2,8 +2,9 @@ use super::model;
 use crate::{
     agent::protocol::{self as p, Error, Result},
     document::Page,
-    scene::{bezier, boolean, components, shape::ShapeKind},
+    scene::{bezier, components, shape::ShapeKind},
 };
+use rovar_core::boolean;
 use std::collections::BTreeSet;
 
 pub(super) fn validate(page: &Page) -> Result<()> {

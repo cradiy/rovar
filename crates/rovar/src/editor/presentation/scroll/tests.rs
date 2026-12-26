@@ -73,7 +73,7 @@ fn playback_input_blocks_siblings_bubbles_to_parents_and_cancels_drag_clicks(
                 p.playback_press(point(px(30.), px(30.)), window_cx);
                 p.playback_drag(point(px(50.), px(30.)), window, window_cx);
                 p.playback_release(point(px(50.), px(30.)), window, window_cx);
-                assert!(p.presentation.scroll.press.is_none());
+                assert!(p.presentation.press.is_none());
                 assert_eq!(p.presentation.playback.as_ref().unwrap().current, root);
                 assert!(
                     !p.shapes
@@ -155,8 +155,14 @@ fn nested_scroll_consumes_remainders_clips_hits_and_keeps_fixed_branches(cx: &mu
                 p.hierarchy.layouts.get_mut(&inner).unwrap().frame.height = 60.;
                 p.refresh_playback_scroll();
                 assert!(p.scroll_by(&[inner, root], point(0., 260.)));
-                assert_eq!(p.presentation.scroll.offsets[&inner], point(0., 180.));
-                assert_eq!(p.presentation.scroll.offsets[&root], point(0., 80.));
+                assert_eq!(
+                    p.presentation.scroll.offsets[&inner],
+                    rovar_core::geometry::point(0., 180.)
+                );
+                assert_eq!(
+                    p.presentation.scroll.offsets[&root],
+                    rovar_core::geometry::point(0., 80.)
+                );
                 assert_eq!(p.playback_scroll_offset(item), point(0., 260.));
                 assert_eq!(p.playback_scroll_offset(pinned), point(0., 80.));
                 assert_eq!(p.playback_scroll_offset(fixed), point(0., 0.));
@@ -189,11 +195,17 @@ fn nested_scroll_consumes_remainders_clips_hits_and_keeps_fixed_branches(cx: &mu
                 p.refresh_playback_scroll();
                 assert!(p.presentation.scroll.nodes.contains_key(&inner));
                 assert!(p.presentation.scroll.nodes.contains_key(&other_item));
-                assert_eq!(p.presentation.scroll.offsets[&other], point(0., 90.));
+                assert_eq!(
+                    p.presentation.scroll.offsets[&other],
+                    rovar_core::geometry::point(0., 90.)
+                );
                 p.playback_action(Action::CloseOverlay, cx);
                 p.refresh_playback_scroll();
                 assert!(!p.presentation.scroll.nodes.contains_key(&other_item));
-                assert_eq!(p.presentation.scroll.offsets[&other], point(0., 90.));
+                assert_eq!(
+                    p.presentation.scroll.offsets[&other],
+                    rovar_core::geometry::point(0., 90.)
+                );
                 let before = p.presentation.scroll.offsets.clone();
                 p.playback_scroll_to(fixed, window, cx);
                 assert_eq!(p.presentation.scroll.offsets, before);
@@ -243,7 +255,7 @@ fn wheel_and_scrollbar_drag_move_rendered_content_without_changing_the_document(
     });
     draw(&mut visual);
     let rendered = visual.debug_bounds(format!("shape-{item}").leak()).unwrap();
-    assert!((f32::from(rendered.origin.y - origin.y) / zoom - (before.origin.y - 40.)).abs() < 1.);
+    assert!((f32::from(rendered.origin.y - origin.y) / zoom - (before.y - 40.)).abs() < 1.);
     let bar_start = visual
         .debug_bounds(format!("playback-scrollbar-{root}-vertical").leak())
         .unwrap()
@@ -285,7 +297,7 @@ fn wheel_and_scrollbar_drag_move_rendered_content_without_changing_the_document(
                     .presentation
                     .scroll
                     .offsets[&root],
-                point(0., 0.)
+                rovar_core::geometry::point(0., 0.)
             );
             assert!(w.snapshot_page(cx) == saved);
         })

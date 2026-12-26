@@ -98,6 +98,7 @@ impl Workspace {
                             p.transition = Transition::Instant;
                             p.visual = transition::Visual::default();
                             p.overlay = None;
+                            this.presentation.press = None;
                             this.presentation.scroll = scroll::State::default();
                             this.presentation.scroll.active = true;
                             this.raised.clear();

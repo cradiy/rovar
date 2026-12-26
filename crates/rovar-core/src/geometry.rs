@@ -49,6 +49,32 @@ pub struct Rect {
     pub height: f32,
 }
 
+impl Rect {
+    pub fn origin(self) -> Point {
+        point(self.x, self.y)
+    }
+
+    /// Adjacent viewports share an edge without sharing any input coordinates.
+    pub fn contains(self, p: Point) -> bool {
+        self.x <= p.x && p.x < self.x + self.width && self.y <= p.y && p.y < self.y + self.height
+    }
+
+    pub fn intersect(self, other: Self) -> Self {
+        let x = self.x.max(other.x);
+        let y = self.y.max(other.y);
+        Self {
+            x,
+            y,
+            width: ((self.x + self.width).min(other.x + other.width) - x).max(0.),
+            height: ((self.y + self.height).min(other.y + other.height) - y).max(0.),
+        }
+    }
+
+    pub fn is_empty(self) -> bool {
+        self.width <= 0. || self.height <= 0.
+    }
+}
+
 pub fn set_dimension(rect: &mut Rect, property: Property, value: f32, locked: bool) -> bool {
     if !matches!(property, Property::Width | Property::Height)
         || !value.is_finite()
