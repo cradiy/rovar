@@ -1,5 +1,4 @@
 use super::*;
-use crate::scene::paint_layers::FillPaint;
 use crate::{
     agent::protocol::appearance as dto,
     document::{AssetUse, Page},

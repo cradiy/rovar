@@ -1,8 +1,9 @@
 use super::*;
-use crate::scene::effects::{
-    Effect, Glow, MAX_EFFECTS, MAX_OFFSET, MAX_RADIUS, Shadow, ShadowKind,
-};
+use crate::scene::effects::{Effect, MAX_EFFECTS, Shadow};
+#[cfg(test)]
+use crate::scene::effects::{Glow, MAX_RADIUS, ShadowKind};
 use crate::ui::theme::Color;
+use rovar_core::effects::EffectKind as Kind;
 use std::collections::BTreeSet;
 use uic::components::context_menu::{ContextMenuItem, ContextMenuTrigger};
 use uic::components::popover::PopoverState;
@@ -30,63 +31,13 @@ struct Row {
     _subscriptions: Vec<Subscription>,
 }
 
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum Kind {
-    Drop,
-    Inner,
-    Blur,
-    Background,
-    Glow,
-}
-
-impl Kind {
-    fn of(effect: &Effect) -> Self {
-        match effect {
-            Effect::Shadow(s) => match s.kind {
-                ShadowKind::Drop => Self::Drop,
-                ShadowKind::Inner => Self::Inner,
-            },
-            Effect::LayerBlur { .. } => Self::Blur,
-            Effect::BackgroundBlur { .. } => Self::Background,
-            Effect::Glow(_) => Self::Glow,
-        }
-    }
-
-    fn label(self) -> &'static str {
-        match self {
-            Self::Drop => "effect-drop-shadow",
-            Self::Inner => "effect-inner-shadow",
-            Self::Blur => "effect-layer-blur",
-            Self::Background => "effect-background-blur",
-            Self::Glow => "effect-contour-glow",
-        }
-    }
-
-    fn convert(self, effect: &Effect) -> Effect {
-        let enabled = effect.enabled();
-        match self {
-            Self::Glow => Effect::Glow(Glow {
-                enabled,
-                ..Default::default()
-            }),
-            Self::Blur => Effect::LayerBlur {
-                enabled,
-                radius: 8.,
-            },
-            Self::Background => Effect::BackgroundBlur {
-                enabled,
-                radius: 8.,
-            },
-            Self::Drop | Self::Inner => Effect::Shadow(Shadow {
-                enabled,
-                kind: if self == Self::Drop {
-                    ShadowKind::Drop
-                } else {
-                    ShadowKind::Inner
-                },
-                ..effect.shadow().cloned().unwrap_or_default()
-            }),
-        }
+fn effect_label(kind: Kind) -> &'static str {
+    match kind {
+        Kind::Drop => "effect-drop-shadow",
+        Kind::Inner => "effect-inner-shadow",
+        Kind::Blur => "effect-layer-blur",
+        Kind::Background => "effect-background-blur",
+        Kind::Glow => "effect-contour-glow",
     }
 }
 
@@ -122,22 +73,6 @@ fn field_values(effect: &Effect) -> [String; 6] {
         ]
     } else {
         unreachable!()
-    }
-}
-
-fn effect_color(effect: &Effect) -> Option<rovar_core::paint::Rgba> {
-    match effect {
-        Effect::Shadow(s) => Some(s.color),
-        Effect::Glow(g) => Some(g.color),
-        _ => None,
-    }
-}
-
-fn effect_color_mut(effect: &mut Effect) -> Option<&mut rovar_core::paint::Rgba> {
-    match effect {
-        Effect::Shadow(s) => Some(&mut s.color),
-        Effect::Glow(g) => Some(&mut g.color),
-        _ => None,
     }
 }
 
@@ -357,64 +292,7 @@ impl Workspace {
         if row.kind != Kind::of(&effect) {
             return;
         }
-        if let Effect::LayerBlur { radius, .. } | Effect::BackgroundBlur { radius, .. } =
-            &mut effect
-        {
-            if field == 2
-                && let Ok(value) = value.trim().parse::<f32>()
-                && value.is_finite()
-            {
-                *radius = value.clamp(0., MAX_RADIUS);
-            }
-        } else if let Effect::Glow(g) = &mut effect {
-            if field == 4 {
-                let hex = value.trim().trim_start_matches('#');
-                if hex.len() == 6
-                    && let Ok(value) = u32::from_str_radix(hex, 16)
-                {
-                    let alpha = g.color.a;
-                    g.color = rovar_core::paint::rgb(value);
-                    g.color.a = alpha;
-                }
-            } else if let Ok(value) = value.trim().parse::<f32>()
-                && value.is_finite()
-            {
-                match field {
-                    0 => g.intensity = (value / 100.).clamp(0., 4.),
-                    1 => g.edge_width = value.clamp(0., g.radius),
-                    2 => {
-                        g.radius = value.clamp(0., MAX_RADIUS);
-                        g.edge_width = g.edge_width.min(g.radius);
-                    }
-                    3 => g.threshold = (value / 100.).clamp(0.001, 0.999),
-                    5 => g.color.a = (value / 100.).clamp(0., 1.),
-                    _ => {}
-                }
-            }
-        } else if let Some(shadow) = effect.shadow_mut() {
-            if field == 4 {
-                let hex = value.trim().trim_start_matches('#');
-                if hex.len() == 6
-                    && let Ok(value) = u32::from_str_radix(hex, 16)
-                {
-                    let color = rgb(value);
-                    shadow.color.r = color.r;
-                    shadow.color.g = color.g;
-                    shadow.color.b = color.b;
-                }
-            } else if let Ok(value) = value.trim().parse::<f32>()
-                && value.is_finite()
-            {
-                match field {
-                    0 => shadow.x = value.clamp(-MAX_OFFSET, MAX_OFFSET),
-                    1 => shadow.y = value.clamp(-MAX_OFFSET, MAX_OFFSET),
-                    2 => shadow.blur = value.clamp(0., MAX_RADIUS),
-                    3 => shadow.spread = value.clamp(-MAX_RADIUS, MAX_RADIUS),
-                    5 => shadow.color.a = (value / 100.).clamp(0., 1.),
-                    _ => {}
-                }
-            }
-        }
+        effect.set_field(field, &value);
         self.edit_effects(
             index,
             None,
@@ -431,7 +309,7 @@ impl Workspace {
     fn refresh_effect_fields(&mut self, cx: &mut Context<Self>) {
         let shadows = self.common_effects();
         for (row, effect) in self.inspector.effects.rows.iter_mut().zip(shadows) {
-            if let Some(color) = effect_color(&effect)
+            if let Some(color) = effect.color()
                 && row.color != color
             {
                 row.color = color;
@@ -480,7 +358,7 @@ impl Workspace {
             };
             for (index, effect) in shadows.iter().enumerate() {
                 let kind = Kind::of(effect);
-                let color = effect_color(effect).unwrap_or(Shadow::default().color);
+                let color = effect.color().unwrap_or(Shadow::default().color);
                 let mut subscriptions = Vec::new();
                 let inputs = std::array::from_fn(|field| {
                     let input = cx.new(TextInput::new);
@@ -518,7 +396,7 @@ impl Workspace {
                             |shadows, index| {
                                 if let Some(effect) = shadows.get_mut(index)
                                     && Kind::of(effect) == kind
-                                    && let Some(target) = effect_color_mut(effect)
+                                    && let Some(target) = effect.color_mut()
                                 {
                                     *target = color;
                                 }
@@ -774,7 +652,7 @@ impl Workspace {
                         .child(self.shadow_input(index, 3, t("effect-spread"), cx)),
                 )
             })
-            .when_some(effect_color(effect), |el, color| {
+            .when_some(effect.color(), |el, color| {
                 el.child(
                     div()
                         .flex()
@@ -826,7 +704,7 @@ impl Workspace {
             .cursor_pointer()
             .hover(|s| s.bg(BORDER.color()))
             .text_size(px(12.))
-            .child(t(current.label()))
+            .child(t(effect_label(current)))
             .child(icon(GpuiIcons::LucideChevronDown, 12.).text_color(MUTED.color()));
         div().flex_1().min_w_0().child(
             ContextMenuTrigger::new(trigger, move |_, _| {
@@ -838,7 +716,7 @@ impl Workspace {
                     Kind::Background,
                     Kind::Glow,
                 ] {
-                    let label = kind.label();
+                    let label = effect_label(kind);
                     if (kind == Kind::Blur && !blur_supported)
                         || (kind == Kind::Background && !background_supported)
                     {

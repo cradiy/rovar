@@ -1,7 +1,6 @@
 use super::*;
 use crate::i18n::t;
 use crate::scene::color_styles::{ColorStyle, DEFAULT_STYLE_COLOR, Palette};
-use crate::scene::paint_layers::FillPaint;
 use assets::Scope;
 use gpui::Focusable;
 use uic::components::popover::PopoverState;

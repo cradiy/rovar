@@ -1,7 +1,6 @@
 use super::*;
 use crate::editor::tests::{click, draw, open};
 use crate::scene::paint_layers::Fill;
-use crate::scene::paint_layers::FillPaint;
 use gpui::{TestAppContext, VisualTestContext};
 
 #[gpui::test]

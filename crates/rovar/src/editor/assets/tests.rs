@@ -1,5 +1,4 @@
 use super::*;
-use crate::scene::paint_layers::FillPaint;
 use crate::{scene::artboard::Artboard, scene::layer::LayerGroup};
 use gpui::{EntityInputHandler, TestAppContext, VisualTestContext};
 use std::collections::BTreeSet;

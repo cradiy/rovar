@@ -1,7 +1,6 @@
 use super::*;
 use crate::scene::history::PaintTarget;
-use crate::scene::paint_layers::Fill;
-use crate::scene::paint_layers::FillPaint;
+use rovar_core::paint::layers;
 use std::borrow::Cow;
 
 impl Workspace {
@@ -73,21 +72,7 @@ impl Workspace {
         fill: usize,
         stroke: usize,
     ) -> Option<Cow<'_, Shape>> {
-        let shape = self.selected_shape()?;
-        if fill > shape.fill_layers.len() || stroke > shape.stroke_layers.len() {
-            return None;
-        }
-        if fill == 0 && stroke == 0 {
-            return Some(Cow::Borrowed(shape));
-        }
-        let mut value = shape.clone();
-        if fill > 0 {
-            shape.fill_layers[fill - 1].apply_shape(&mut value);
-        }
-        if stroke > 0 {
-            value.stroke = shape.stroke_layers[stroke - 1].clone();
-        }
-        Some(Cow::Owned(value))
+        layers::shape_at(self.selected_shape()?, fill, stroke)
     }
 
     pub(in crate::editor) fn paint_board(&self) -> Option<Cow<'_, Artboard>> {
@@ -95,16 +80,7 @@ impl Workspace {
         self.paint_board_at(index)
     }
     pub(in crate::editor) fn paint_board_at(&self, index: usize) -> Option<Cow<'_, Artboard>> {
-        let board = self.selected_board()?;
-        if index > board.fill_layers.len() {
-            return None;
-        }
-        if index == 0 {
-            return Some(Cow::Borrowed(board));
-        }
-        let mut value = board.clone();
-        board.fill_layers[index - 1].apply_board(&mut value);
-        Some(Cow::Owned(value))
+        layers::board_at(self.selected_board()?, index)
     }
 
     pub(in crate::editor) fn edit_shape_paint<R>(
@@ -121,40 +97,7 @@ impl Workspace {
         stroke: usize,
         edit: impl FnOnce(&mut Shape) -> R,
     ) -> Option<R> {
-        self.edit_shape(|shape| {
-            let base = Fill::from_shape(shape);
-            let base_stroke = shape.stroke.clone();
-            if fill > 0 {
-                shape.fill_layers[fill - 1].clone().apply_shape(shape);
-            }
-            if stroke > 0 {
-                shape.stroke = shape.stroke_layers[stroke - 1].clone();
-            }
-            let before_fill = Fill::from_shape(shape);
-            let before_stroke = shape.stroke.clone();
-            let result = edit(shape);
-            if shape.color != before_fill.color
-                || shape.fill_mode != before_fill.fill_mode
-                || shape.gradient != before_fill.gradient
-            {
-                shape.color_style = None;
-            }
-            if shape.stroke.color != before_stroke.color
-                || shape.stroke.fill_mode != before_stroke.fill_mode
-                || shape.stroke.gradient != before_stroke.gradient
-            {
-                shape.stroke.color_style = None;
-            }
-            if fill > 0 {
-                shape.fill_layers[fill - 1] = Fill::from_shape(shape);
-                base.apply_shape(shape);
-            }
-            if stroke > 0 {
-                shape.stroke_layers[stroke - 1] = shape.stroke.clone();
-                shape.stroke = base_stroke;
-            }
-            result
-        })
+        self.edit_shape(|shape| layers::edit_shape(shape, fill, stroke, edit))
     }
 
     pub(in crate::editor) fn edit_board_paint<R>(
@@ -172,25 +115,7 @@ impl Workspace {
         group: Option<Group>,
         edit: impl FnOnce(&mut Artboard) -> R,
     ) -> Option<R> {
-        self.edit_board(group, |board| {
-            let base = Fill::from_board(board);
-            if index > 0 {
-                board.fill_layers[index - 1].clone().apply_board(board);
-            }
-            let before = Fill::from_board(board);
-            let result = edit(board);
-            if board.color != before.color
-                || board.fill_mode != before.fill_mode
-                || board.gradient != before.gradient
-            {
-                board.color_style = None;
-            }
-            if index > 0 {
-                board.fill_layers[index - 1] = Fill::from_board(board);
-                base.apply_board(board);
-            }
-            result
-        })
+        self.edit_board(group, |board| layers::edit_board(board, index, edit))
     }
 
     pub(in crate::editor) fn select_paint_layer(
@@ -240,42 +165,9 @@ impl Workspace {
             return;
         };
         let index = if self.selected_shape.is_some() {
-            self.edit_shape(|s| {
-                if stroke {
-                    if !s.stroke.enabled && s.stroke_layers.is_empty() {
-                        s.stroke.enabled = true;
-                        0
-                    } else {
-                        s.stroke_layers.push(crate::scene::shape::Stroke {
-                            enabled: true,
-                            ..Default::default()
-                        });
-                        s.stroke_layers.len()
-                    }
-                } else if !s.fill_enabled && s.fill_layers.is_empty() {
-                    s.fill_enabled = true;
-                    0
-                } else {
-                    let mut fill =
-                        Fill::from_shape(&Shape::new(0, None, ShapeKind::Rectangle, s.rect));
-                    fill.opacity = 0.5;
-                    s.fill_layers.push(fill);
-                    s.fill_layers.len()
-                }
-            })
+            self.edit_shape(|s| s.add_paint(stroke))
         } else {
-            self.edit_board(None, |b| {
-                if !b.fill_enabled && b.fill_layers.is_empty() {
-                    b.fill_enabled = true;
-                    0
-                } else {
-                    let mut fill =
-                        Fill::from_shape(&Shape::new(0, None, ShapeKind::Rectangle, b.rect));
-                    fill.opacity = 0.5;
-                    b.fill_layers.push(fill);
-                    b.fill_layers.len()
-                }
-            })
+            self.edit_board(None, |b| b.add_fill())
         };
         if let Some(index) = index {
             self.select_paint_layer(stroke, index, window, cx);
@@ -295,39 +187,9 @@ impl Workspace {
         };
         let active = self.paint_layer_index(stroke);
         if self.selected_shape.is_some() {
-            self.edit_shape(|s| {
-                if stroke {
-                    if index > 0 {
-                        s.stroke_layers.remove(index - 1);
-                    } else if s.stroke_layers.is_empty() {
-                        s.stroke = Default::default();
-                    } else {
-                        s.stroke = s.stroke_layers.remove(0);
-                    }
-                } else if index > 0 {
-                    s.fill_layers.remove(index - 1);
-                } else if s.fill_layers.is_empty() {
-                    Fill::from_shape(&Shape::new(0, None, ShapeKind::Rectangle, s.rect))
-                        .apply_shape(s);
-                    s.fill_enabled = false;
-                } else {
-                    s.fill_layers.remove(0).apply_shape(s);
-                }
-            });
+            self.edit_shape(|s| s.remove_paint(stroke, index));
         } else {
-            self.edit_board(None, |b| {
-                if index > 0 {
-                    b.fill_layers.remove(index - 1);
-                } else if b.fill_layers.is_empty() {
-                    let mut fill =
-                        Fill::from_shape(&Shape::new(0, None, ShapeKind::Rectangle, b.rect));
-                    fill.color = rovar_core::paint::rgb(0xffffff);
-                    fill.apply_board(b);
-                    b.fill_enabled = false;
-                } else {
-                    b.fill_layers.remove(0).apply_board(b);
-                }
-            });
+            self.edit_board(None, |b| b.remove_fill(index));
         }
         let next = if active == index {
             self.inspector.paint_stops[stroke as usize] = 0;
@@ -377,34 +239,10 @@ impl Workspace {
             return;
         };
         let from = self.paint_layer_index(stroke);
-        let lower = from.min(to);
-        let upper = from.max(to);
         if self.selected_shape.is_some() {
-            self.edit_shape(|s| {
-                if stroke {
-                    if lower == 0 {
-                        std::mem::swap(&mut s.stroke, &mut s.stroke_layers[upper - 1]);
-                    } else {
-                        s.stroke_layers.swap(lower - 1, upper - 1);
-                    }
-                } else if lower == 0 {
-                    let fill = Fill::from_shape(s);
-                    s.fill_layers[upper - 1].clone().apply_shape(s);
-                    s.fill_layers[upper - 1] = fill;
-                } else {
-                    s.fill_layers.swap(lower - 1, upper - 1);
-                }
-            });
+            self.edit_shape(|s| s.swap_paints(stroke, from, to));
         } else {
-            self.edit_board(None, |b| {
-                if lower == 0 {
-                    let fill = Fill::from_board(b);
-                    b.fill_layers[upper - 1].clone().apply_board(b);
-                    b.fill_layers[upper - 1] = fill;
-                } else {
-                    b.fill_layers.swap(lower - 1, upper - 1);
-                }
-            });
+            self.edit_board(None, |b| b.swap_fills(from, to));
         }
         // Only the stack index changed; keep editing the same paint and stop.
         self.inspector.paint_layers[stroke as usize] = to;

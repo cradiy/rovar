@@ -1,4 +1,6 @@
 use crate::{geometry::Rect, paint::Rgba};
+mod edit;
+pub use edit::EffectKind;
 pub mod glow;
 pub use glow::Glow;
 pub const MAX_EFFECTS: usize = 8;

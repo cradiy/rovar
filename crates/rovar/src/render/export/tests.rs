@@ -1,6 +1,5 @@
 use super::*;
 use crate::scene::paint::PaintBackground;
-use crate::scene::paint_layers::FillPaint;
 use crate::scene::shape::ShapeExt;
 use crate::{
     document::{AssetUse, Text},

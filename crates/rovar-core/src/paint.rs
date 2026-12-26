@@ -1,3 +1,4 @@
+pub mod layers;
 use crate::{
     geometry::{Point, point},
     shape::StrokeAlign,
