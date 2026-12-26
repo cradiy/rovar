@@ -6,8 +6,10 @@ mod layout;
 mod organization;
 pub use organization::GroupKind;
 mod page;
+pub use page::Session;
 mod scene;
 mod transform;
+mod tree;
 use crate::{
     boolean,
     document::Page,
@@ -23,6 +25,7 @@ use crate::{
     viewport::Viewport,
 };
 use std::{cell::RefCell, collections::BTreeSet, rc::Rc};
+pub use tree::{LayerRow, LayerTree};
 
 pub type SharedHistory<A> = Rc<RefCell<History<Change<A>, Group>>>;
 
@@ -45,6 +48,7 @@ pub struct Editor<A, T = TextBuffer> {
     pub boards: Vec<Artboard<A>>,
     pub shapes: Vec<Shape<A>>,
     pub texts: Vec<TextBox<T>>,
+    pub layer_tree: LayerTree,
     pub selected: Option<usize>,
     pub selected_text: Option<usize>,
     pub selected_shape: Option<usize>,
@@ -71,6 +75,7 @@ impl<A: Clone, T> Editor<A, T> {
             hierarchy: Default::default(),
             multi_selection: Default::default(),
             boards: Vec::new(),
+            layer_tree: Default::default(),
             selected: None,
             texts: Vec::new(),
             selected_text: None,

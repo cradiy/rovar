@@ -6,6 +6,17 @@ use crate::{
 };
 use std::collections::{HashMap, HashSet};
 
+struct PageSession {
+    view: [f32; 3],
+    selection: BTreeSet<usize>,
+    folded: HashSet<usize>,
+}
+
+pub struct Session {
+    active: String,
+    pages: HashMap<String, PageSession>,
+}
+
 impl<A: Clone, T> Editor<A, T> {
     pub fn prepare_document(&mut self, document: Document<A>) -> String {
         let id = self.pages.load(document);
@@ -15,16 +26,22 @@ impl<A: Clone, T> Editor<A, T> {
         id
     }
 
-    pub fn page_state(&self, page: Page<A>, folded: HashSet<usize>) -> SavedPage<A> {
+    pub fn page_state(&self, page: Page<A>) -> SavedPage<A> {
         SavedPage {
             page,
             view: self.view.state(),
             selection: self.selection_ids(),
-            folded,
+            folded: self.layer_tree.folded.clone(),
         }
     }
 
-    pub fn begin_page(&mut self, id: &str) -> Option<SavedPage<A>> {
+    pub fn record_page_edit(&mut self, before: crate::history::PageEdit<A>) {
+        self.history
+            .borrow_mut()
+            .record_for(before.active.clone(), vec![Change::Pages { value: before }]);
+    }
+
+    pub fn begin_page(&mut self, id: &str) -> Option<(Page<A>, BTreeSet<usize>)> {
         let state = self.pages.activate(id)?;
         self.history.borrow_mut().set_page(id.into());
         self.selected = None;
@@ -32,13 +49,15 @@ impl<A: Clone, T> Editor<A, T> {
         self.selected_shape = None;
         self.multi_selection.clear();
         self.raised.clear();
+        self.layer_tree.folded = state.folded;
+        self.view.restore(state.view);
         self.vector_edit = None;
         self.selected_node = None;
         self.vector_hover = None;
         self.tools.drawing = None;
         *self.boolean_cache.get_mut() = Default::default();
         *self.mask_cache.get_mut() = Default::default();
-        Some(state)
+        Some((state.page, state.selection))
     }
 }
 
@@ -105,5 +124,62 @@ impl<A: PartialEq, T> Editor<A, T> {
             }
         }));
         changed_media
+    }
+}
+
+impl<A: Clone, T> Editor<A, T> {
+    /// Capture only view state for an in-process window transfer.
+    pub fn capture_session(&self) -> Session {
+        let pages = self
+            .pages
+            .entries
+            .iter()
+            .map(|entry| {
+                let state = if entry.page.id == self.pages.active {
+                    PageSession {
+                        view: self.view.state(),
+                        selection: self.selection_ids(),
+                        folded: self.layer_tree.folded.clone(),
+                    }
+                } else {
+                    PageSession {
+                        view: entry.view,
+                        selection: entry.selection.clone(),
+                        folded: entry.folded.clone(),
+                    }
+                };
+                (entry.page.id.clone(), state)
+            })
+            .collect();
+        Session {
+            active: self.pages.active.clone(),
+            pages,
+        }
+    }
+
+    pub fn restore_session(&mut self, mut session: Session) -> String {
+        for entry in &mut self.pages.entries {
+            if let Some(state) = session.pages.remove(&entry.page.id) {
+                entry.view = state.view;
+                entry.selection = state.selection;
+                entry.folded = state.folded;
+            }
+        }
+        if self.pages.index(&session.active).is_some() {
+            session.active
+        } else {
+            self.pages.active.clone()
+        }
+    }
+}
+impl<A: Clone + PartialEq + ImageAsset, T> Editor<A, T> {
+    pub fn snapshot_document(
+        &self,
+        id: &str,
+        live: Page<A>,
+    ) -> anyhow::Result<crate::document::Loaded<A>> {
+        self.pages
+            .document(id.into(), self.pages.with_live_page(live))
+            .into_snapshot()
     }
 }

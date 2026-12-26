@@ -150,3 +150,36 @@ impl<A: Clone + PartialEq, T> Editor<A, T> {
         }
     }
 }
+impl<A, T> Editor<A, T> {
+    pub fn can_toggle_layer(&self, id: usize, visibility: bool) -> bool {
+        let Some((_, parent)) = self.layer_info(id) else {
+            return false;
+        };
+        let inherited = self.effective_layer(LayerState::default(), parent);
+        if visibility {
+            !inherited.hidden
+        } else {
+            !inherited.locked
+        }
+    }
+    pub fn toggle_layer(&mut self, id: usize, visibility: bool) -> bool {
+        if !self.can_toggle_layer(id, visibility) {
+            return false;
+        }
+
+        let Some(layer) = self.layer_state_mut(id) else {
+            return false;
+        };
+        let before = *layer;
+        if visibility {
+            layer.hidden = !layer.hidden;
+        } else {
+            layer.locked = !layer.locked;
+        }
+        self.history
+            .borrow_mut()
+            .record(vec![Change::Layer { id, value: before }], None);
+
+        true
+    }
+}

@@ -52,8 +52,7 @@ impl Panel {
 
 impl Workspace {
     fn current_page_state(&self, cx: &gpui::App) -> PageState {
-        self.model
-            .page_state(self.snapshot_page(cx), self.sidebar.folded.clone())
+        self.model.page_state(self.snapshot_page(cx))
     }
     pub(super) fn park_page(&mut self, cx: &gpui::App) {
         let state = self.current_page_state(cx);
@@ -65,15 +64,13 @@ impl Workspace {
     }
 
     pub(super) fn restore_page(&mut self, id: &str, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(state) = self.model.begin_page(id) else {
+        let Some((page, selection)) = self.model.begin_page(id) else {
             return;
         };
         self.shape_paths.borrow_mut().clear();
         self.media.clear_page();
-        self.load_page(state.page, window, cx);
-        self.restore_view(state.view);
-        self.sidebar.folded = state.folded;
-        self.set_selection(state.selection, cx);
+        self.load_page(page, window, cx);
+        self.set_selection(selection, cx);
         cx.notify();
     }
     pub(super) fn switch_page(&mut self, id: &str, window: &mut Window, cx: &mut Context<Self>) {
@@ -101,11 +98,6 @@ impl Workspace {
     }
     pub(in crate::editor) fn page_edit(&self, ids: &[String], cx: &gpui::App) -> PageEdit {
         self.pages.checkpoint(ids, || self.current_page_state(cx))
-    }
-    pub(in crate::editor) fn record_page_edit(&mut self, before: PageEdit) {
-        self.history
-            .borrow_mut()
-            .record_for(before.active.clone(), vec![Change::Pages { value: before }]);
     }
     pub(super) fn replay_page_edit(
         &mut self,

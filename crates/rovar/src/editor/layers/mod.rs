@@ -5,7 +5,7 @@ use crate::ui::theme::Color;
 use gpui::{AnyElement, uniform_list};
 #[cfg(not(target_family = "wasm"))]
 use gpui_effects::{FrostedGlass, FrostedGlassAppearance, LiquidGlass, LiquidGlassAppearance};
-use std::collections::{BTreeSet, HashSet};
+use rovar_core::{editor::LayerRow as Layer, scene_index::Kind as LayerKind};
 mod state;
 
 #[derive(Clone, Default)]
@@ -13,18 +13,7 @@ pub(super) struct Sidebar {
     pub collapsed: bool,
     pub(super) resources: bool,
     pub renaming: Option<usize>,
-    pub(in crate::editor) folded: HashSet<usize>,
-    rows: std::cell::RefCell<Option<RowsCache>>,
     scroll: gpui::UniformListScrollHandle,
-    selection: Option<(usize, BTreeSet<usize>)>,
-    reveal: std::cell::Cell<Option<usize>>,
-}
-
-#[derive(Clone)]
-struct RowsCache {
-    index: Rc<super::scene_index::Index>,
-    folded: HashSet<usize>,
-    rows: Rc<Vec<Layer>>,
 }
 
 // Only the enclosing surfaces sample the backdrop; their contents stay sharp.
@@ -77,40 +66,7 @@ pub(super) fn glass_surface() -> Div {
 #[cfg(target_family = "wasm")]
 pub(super) use glass_surface as sidebar_surface;
 
-#[derive(Clone, Copy)]
-enum LayerKind {
-    Board,
-    Text,
-    Shape,
-    Group,
-}
-
-#[derive(Clone, Copy)]
-struct Layer {
-    id: usize,
-    index: usize,
-    kind: LayerKind,
-    depth: usize,
-    has_children: bool,
-}
-
 impl Workspace {
-    pub(super) fn reveal_selected_layer(&mut self) {
-        let selection = (self.pages.generation, self.selection_ids());
-        if self.sidebar.selection.as_ref() == Some(&selection) {
-            return;
-        }
-        self.sidebar.reveal.set(selection.1.first().copied());
-        if !selection.1.is_empty() {
-            for id in &selection.1 {
-                for parent in self.ancestors(*id) {
-                    self.sidebar.folded.remove(&parent);
-                }
-            }
-        }
-        self.sidebar.selection = Some(selection);
-    }
-
     fn layer_summary(&self, cx: &mut Context<Self>) -> Div {
         div()
             .h(px(38.))
@@ -137,81 +93,13 @@ impl Workspace {
                 .size(px(26.))
                 .on_click(cx.listener(|this, _, window, cx| {
                     this.finish_rename(true, window, cx);
-                    this.sidebar.folded = this.hierarchy_children().into_keys().flatten().collect();
+                    this.layer_tree.folded =
+                        this.hierarchy_children().into_keys().flatten().collect();
                     this.focus.focus(window, cx);
                     cx.stop_propagation();
                     cx.notify();
                 })),
             )
-    }
-
-    fn layer_rows(&self, index: &Rc<super::scene_index::Index>) -> Rc<Vec<Layer>> {
-        if let Some(cached) = self.sidebar.rows.borrow().as_ref()
-            && Rc::ptr_eq(&cached.index, index)
-            && cached.folded == self.sidebar.folded
-        {
-            return cached.rows.clone();
-        }
-        use std::collections::HashMap;
-        let children = self.hierarchy_children();
-        let kinds: HashMap<_, _> = self
-            .boards
-            .iter()
-            .enumerate()
-            .map(|(i, b)| (b.id, (LayerKind::Board, i)))
-            .chain(
-                self.shapes
-                    .iter()
-                    .enumerate()
-                    .map(|(i, s)| (s.id, (LayerKind::Shape, i))),
-            )
-            .chain(
-                self.texts
-                    .iter()
-                    .enumerate()
-                    .map(|(i, t)| (t.id, (LayerKind::Text, i))),
-            )
-            .chain(
-                self.hierarchy
-                    .groups
-                    .keys()
-                    .map(|id| (*id, (LayerKind::Group, 0))),
-            )
-            .collect();
-        fn visit(
-            parent: Option<usize>,
-            depth: usize,
-            children: &HashMap<Option<usize>, Vec<usize>>,
-            kinds: &HashMap<usize, (LayerKind, usize)>,
-            folded: &HashSet<usize>,
-            out: &mut Vec<Layer>,
-        ) {
-            if let Some(ids) = children.get(&parent) {
-                for id in ids.iter().rev() {
-                    let (kind, index) = kinds[id];
-                    let has_children = children.contains_key(&Some(*id));
-                    out.push(Layer {
-                        id: *id,
-                        index,
-                        kind,
-                        depth,
-                        has_children,
-                    });
-                    if has_children && !folded.contains(id) {
-                        visit(Some(*id), depth + 1, children, kinds, folded, out);
-                    }
-                }
-            }
-        }
-        let mut rows = Vec::new();
-        visit(None, 0, &children, &kinds, &self.sidebar.folded, &mut rows);
-        let rows = Rc::new(rows);
-        *self.sidebar.rows.borrow_mut() = Some(RowsCache {
-            index: index.clone(),
-            folded: self.sidebar.folded.clone(),
-            rows: rows.clone(),
-        });
-        rows
     }
 
     fn layer_row(&self, layer: Layer, cx: &mut Context<Self>) -> impl IntoElement + use<> {
@@ -254,7 +142,7 @@ impl Workspace {
             }
         });
         let active = self.is_selected(id);
-        let folded = self.sidebar.folded.contains(&id);
+        let folded = self.layer_tree.folded.contains(&id);
         let (own, parent) = self.layer_info(id).unwrap();
         let row_bounds = self.layer_row_bounds.clone();
         let drop = self
@@ -325,8 +213,8 @@ impl Workspace {
                                     .text_color(MUTED.color()),
                                 )
                                 .on_click(cx.listener(move |this, _, _, cx| {
-                                    if !this.sidebar.folded.remove(&id) {
-                                        this.sidebar.folded.insert(id);
+                                    if !this.layer_tree.folded.remove(&id) {
+                                        this.layer_tree.folded.insert(id);
                                     }
                                     cx.stop_propagation();
                                     cx.notify();
@@ -528,9 +416,7 @@ impl Workspace {
                     .child(self.organization_actions(cx))
                     .child(self.layer_summary(cx));
                 let rows = self.layer_rows(index);
-                if let Some(id) = self.sidebar.reveal.take()
-                    && let Some(position) = rows.iter().position(|row| row.id == id)
-                {
+                if let Some(position) = self.layer_tree.take_reveal_position(&rows) {
                     self.sidebar
                         .scroll
                         .scroll_to_item(position, gpui::ScrollStrategy::Nearest);

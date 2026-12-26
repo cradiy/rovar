@@ -11,30 +11,11 @@ impl Workspace {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let Some((_, parent)) = self.layer_info(id) else {
-            return;
-        };
-        let inherited = self.effective_layer(LayerState::default(), parent);
-        if if visibility {
-            inherited.hidden
-        } else {
-            inherited.locked
-        } {
+        if !self.can_toggle_layer(id, visibility) {
             return;
         }
         self.choose_tool(toolbar::Tool::Move, window, cx);
-        let Some(layer) = self.layer_state_mut(id) else {
-            return;
-        };
-        let before = *layer;
-        if visibility {
-            layer.hidden = !layer.hidden;
-        } else {
-            layer.locked = !layer.locked;
-        }
-        self.history
-            .borrow_mut()
-            .record(vec![Change::Layer { id, value: before }], None);
+        self.model.toggle_layer(id, visibility);
         let ids = self.selection_ids();
         self.set_selection(ids, cx);
         cx.notify();

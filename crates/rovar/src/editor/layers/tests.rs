@@ -85,9 +85,9 @@ fn layers_select_children_fold_without_changing_selection_and_delete_with_undo(
             }
             this.hierarchy.parents.extend([(2, 101), (101, 100)]);
             this.hierarchy.order = vec![2, 101, 100];
-            this.sidebar.folded.extend([1, 100, 101]);
+            this.layer_tree.folded.extend([1, 100, 101]);
             this.set_selection([2].into(), cx);
-            assert!(this.sidebar.folded.is_empty());
+            assert!(this.layer_tree.folded.is_empty());
         })
         .unwrap();
     draw(&mut visual);
@@ -97,9 +97,9 @@ fn layers_select_children_fold_without_changing_selection_and_delete_with_undo(
     window
         .update(&mut visual.cx, |this, _, cx| {
             // Property updates do not undo a manual fold of the current selection.
-            this.sidebar.folded.insert(100);
+            this.layer_tree.folded.insert(100);
             this.sync_fields(cx);
-            assert!(this.sidebar.folded.contains(&100));
+            assert!(this.layer_tree.folded.contains(&100));
         })
         .unwrap();
 }

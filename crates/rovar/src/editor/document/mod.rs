@@ -6,10 +6,7 @@ mod tests;
 pub(crate) struct Transfer {
     loaded: Loaded,
     history: SharedHistory,
-    view: [f32; 3],
-    page_views: PageViews,
-    page_states: Vec<pages::PageState>,
-    selection: std::collections::BTreeSet<usize>,
+    session: rovar_core::editor::Session,
     tool: Option<DrawTool>,
     vector_edit: Option<usize>,
     selected_node: Option<(usize, usize)>,
@@ -29,14 +26,7 @@ impl Workspace {
     pub(crate) fn sync_view(&self, window: &Window, cx: &gpui::App) -> SyncView {
         SyncView {
             views: self.page_views(),
-            selection: {
-                let selected = self.selection_ids();
-                self.snapshot_page(cx)
-                    .node_ids()
-                    .into_iter()
-                    .filter_map(|(id, uid)| selected.contains(&id).then_some(uid))
-                    .collect()
-            },
+            selection: self.selected_uids(),
             focused: self.focus.contains_focused(window, cx),
         }
     }
@@ -54,12 +44,7 @@ impl Workspace {
             .any(|page| page.page.id == state.views.active);
         self.restore_page_views(state.views, window, cx);
         if page_exists {
-            let selection = self
-                .snapshot_page(cx)
-                .node_ids()
-                .into_iter()
-                .filter_map(|(id, uid)| state.selection.contains(&uid).then_some(id))
-                .collect();
+            let selection = self.layers_for_uids(&state.selection);
             self.set_selection(selection, cx);
         }
     }
@@ -71,10 +56,7 @@ impl Workspace {
         Ok(Transfer {
             loaded: self.resolved_snapshot(id, cx)?,
             history: self.history.clone(),
-            view: self.view_state(),
-            page_views: self.page_views(),
-            page_states: self.pages.entries.clone(),
-            selection: self.selection_ids(),
+            session: self.capture_session(),
             tool: self.tools.drawing,
             vector_edit: self.vector_edit,
             selected_node: self.selected_node,
@@ -92,19 +74,8 @@ impl Workspace {
     ) -> anyhow::Result<()> {
         self.history = transfer.history;
         self.load_document(transfer.loaded, window, cx)?;
-        for state in &mut self.pages.entries {
-            if let Some(old) = transfer
-                .page_states
-                .iter()
-                .find(|old| old.page.id == state.page.id)
-            {
-                state.selection = old.selection.clone();
-                state.folded = old.folded.clone();
-            }
-        }
-        self.restore_page_views(transfer.page_views, window, cx);
-        self.restore_view(transfer.view);
-        self.set_selection(transfer.selection, cx);
+        let active = self.restore_session(transfer.session);
+        self.activate_page(&active, window, cx);
         self.tools.drawing = transfer.tool;
         self.vector_edit = transfer.vector_edit;
         self.selected_node = transfer.selected_node;
@@ -185,8 +156,7 @@ impl Workspace {
     fn resolved_snapshot(&self, id: &str, cx: &gpui::App) -> anyhow::Result<Loaded> {
         #[cfg(test)]
         self.snapshot_count.set(self.snapshot_count.get() + 1);
-        let pages = self.pages.with_live_page(self.snapshot_page(cx));
-        self.pages.document(id.into(), pages).into_snapshot()
+        self.model.snapshot_document(id, self.snapshot_page(cx))
     }
 
     pub(crate) fn load_document(
