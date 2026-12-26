@@ -144,16 +144,16 @@ impl Workspace {
         set.variants.insert(id.clone(), name);
         self.components.definitions.insert(id.clone(), definition);
         let rect = self.world_rect(root).unwrap();
-        let suppressed = self.history.borrow().suppressed;
-        self.history.borrow_mut().suppressed = true;
-        self.insert_document_component(
-            &id,
-            true,
-            Some(point(rect.x + rect.width + 40., rect.y)),
-            window,
-            cx,
-        );
-        self.history.borrow_mut().suppressed = suppressed;
+        {
+            let _pause = self.history.borrow().pause_recording();
+            self.insert_document_component(
+                &id,
+                true,
+                Some(point(rect.x + rect.width + 40., rect.y)),
+                window,
+                cx,
+            );
+        }
         self.record_page_edit(before);
         self.components.revision = None;
         self.sidebar.resources = false;

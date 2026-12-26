@@ -1,3 +1,4 @@
+mod replay;
 use super::*;
 use crate::scene::history::{Change, Group, SavedText};
 use gpui::EntityInputHandler;
@@ -432,43 +433,18 @@ impl Workspace {
         self.finish_spacing_input(false, cx);
         self.finish_corner_input(false, cx);
         self.seal_text_edits(cx);
-        let page = self.history.borrow().replay_page(redo).map(str::to_owned);
-        let changes = self.history.borrow_mut().take(redo);
-        let Some(changes) = changes else {
+        let Some((page, mut changes)) = self.history.borrow_mut().take(redo) else {
             return;
         };
-        if let [Change::Pages { value }] = changes.as_slice() {
-            let inverse = self.replay_page_edit(value.clone(), window, cx);
-            self.history
-                .borrow_mut()
-                .finish_replay(vec![Change::Pages { value: inverse }], redo);
+        if let [Change::Pages { value }] = changes.as_mut_slice() {
+            self.replay_page_edit(value, window, cx);
+            self.history.borrow_mut().finish_replay(changes, redo);
             cx.notify();
             return;
         }
-        if let Some(page) = page {
-            self.switch_page(&page, window, cx);
-        }
-        let replay_ids: std::collections::BTreeSet<_> = changes
-            .iter()
-            .filter_map(|change| match change {
-                Change::Layer { id, .. }
-                | Change::Board { id, .. }
-                | Change::TextBox { id, .. }
-                | Change::Text { id, .. }
-                | Change::Shape { id, .. }
-                | Change::TextRect { id, .. } => Some(*id),
-                Change::Hierarchy { .. }
-                | Change::Strokes { .. }
-                | Change::NodeSelection { .. }
-                | Change::PaintTarget { .. }
-                | Change::Pages { .. } => None,
-            })
-            .collect();
+        self.switch_page(&page, window, cx);
         let previous_selection = self.selection_ids();
         let previous_vector = self.vector_edit;
-        let mut restored_selection = None;
-        let mut restored_node = None;
-        let mut restored_paint = None;
         self.multi_selection.clear();
         self.draw_tool = None;
         let old_component = (self.selected_text.is_some(), self.selected_shape.is_some());
@@ -476,141 +452,25 @@ impl Workspace {
             .texts
             .iter()
             .any(|t| t.editor.read(cx).focus.is_focused(window));
-        let board_target = changes.iter().find_map(|change| match change {
-            Change::Board { id, .. } => Some(*id),
-            _ => None,
-        });
-        let mut inverse = Vec::new();
-        let mut target = None;
-        for change in changes.into_iter().rev() {
-            match change {
-                Change::Pages { .. } => unreachable!("page operations are replayed atomically"),
-                Change::Strokes {
-                    mut values,
-                    selection,
-                } => {
-                    for shape in &mut self.shapes {
-                        if let Some((stroke, layers)) = values.get_mut(&shape.id) {
-                            std::mem::swap(stroke, &mut shape.stroke);
-                            std::mem::swap(layers, &mut shape.stroke_layers);
-                        }
-                    }
-                    restored_selection = Some(selection.clone());
-                    inverse.push(Change::Strokes { values, selection });
-                }
-                Change::PaintTarget { before, after } => {
-                    inverse.push(Change::PaintTarget {
-                        before: after,
-                        after: before,
-                    });
-                    restored_paint = Some(before);
-                }
-                Change::NodeSelection { value } => {
-                    inverse.push(Change::NodeSelection {
-                        value: self.selected_node,
-                    });
-                    restored_node = Some(value);
-                }
-                Change::Hierarchy { value, selection } => {
-                    inverse.push(Change::Hierarchy {
-                        value: std::mem::replace(&mut self.hierarchy, value),
-                        selection: previous_selection.clone(),
-                    });
-                    restored_selection = Some(selection);
-                }
-                Change::Layer { id, value } => {
-                    if let Some(layer) = self.layer_state_mut(id) {
-                        inverse.push(Change::Layer { id, value: *layer });
-                        *layer = value;
-                    }
-                    target = Some(id);
-                }
-                Change::Board { id, index, value } => {
-                    let current = self
-                        .boards
-                        .iter()
-                        .position(|b| b.id == id)
-                        .map(|i| self.boards.remove(i));
-                    inverse.push(Change::Board {
-                        id,
-                        index,
-                        value: current,
-                    });
-                    if let Some(board) = value {
-                        self.boards.insert(index.min(self.boards.len()), board);
-                    }
-                    target = Some(id);
-                }
-                Change::TextBox { id, index, value } => {
-                    let current = self.texts.iter().position(|t| t.id == id).map(|i| {
-                        let saved = self.saved_text(i, cx);
-                        self.texts.remove(i);
-                        saved
-                    });
-                    inverse.push(Change::TextBox {
-                        id,
-                        index,
-                        value: current,
-                    });
-                    if let Some(saved) = value {
-                        let mut text =
-                            self.make_text(saved.id, saved.board, saved.rect, window, cx);
-                        text.uid = saved.uid;
-                        text.layer = saved.layer;
-                        text.editor.update(cx, |editor, _| {
-                            editor.restore(saved.text);
-                            editor.set_editing(false);
-                        });
-                        self.texts.insert(index.min(self.texts.len()), text);
-                    }
-                    target = Some(id);
-                }
-                Change::Text { id, value } => {
-                    if let Some(text) = self.texts.iter().find(|t| t.id == id) {
-                        inverse.push(Change::Text {
-                            id,
-                            value: text.editor.read(cx).snapshot(),
-                        });
-                        text.editor.update(cx, |editor, _| editor.restore(value));
-                    }
-                    target = Some(id);
-                }
-                Change::Shape { id, index, value } => {
-                    let current = self
-                        .shapes
-                        .iter()
-                        .position(|s| s.id == id)
-                        .map(|i| self.shapes.remove(i));
-                    inverse.push(Change::Shape {
-                        id,
-                        index,
-                        value: current.map(Box::new),
-                    });
-                    if let Some(shape) = value {
-                        self.shapes.insert(index.min(self.shapes.len()), *shape);
-                    } else {
-                        self.shape_paths.borrow_mut().remove(&id);
-                    }
-                    target = Some(id);
-                }
-                Change::TextRect { id, board, value } => {
-                    if let Some(text) = self.texts.iter_mut().find(|t| t.id == id) {
-                        inverse.push(Change::TextRect {
-                            id,
-                            board: text.board,
-                            value: text.rect,
-                        });
-                        text.rect = value;
-                        text.board = board;
-                    }
-                    target = Some(id);
-                }
-            }
-        }
+        let selected_node = self.selected_node;
+        let rovar_core::history::Replay {
+            inverse,
+            mut target,
+            affected: replay_ids,
+            selection: restored_selection,
+            node: restored_node,
+            paint: restored_paint,
+        } = rovar_core::history::replay(
+            &mut replay::Host {
+                workspace: self,
+                window,
+                cx,
+            },
+            changes,
+            &previous_selection,
+            selected_node,
+        );
         self.history.borrow_mut().finish_replay(inverse, redo);
-        if board_target.is_some() {
-            target = board_target;
-        }
         let blocked_target = target
             .and_then(|id| self.layer_info(id))
             .is_some_and(|(own, parent)| !self.effective_layer(own, parent).editable());
@@ -712,7 +572,7 @@ impl Workspace {
         self.inspector.invalid.fill(false);
         self.vector_edit = previous_vector
             .filter(|id| self.selected_shape == Some(*id) && self.layer_editable(*id));
-        self.selected_node = restored_node.unwrap_or(None).filter(|(id, index)| {
+        self.selected_node = restored_node.filter(|(id, index)| {
             self.selected_shape == Some(*id)
                 && self
                     .shapes

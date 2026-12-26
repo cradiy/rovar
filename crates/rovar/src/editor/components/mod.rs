@@ -263,9 +263,8 @@ impl Workspace {
         self.suspend(window, cx);
         let before = self.page_edit(std::slice::from_ref(&self.pages.active), cx);
         if self.selection_ids().len() > 1 {
-            self.history.borrow_mut().suppressed = true;
+            let _pause = self.history.borrow().pause_recording();
             self.group_selection(cx);
-            self.history.borrow_mut().suppressed = false;
         }
         let root = *self.selection_ids().first().unwrap();
         let page = self.snapshot_page(cx).0;
@@ -316,10 +315,10 @@ impl Workspace {
         let Ok(binding) = definition.placement_binding(id.into(), master, self.next_id) else {
             return;
         };
-        let suppressed = self.history.borrow().suppressed;
-        self.history.borrow_mut().suppressed = true;
-        self.insert_component_page(definition.page, definition.name, offset, window, cx);
-        self.history.borrow_mut().suppressed = suppressed;
+        {
+            let _pause = self.history.borrow().pause_recording();
+            self.insert_component_page(definition.page, definition.name, offset, window, cx);
+        }
         let root = *self.selection_ids().first().unwrap();
         self.hierarchy.components.insert(root, binding);
         self.avoid_component_nesting(root);
@@ -385,9 +384,10 @@ impl Workspace {
                 page,
             },
         );
-        self.history.borrow_mut().suppressed = true;
-        self.insert_document_component(&id, false, Some(offset), window, cx);
-        self.history.borrow_mut().suppressed = false;
+        {
+            let _pause = self.history.borrow().pause_recording();
+            self.insert_document_component(&id, false, Some(offset), window, cx);
+        }
         // Insertion records a page edit; replace its scope with the pre-import state.
         self.record_page_edit(before);
         cx.notify();

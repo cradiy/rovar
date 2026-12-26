@@ -1,7 +1,22 @@
+mod replay;
+pub use replay::{Replay, ReplayTarget, replay};
+mod change;
+pub use change::{Change, Group, PageEdit, PaintTarget, SavedPage, SavedText};
+use std::{cell::Cell, rc::Rc};
 use web_time::{Duration, Instant};
 
+/// Inner edits are covered by the outer transaction's snapshot.
+#[must_use]
+pub struct RecordingPause(Rc<Cell<usize>>);
+
+impl Drop for RecordingPause {
+    fn drop(&mut self) {
+        self.0.set(self.0.get() - 1);
+    }
+}
+
 pub struct History<Change, Group> {
-    pub suppressed: bool,
+    pauses: Rc<Cell<usize>>,
     revision: u64,
     page: String,
     undo: Vec<Entry<Change>>,
@@ -19,7 +34,7 @@ struct Entry<Change> {
 impl<Change, Group> Default for History<Change, Group> {
     fn default() -> Self {
         Self {
-            suppressed: false,
+            pauses: Default::default(),
             revision: 0,
             page: String::new(),
             undo: Vec::new(),
@@ -32,6 +47,11 @@ impl<Change, Group> Default for History<Change, Group> {
 }
 
 impl<Change, Group: Clone + PartialEq> History<Change, Group> {
+    pub fn pause_recording(&self) -> RecordingPause {
+        self.pauses.set(self.pauses.get() + 1);
+        RecordingPause(self.pauses.clone())
+    }
+
     pub fn record_for(&mut self, page: String, changes: Vec<Change>) {
         self.break_group();
         let preview = self.preview.take();
@@ -45,11 +65,6 @@ impl<Change, Group: Clone + PartialEq> History<Change, Group> {
     pub fn set_page(&mut self, page: String) {
         self.break_group();
         self.page = page;
-    }
-    pub fn replay_page(&self, redo: bool) -> Option<&str> {
-        (if redo { &self.redo } else { &self.undo })
-            .last()
-            .map(|entry| entry.page.as_str())
     }
     pub fn revision(&self) -> u64 {
         self.revision
@@ -102,7 +117,7 @@ impl<Change, Group: Clone + PartialEq> History<Change, Group> {
         })
     }
     pub fn record(&mut self, changes: Vec<Change>, group: Option<Group>) {
-        if self.suppressed {
+        if self.pauses.get() != 0 {
             return;
         }
         // Merged typing/style edits may intentionally omit the inverse snapshot.
@@ -131,13 +146,14 @@ impl<Change, Group: Clone + PartialEq> History<Change, Group> {
             .or(group)
             .map(|g| (g, Instant::now()));
     }
-    pub fn take(&mut self, redo: bool) -> Option<Vec<Change>> {
+    pub fn take(&mut self, redo: bool) -> Option<(String, Vec<Change>)> {
         self.break_group();
-        if redo {
-            self.redo.pop().map(|entry| entry.changes)
+        let entry = if redo {
+            self.redo.pop()
         } else {
-            self.undo.pop().map(|entry| entry.changes)
-        }
+            self.undo.pop()
+        }?;
+        Some((entry.page, entry.changes))
     }
     pub fn finish_replay(&mut self, inverse: Vec<Change>, redo: bool) {
         self.mark_changed();

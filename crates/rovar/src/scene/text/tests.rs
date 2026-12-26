@@ -419,7 +419,7 @@ fn cached_layout_tracks_movement_resize_style_undo_and_composition(cx: &mut Test
 // Exercise the same inverse changes as the workspace without constructing its UI.
 fn replay(text: &mut TextEditor, redo: bool) {
     use crate::scene::history::Change;
-    let changes = text.history.borrow_mut().take(redo).unwrap();
+    let (_, changes) = text.history.borrow_mut().take(redo).unwrap();
     let mut inverse = Vec::new();
     for change in changes.into_iter().rev() {
         let Change::Text { id, value } = change else {

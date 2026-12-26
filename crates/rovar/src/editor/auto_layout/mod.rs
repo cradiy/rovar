@@ -338,10 +338,8 @@ impl Workspace {
         }
         let before = self.page_edit(std::slice::from_ref(&self.pages.active), cx);
         if self.can_group() {
-            let suppressed = self.history.borrow().suppressed;
-            self.history.borrow_mut().suppressed = true;
+            let _pause = self.history.borrow().pause_recording();
             self.group_selection(cx);
-            self.history.borrow_mut().suppressed = suppressed;
         }
         let Some(id) = self.layout_target() else {
             return;

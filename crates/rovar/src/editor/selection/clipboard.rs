@@ -306,11 +306,12 @@ impl Workspace {
         let before = self.page_edit(&[self.pages.active.clone(), id.into()], cx);
         let mut clipboard = self.snapshot_selection(cx);
         clipboard.root_parents.clear();
-        self.history.borrow_mut().suppressed = true;
-        self.delete_selected(cx);
-        self.switch_page(id, window, cx);
-        self.insert_copies(clipboard, point(0., 0.), true, false, window, cx);
-        self.history.borrow_mut().suppressed = false;
+        {
+            let _pause = self.history.borrow().pause_recording();
+            self.delete_selected(cx);
+            self.switch_page(id, window, cx);
+            self.insert_copies(clipboard, point(0., 0.), true, false, window, cx);
+        }
         self.record_page_edit(before);
         cx.notify();
     }

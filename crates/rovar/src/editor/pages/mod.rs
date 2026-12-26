@@ -211,30 +211,22 @@ impl Workspace {
     }
     pub(super) fn replay_page_edit(
         &mut self,
-        value: PageEdit,
+        value: &mut PageEdit,
         window: &mut Window,
         cx: &mut Context<Self>,
-    ) -> PageEdit {
-        let ids = value.pages.keys().cloned().collect::<Vec<_>>();
+    ) {
         self.suspend(window, cx);
         self.park_page(cx);
-        let inverse = self.page_edit(&ids, cx);
-        self.colors.palette = value.colors;
-        self.components.definitions = value.components;
-        self.components.sets = value.component_sets;
+        value.swap(
+            &mut self.pages.entries,
+            &mut self.colors.palette,
+            &mut self.components.definitions,
+            &mut self.components.sets,
+        );
         self.components.rename = None;
         self.components.revision = None;
-        for (id, state) in value.pages {
-            self.pages.entries.retain(|p| p.page.id != id);
-            if let Some(state) = state {
-                self.pages.entries.push(state);
-            }
-        }
-        self.pages
-            .entries
-            .sort_by_key(|p| value.order.iter().position(|id| id == &p.page.id));
-        self.activate_page(&value.active, window, cx);
-        inverse
+        let target = std::mem::replace(&mut value.active, self.pages.active.clone());
+        self.activate_page(&target, window, cx);
     }
     pub(super) fn add_page(
         &mut self,
