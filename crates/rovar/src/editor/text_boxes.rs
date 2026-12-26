@@ -149,7 +149,7 @@ impl Workspace {
         cx: &mut Context<Self>,
     ) {
         self.finish_bezier(cx);
-        self.draw_tool = None;
+        self.tools.drawing = None;
         self.seal_text_edits(cx);
         let id = self.next_id;
         self.next_id += 1;
@@ -261,7 +261,7 @@ impl Workspace {
                     if this.space_down {
                         this.begin(
                             GestureKind::Pan {
-                                original: this.view.pan,
+                                original: crate::scene::bezier::local(this.view.pan),
                             },
                             event.position,
                             event.button,

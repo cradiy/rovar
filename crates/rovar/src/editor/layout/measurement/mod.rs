@@ -17,8 +17,8 @@ impl Workspace {
                 || !self.focus.is_focused(window)
                 || self.gesture.is_some()
                 || self.space_down
-                || self.toolbar.hand
-                || self.draw_tool.is_some()
+                || self.tools.hand
+                || self.tools.drawing.is_some()
                 || self.vector_edit.is_some()
                 || self.colors.dialog.is_some()
                 || self.assets.dialog.is_some()

@@ -140,7 +140,10 @@ fn floating_sidebar_blocks_drawing_and_scroll_and_resources_remain_empty(cx: &mu
         .update(&mut visual.cx, |this, _, _| {
             assert!(this.boards.is_empty() && this.texts.is_empty() && this.shapes.is_empty());
             assert!(this.sidebar.resources);
-            assert_eq!(this.draw_tool, Some(DrawTool::Shape(ShapeKind::Rectangle)));
+            assert_eq!(
+                this.tools.drawing,
+                Some(DrawTool::Shape(ShapeKind::Rectangle))
+            );
             assert_eq!(this.view.pan, pan);
             assert_eq!(this.history.borrow().undo_len(), 0);
         })
@@ -172,7 +175,7 @@ fn floating_sidebar_blocks_drawing_and_scroll_and_resources_remain_empty(cx: &mu
     let covered_corner = point(panel.right() - px(30.), panel.bottom() - px(40.));
     window
         .update(&mut visual.cx, |this, _, cx| {
-            this.draw_tool = None;
+            this.tools.drawing = None;
             this.view.pan = point(0., 0.);
             this.view.zoom = 1.;
             let position = covered_corner - this.bounds.get().origin;

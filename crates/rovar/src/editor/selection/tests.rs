@@ -52,7 +52,7 @@ fn editing_shortcuts_only_accept_the_host_primary_modifier(cx: &mut TestAppConte
             assert_eq!(this.shapes, before.0);
             assert_eq!(this.selection_ids(), before.1);
             assert_eq!(this.history.borrow().undo_len(), before.2);
-            assert!(this.draw_tool.is_none());
+            assert!(this.tools.drawing.is_none());
             assert!(!this.space_down);
             assert_eq!(
                 cx.read_from_clipboard().unwrap().text().unwrap(),

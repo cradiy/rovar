@@ -112,13 +112,13 @@ impl Workspace {
             page_views: self.page_views(),
             page_states: self.pages.entries.clone(),
             selection: self.selection_ids(),
-            tool: self.draw_tool,
+            tool: self.tools.drawing,
             vector_edit: self.vector_edit,
             selected_node: self.selected_node,
             videos: self.media.videos.clone(),
             sidebar: self.sidebar.clone(),
             panels: self.panels.clone(),
-            hand: self.toolbar.hand,
+            hand: self.tools.hand,
         })
     }
     pub(crate) fn receive_transfer(
@@ -142,14 +142,14 @@ impl Workspace {
         self.restore_page_views(transfer.page_views, window, cx);
         self.restore_view(transfer.view);
         self.set_selection(transfer.selection, cx);
-        self.draw_tool = transfer.tool;
+        self.tools.drawing = transfer.tool;
         self.vector_edit = transfer.vector_edit;
         self.selected_node = transfer.selected_node;
         self.media.videos = transfer.videos;
         self.sidebar = transfer.sidebar;
         self.sidebar.renaming = None;
         self.panels = transfer.panels;
-        self.toolbar.hand = transfer.hand;
+        self.tools.hand = transfer.hand;
         self.focus_canvas(window, cx);
         Ok(())
     }

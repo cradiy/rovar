@@ -49,7 +49,7 @@ impl Workspace {
     }
     pub(super) fn add_artboard(&mut self, rect: Rect, cx: &mut Context<Self>) {
         self.finish_bezier(cx);
-        self.draw_tool = None;
+        self.tools.drawing = None;
         self.seal_text_edits(cx);
         let id = self.next_id;
         self.next_id += 1;

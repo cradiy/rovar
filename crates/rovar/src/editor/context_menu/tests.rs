@@ -107,7 +107,10 @@ fn locked_hidden_tree_targets_can_be_restored_and_menu_dismissal_never_draws(
         .update(&mut visual.cx, |this, _, cx| {
             assert!(!context_menu::is_open(cx));
             assert_eq!(this.shapes.len(), 3);
-            assert_eq!(this.draw_tool, Some(DrawTool::Shape(ShapeKind::Rectangle)));
+            assert_eq!(
+                this.tools.drawing,
+                Some(DrawTool::Shape(ShapeKind::Rectangle))
+            );
         })
         .unwrap();
     window

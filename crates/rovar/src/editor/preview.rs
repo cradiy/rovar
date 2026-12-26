@@ -13,8 +13,8 @@ impl Workspace {
             editable,
             ..Default::default()
         });
-        self.draw_tool = None;
-        self.toolbar.hand = false;
+        self.tools.drawing = None;
+        self.tools.hand = false;
         self.space_down = false;
     }
 

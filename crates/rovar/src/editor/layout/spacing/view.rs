@@ -6,8 +6,8 @@ impl Workspace {
     pub(in crate::editor) fn spacing_controls(&self, cx: &mut Context<Self>) -> Div {
         let mut overlay = div().absolute().inset_0();
         if self.space_down
-            || self.draw_tool.is_some()
-            || self.toolbar.hand
+            || self.tools.drawing.is_some()
+            || self.tools.hand
             || self
                 .gesture
                 .is_some_and(|g| !matches!(g.kind, GestureKind::Spacing { .. }))

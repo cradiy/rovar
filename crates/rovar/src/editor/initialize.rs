@@ -108,7 +108,7 @@ impl Workspace {
             media: Default::default(),
             svg: Default::default(),
             zoom_menu,
-            draw_tool: None,
+            tools: Default::default(),
             box_draft: None,
             draft: None,
             path_before: None,

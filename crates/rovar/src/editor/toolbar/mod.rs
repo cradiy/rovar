@@ -3,96 +3,70 @@ use crate::i18n::t;
 use crate::ui::theme::Color;
 use uic::components::dropdown::{DropdownPlacement, DropdownState, dropdown};
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(super) enum Tool {
-    Move,
-    Hand,
-    Board,
-    Rectangle,
-    Ellipse,
-    Arrow,
-    Polygon,
-    Star,
-    Image,
-    Video,
-    Audio,
-    Svg,
-    Line,
-    Bezier,
-    Pencil,
-    Text,
-}
-impl Tool {
-    fn details(self) -> (&'static str, &'static str, &'static str, GpuiIcons) {
-        match self {
-            Self::Move => (
-                "tool-move",
-                t("tool-move"),
-                "V",
-                GpuiIcons::LucideMousePointer2,
-            ),
-            Self::Hand => ("tool-hand", t("tool-hand"), "H", GpuiIcons::LucideHand),
-            Self::Board => ("add-artboard", t("artboard"), "F", GpuiIcons::LucideFrame),
-            Self::Rectangle => (
-                "add-rectangle",
-                t("shape-rectangle"),
-                "R",
-                GpuiIcons::LucideSquare,
-            ),
-            Self::Ellipse => (
-                "add-ellipse",
-                t("shape-ellipse"),
-                "O",
-                GpuiIcons::LucideCircle,
-            ),
-            Self::Arrow => (
-                "draw-arrow",
-                t("shape-arrow"),
-                "Shift+L",
-                GpuiIcons::LucideArrowUpRight,
-            ),
-            Self::Polygon => (
-                "add-polygon",
-                t("shape-polygon"),
-                "",
-                GpuiIcons::LucideTriangle,
-            ),
-            Self::Star => ("add-star", t("shape-star"), "", GpuiIcons::LucideStar),
-            Self::Image => (
-                "import-image",
-                t("shape-image"),
-                "Mod+Shift+K",
-                GpuiIcons::LucideImage,
-            ),
-            Self::Video => ("import-video", t("shape-video"), "", GpuiIcons::LucideFilm),
-            Self::Audio => ("import-audio", t("shape-audio"), "", GpuiIcons::LucideMusic),
-            Self::Svg => ("import-svg", "SVG", "", GpuiIcons::LucideFileCode),
-            Self::Line => ("draw-line", t("shape-line"), "L", GpuiIcons::LucideMinus),
-            Self::Bezier => ("draw-bezier", t("tool-pen"), "P", GpuiIcons::LucidePenTool),
-            Self::Pencil => (
-                "draw-pen",
-                t("tool-pencil"),
-                "Shift+P",
-                GpuiIcons::LucidePencil,
-            ),
-            Self::Text => ("add-text", t("text-box"), "T", GpuiIcons::LucideType),
-        }
+pub(super) use rovar_core::tools::Tool;
+fn details(tool: Tool) -> (&'static str, &'static str, &'static str, GpuiIcons) {
+    match tool {
+        Tool::Move => (
+            "tool-move",
+            t("tool-move"),
+            "V",
+            GpuiIcons::LucideMousePointer2,
+        ),
+        Tool::Hand => ("tool-hand", t("tool-hand"), "H", GpuiIcons::LucideHand),
+        Tool::Board => ("add-artboard", t("artboard"), "F", GpuiIcons::LucideFrame),
+        Tool::Rectangle => (
+            "add-rectangle",
+            t("shape-rectangle"),
+            "R",
+            GpuiIcons::LucideSquare,
+        ),
+        Tool::Ellipse => (
+            "add-ellipse",
+            t("shape-ellipse"),
+            "O",
+            GpuiIcons::LucideCircle,
+        ),
+        Tool::Arrow => (
+            "draw-arrow",
+            t("shape-arrow"),
+            "Shift+L",
+            GpuiIcons::LucideArrowUpRight,
+        ),
+        Tool::Polygon => (
+            "add-polygon",
+            t("shape-polygon"),
+            "",
+            GpuiIcons::LucideTriangle,
+        ),
+        Tool::Star => ("add-star", t("shape-star"), "", GpuiIcons::LucideStar),
+        Tool::Image => (
+            "import-image",
+            t("shape-image"),
+            "Mod+Shift+K",
+            GpuiIcons::LucideImage,
+        ),
+        Tool::Video => ("import-video", t("shape-video"), "", GpuiIcons::LucideFilm),
+        Tool::Audio => ("import-audio", t("shape-audio"), "", GpuiIcons::LucideMusic),
+        Tool::Svg => ("import-svg", "SVG", "", GpuiIcons::LucideFileCode),
+        Tool::Line => ("draw-line", t("shape-line"), "L", GpuiIcons::LucideMinus),
+        Tool::Bezier => ("draw-bezier", t("tool-pen"), "P", GpuiIcons::LucidePenTool),
+        Tool::Pencil => (
+            "draw-pen",
+            t("tool-pencil"),
+            "Shift+P",
+            GpuiIcons::LucidePencil,
+        ),
+        Tool::Text => ("add-text", t("text-box"), "T", GpuiIcons::LucideType),
     }
 }
 
 pub(super) struct Toolbar {
-    pub hand: bool,
-    shape: Tool,
-    pen: Tool,
     menus: [Entity<DropdownState>; 3],
     pub(super) boolean_menus: [Entity<DropdownState>; 2],
 }
 impl Toolbar {
     pub fn new(window: &mut Window, cx: &mut Context<Workspace>) -> Self {
         Self {
-            hand: false,
-            shape: Tool::Rectangle,
-            pen: Tool::Bezier,
             menus: std::array::from_fn(|_| cx.new(|cx| DropdownState::new(window, cx))),
             boolean_menus: std::array::from_fn(|_| cx.new(|cx| DropdownState::new(window, cx))),
         }
@@ -144,55 +118,14 @@ impl Workspace {
         if !matches!(tool, Tool::Move | Tool::Hand) {
             self.exit_vector_edit(cx);
         }
-        self.toolbar.hand = tool == Tool::Hand;
-        match tool {
-            Tool::Move | Tool::Hand => {
-                self.finish_bezier(cx);
-                self.draw_tool = None;
-                self.seal_text_edits(cx);
-                for text in &self.texts {
-                    text.editor
-                        .update(cx, |editor, _| editor.set_editing(false));
-                }
-                self.focus.focus(window, cx);
-            }
-            _ => {
-                let drawing = match tool {
-                    Tool::Board => DrawTool::Board,
-                    Tool::Text => DrawTool::Text,
-                    Tool::Rectangle => {
-                        self.toolbar.shape = tool;
-                        DrawTool::Shape(ShapeKind::Rectangle)
-                    }
-                    Tool::Ellipse => {
-                        self.toolbar.shape = tool;
-                        DrawTool::Shape(ShapeKind::Ellipse)
-                    }
-                    Tool::Line => {
-                        self.toolbar.shape = tool;
-                        DrawTool::Shape(ShapeKind::Line)
-                    }
-                    Tool::Arrow | Tool::Polygon | Tool::Star => {
-                        self.toolbar.shape = tool;
-                        DrawTool::Shape(match tool {
-                            Tool::Arrow => ShapeKind::Arrow,
-                            Tool::Polygon => ShapeKind::Polygon,
-                            _ => ShapeKind::Star,
-                        })
-                    }
-                    Tool::Bezier => {
-                        self.toolbar.pen = tool;
-                        DrawTool::Shape(ShapeKind::Bezier)
-                    }
-                    Tool::Pencil => {
-                        self.toolbar.pen = tool;
-                        DrawTool::Shape(ShapeKind::Pen)
-                    }
-                    _ => unreachable!(),
-                };
-                self.activate_drawing(drawing, window, cx);
-            }
+        self.finish_bezier(cx);
+        self.tools.choose(tool);
+        self.seal_text_edits(cx);
+        for text in &self.texts {
+            text.editor
+                .update(cx, |editor, _| editor.set_editing(false));
         }
+        self.focus.focus(window, cx);
         cx.notify();
     }
 
@@ -216,18 +149,8 @@ impl Workspace {
         if modifiers.control || modifiers.platform || modifiers.alt || self.gesture.is_some() {
             return false;
         }
-        let tool = match (event.keystroke.key.as_str(), modifiers.shift) {
-            ("v", false) => Tool::Move,
-            ("h", false) => Tool::Hand,
-            ("f", false) => Tool::Board,
-            ("r", false) => Tool::Rectangle,
-            ("o", false) => Tool::Ellipse,
-            ("l", false) => Tool::Line,
-            ("l" | "L", true) => Tool::Arrow,
-            ("p", false) => Tool::Bezier,
-            ("p" | "P", true) => Tool::Pencil,
-            ("t", false) => Tool::Text,
-            _ => return false,
+        let Some(tool) = Tool::shortcut(&event.keystroke.key, modifiers.shift) else {
+            return false;
         };
         if !event.is_held {
             self.choose_tool(tool, window, cx);
@@ -236,32 +159,14 @@ impl Workspace {
     }
 
     fn active_tool(&self, cx: &Context<Self>) -> Tool {
-        if self.toolbar.hand {
-            return Tool::Hand;
-        }
-        match self.draw_tool {
-            Some(DrawTool::Board) => Tool::Board,
-            Some(DrawTool::Text) => Tool::Text,
-            Some(DrawTool::Shape(ShapeKind::Rectangle)) => Tool::Rectangle,
-            Some(DrawTool::Shape(ShapeKind::Ellipse)) => Tool::Ellipse,
-            Some(DrawTool::Shape(ShapeKind::Arrow)) => Tool::Arrow,
-            Some(DrawTool::Shape(ShapeKind::Polygon)) => Tool::Polygon,
-            Some(DrawTool::Shape(ShapeKind::Star)) => Tool::Star,
-            Some(DrawTool::Shape(ShapeKind::Line)) => Tool::Line,
-            Some(DrawTool::Shape(ShapeKind::Pen)) => Tool::Pencil,
-            Some(DrawTool::Shape(ShapeKind::Bezier)) => Tool::Bezier,
-            _ if self
-                .selected_text()
-                .is_some_and(|text| text.editor.read(cx).editing) =>
-            {
-                Tool::Text
-            }
-            _ => Tool::Move,
-        }
+        self.tools.active(
+            self.selected_text()
+                .is_some_and(|text| text.editor.read(cx).editing),
+        )
     }
 
     fn tool_button(&self, tool: Tool, cx: &mut Context<Self>) -> impl IntoElement + use<> {
-        let (id, label, key, glyph) = tool.details();
+        let (id, label, key, glyph) = details(tool);
         let key = crate::ui::shortcuts::label(key);
         let active = self.active_tool(cx) == tool;
         div()
@@ -300,7 +205,7 @@ impl Workspace {
             .iter()
             .copied()
             .map(|tool| {
-                let (id, label, key, glyph) = tool.details();
+                let (id, label, key, glyph) = details(tool);
                 let key = crate::ui::shortcuts::label(key);
                 div()
                     .id(("tool-option", tool as usize))
@@ -408,7 +313,7 @@ impl Workspace {
                     .on_scroll_wheel(|_, _, cx| cx.stop_propagation())
                     .child(self.tool_group(
                         0,
-                        if self.toolbar.hand {
+                        if self.tools.hand {
                             Tool::Hand
                         } else {
                             Tool::Move
@@ -426,7 +331,7 @@ impl Workspace {
                     .child(self.tool_button(Tool::Board, cx))
                     .child(self.tool_group(
                         1,
-                        self.toolbar.shape,
+                        self.tools.shape,
                         &[
                             Tool::Rectangle,
                             Tool::Line,
@@ -441,7 +346,7 @@ impl Workspace {
                         ],
                         cx,
                     ))
-                    .child(self.tool_group(2, self.toolbar.pen, &[Tool::Bezier, Tool::Pencil], cx))
+                    .child(self.tool_group(2, self.tools.pen, &[Tool::Bezier, Tool::Pencil], cx))
                     .child(self.tool_button(Tool::Text, cx))
                     .when(self.can_boolean(), |el| {
                         el.child(self.boolean_menu(true, cx))

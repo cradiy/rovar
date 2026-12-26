@@ -5,8 +5,8 @@ impl Workspace {
     pub(in crate::editor) fn selection_resize_controls(&self, cx: &mut Context<Self>) -> Div {
         let overlay = div().absolute().inset_0();
         if self.space_down
-            || self.toolbar.hand
-            || self.draw_tool.is_some()
+            || self.tools.hand
+            || self.tools.drawing.is_some()
             || self
                 .gesture
                 .is_some_and(|g| !matches!(g.kind, GestureKind::SelectionResize { .. }))

@@ -446,7 +446,7 @@ impl Workspace {
         let previous_selection = self.selection_ids();
         let previous_vector = self.vector_edit;
         self.multi_selection.clear();
-        self.draw_tool = None;
+        self.tools.drawing = None;
         let old_component = (self.selected_text.is_some(), self.selected_shape.is_some());
         let was_text_focus = self
             .texts

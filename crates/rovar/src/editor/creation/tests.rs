@@ -74,7 +74,7 @@ fn tools_only_activate_and_all_components_can_be_drawn_without_boards(cx: &mut T
                         height: 60.
                     }
                 );
-                assert!(this.draw_tool.is_none());
+                assert!(this.tools.drawing.is_none());
             })
             .unwrap();
         assert!(visual.debug_bounds("property-3").is_some());

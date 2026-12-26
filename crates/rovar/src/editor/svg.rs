@@ -67,7 +67,7 @@ impl Workspace {
     ) {
         self.finish_bezier(cx);
         self.exit_vector_edit(cx);
-        self.draw_tool = None;
+        self.tools.drawing = None;
         self.seal_text_edits(cx);
         self.svg.request += 1;
         self.svg.pending = None;

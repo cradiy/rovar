@@ -21,7 +21,7 @@ impl Workspace {
             | GestureKind::LineEnd { id, .. } => BTreeSet::from([id]),
             GestureKind::Draw
                 if matches!(
-                    self.draw_tool,
+                    self.tools.drawing,
                     Some(
                         DrawTool::Board
                             | DrawTool::Text

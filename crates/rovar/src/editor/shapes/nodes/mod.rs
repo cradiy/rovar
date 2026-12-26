@@ -33,7 +33,10 @@ impl Workspace {
         else {
             return false;
         };
-        if self.gesture.is_some() || self.draw_tool.is_some() || !self.multi_selection.is_empty() {
+        if self.gesture.is_some()
+            || self.tools.drawing.is_some()
+            || !self.multi_selection.is_empty()
+        {
             return false;
         }
         match action {

@@ -130,7 +130,7 @@ impl Workspace {
         let Some(gesture) = self.gesture else {
             return;
         };
-        if (position.x - gesture.start.x).abs() + (position.y - gesture.start.y).abs() < px(4.) {
+        if !gesture.past_threshold(interaction::pointer(position)) {
             return;
         }
         let Some(drag) = self.layer_drag.as_ref() else {

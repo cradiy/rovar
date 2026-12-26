@@ -200,7 +200,7 @@ fn small_image_import_keeps_intrinsic_size_and_survives_copy_delete_and_source_r
             let (left, right) = this.canvas_insets();
             assert!((center.x - (left + size.width - right) / 2.).abs() < 0.001);
             assert!((center.y - size.height / 2.).abs() < 0.001);
-            assert!(this.draw_tool.is_none());
+            assert!(this.tools.drawing.is_none());
             assert!(this.draft.is_none());
             assert_eq!(this.history.borrow().undo_len(), 2);
         })
@@ -320,7 +320,7 @@ fn cancelled_invalid_and_stale_imports_do_not_create_objects(cx: &mut TestAppCon
     window
         .update(&mut visual.cx, |this, _, _| {
             assert!(this.media.error.is_some());
-            assert!(this.draw_tool.is_none());
+            assert!(this.tools.drawing.is_none());
             assert!(!this.media.importing);
         })
         .unwrap();
@@ -336,7 +336,7 @@ fn cancelled_invalid_and_stale_imports_do_not_create_objects(cx: &mut TestAppCon
     draw(&mut visual);
     window
         .update(&mut visual.cx, |this, _, _| {
-            assert_eq!(this.draw_tool, Some(DrawTool::Shape(ShapeKind::Star)));
+            assert_eq!(this.tools.drawing, Some(DrawTool::Shape(ShapeKind::Star)));
             assert!(this.media.error.is_none());
             assert!(this.shapes.is_empty());
             assert_eq!(this.history.borrow().undo_len(), 0);
@@ -417,7 +417,7 @@ fn hidden_video_pauses_and_deletion_drops_playback_without_putting_it_in_history
             let shape = this.selected_shape().unwrap();
             assert_eq!((shape.rect.width, shape.rect.height), (1280., 720.));
             assert_eq!(shape.board, None);
-            assert!(this.draw_tool.is_none());
+            assert!(this.tools.drawing.is_none());
             assert_eq!(this.history.borrow().undo_len(), 1);
             let view = cx.new(|cx| VideoPreview::new(Box::new(Session(calls.clone())), output, cx));
             let controls = cx.new(|cx| VideoControls::new(view.clone(), cx));

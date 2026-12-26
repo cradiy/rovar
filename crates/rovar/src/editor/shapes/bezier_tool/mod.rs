@@ -36,7 +36,8 @@ impl Workspace {
     }
 
     fn bezier_preview_nodes(&self) -> Option<[Node; 2]> {
-        if self.draw_tool != Some(DrawTool::Shape(ShapeKind::Bezier)) || self.gesture.is_some() {
+        if self.tools.drawing != Some(DrawTool::Shape(ShapeKind::Bezier)) || self.gesture.is_some()
+        {
             return None;
         }
         let draft = self.bezier_draft.as_ref()?;
@@ -187,7 +188,7 @@ impl Workspace {
             return;
         };
         self.shape_paths.borrow_mut().remove(&0);
-        self.draw_tool = None;
+        self.tools.drawing = None;
         if draft.nodes.len() < 2 {
             cx.notify();
             return;
@@ -248,10 +249,10 @@ impl Workspace {
         let Some(before) = self.path_before.as_ref() else {
             return;
         };
-        if self.gesture.is_some_and(|g| {
-            let delta = (position - g.start).map(f32::from);
-            delta.x.hypot(delta.y) < 3.
-        }) {
+        if self
+            .gesture
+            .is_some_and(|g| !g.past_threshold(interaction::pointer(position)))
+        {
             if let Some(shape) = self.shapes.iter_mut().find(|s| s.id == id)
                 && shape != before
             {
@@ -270,7 +271,10 @@ impl Workspace {
         let mut nodes = before.editable_nodes();
         if part >= 3 {
             let start = crate::scene::rotation::around(
-                self.board_point(before.board, self.gesture.unwrap().start),
+                self.board_point(
+                    before.board,
+                    crate::scene::bezier::ui(self.gesture.unwrap().start).map(px),
+                ),
                 pivot,
                 -before.layer.rotation,
             );
@@ -396,7 +400,7 @@ impl Workspace {
                                 if this.space_down {
                                     this.begin(
                                         GestureKind::Pan {
-                                            original: this.view.pan,
+                                            original: crate::scene::bezier::local(this.view.pan),
                                         },
                                         event.position,
                                         event.button,

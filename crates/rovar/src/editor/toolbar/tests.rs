@@ -16,8 +16,11 @@ fn toolbar_menus_preserve_selection_remember_tools_and_fit_small_windows(cx: &mu
     window
         .update(&mut visual.cx, |this, _, _| {
             assert!(this.shapes.is_empty());
-            assert_eq!(this.draw_tool, Some(DrawTool::Shape(ShapeKind::Ellipse)));
-            assert_eq!(this.toolbar.shape, Tool::Ellipse);
+            assert_eq!(
+                this.tools.drawing,
+                Some(DrawTool::Shape(ShapeKind::Ellipse))
+            );
+            assert_eq!(this.tools.shape, Tool::Ellipse);
         })
         .unwrap();
     create(&mut visual, "add-ellipse");
@@ -104,8 +107,8 @@ fn hand_tool_pans_over_objects_without_editing_and_shortcuts_leave_text_input_al
     draw(&mut visual);
     window
         .update(&mut visual.cx, |this, _, _| {
-            assert!(!this.toolbar.hand);
-            assert_eq!(this.draw_tool, Some(DrawTool::Shape(ShapeKind::Line)));
+            assert!(!this.tools.hand);
+            assert_eq!(this.tools.drawing, Some(DrawTool::Shape(ShapeKind::Line)));
             assert!(this.draft.is_none());
         })
         .unwrap();
@@ -113,7 +116,7 @@ fn hand_tool_pans_over_objects_without_editing_and_shortcuts_leave_text_input_al
     click(&mut visual, "option-draw-pen");
     window
         .update(&mut visual.cx, |this, _, _| {
-            assert_eq!(this.draw_tool, Some(DrawTool::Shape(ShapeKind::Pen)));
+            assert_eq!(this.tools.drawing, Some(DrawTool::Shape(ShapeKind::Pen)));
             assert!(this.draft.is_none());
             assert_eq!(this.history.borrow().undo_len(), history);
         })
@@ -122,7 +125,7 @@ fn hand_tool_pans_over_objects_without_editing_and_shortcuts_leave_text_input_al
     draw(&mut visual);
     window
         .update(&mut visual.cx, |this, _, _| {
-            assert_eq!(this.draw_tool, Some(DrawTool::Shape(ShapeKind::Pen)))
+            assert_eq!(this.tools.drawing, Some(DrawTool::Shape(ShapeKind::Pen)))
         })
         .unwrap();
     create(&mut visual, "add-text");
@@ -133,8 +136,8 @@ fn hand_tool_pans_over_objects_without_editing_and_shortcuts_leave_text_input_al
             assert_eq!(this.texts[0].editor.read(cx).content, "vhfrolpt");
             assert_eq!(this.boards.len(), 1);
             assert!(this.shapes.is_empty());
-            assert!(this.draw_tool.is_none());
-            assert!(!this.toolbar.hand);
+            assert!(this.tools.drawing.is_none());
+            assert!(!this.tools.hand);
         })
         .unwrap();
 }
@@ -157,7 +160,7 @@ fn dismissing_tool_menu_keeps_pen_draft_and_switching_tools_commits_once(cx: &mu
         .update(&mut visual.cx, |this, window, _| {
             assert!(this.bezier_draft.is_some());
             assert!(this.shapes.is_empty());
-            assert_eq!(this.draw_tool, Some(DrawTool::Shape(ShapeKind::Bezier)));
+            assert_eq!(this.tools.drawing, Some(DrawTool::Shape(ShapeKind::Bezier)));
             assert_eq!(this.history.borrow().undo_len(), 1);
             assert!(this.focus.is_focused(window));
         })

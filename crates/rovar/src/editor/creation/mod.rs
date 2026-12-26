@@ -1,12 +1,7 @@
 use super::*;
 use crate::ui::theme::Color;
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(super) enum DrawTool {
-    Board,
-    Text,
-    Shape(ShapeKind),
-}
+pub(super) use rovar_core::tools::DrawTool;
 
 pub(super) struct BoxDraft {
     pub kind: DrawTool,
@@ -15,24 +10,6 @@ pub(super) struct BoxDraft {
 }
 
 impl Workspace {
-    pub(super) fn activate_drawing(
-        &mut self,
-        tool: DrawTool,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        self.cancel_gesture(window, cx);
-        self.finish_bezier(cx);
-        self.seal_text_edits(cx);
-        for text in &self.texts {
-            text.editor
-                .update(cx, |editor, _| editor.set_editing(false));
-        }
-        self.draw_tool = Some(tool);
-        self.focus.focus(window, cx);
-        cx.notify();
-    }
-
     pub(super) fn parent_origin(&self, board: Option<usize>) -> Point<f32> {
         board
             .and_then(|id| self.board_by_id(id))

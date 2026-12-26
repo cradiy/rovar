@@ -241,8 +241,8 @@ impl Workspace {
     ) {
         self.finish_bezier(cx);
         self.exit_vector_edit(cx);
-        self.draw_tool = None;
-        self.toolbar.hand = false;
+        self.tools.drawing = None;
+        self.tools.hand = false;
         self.seal_text_edits(cx);
         let request = self.media.import_request;
         let page = self.pages.active.clone();
@@ -374,7 +374,7 @@ impl Workspace {
         cx: &mut Context<Self>,
     ) {
         self.cancel_gesture(window, cx);
-        self.draw_tool = None;
+        self.tools.drawing = None;
         let size = self.bounds.get().size.map(f32::from);
         let (left, right) = self.canvas_insets();
         // Start at a compact component size, regardless of the window size or zoom.

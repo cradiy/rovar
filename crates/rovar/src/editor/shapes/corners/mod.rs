@@ -96,8 +96,8 @@ impl Workspace {
         if !self.multi_selection.is_empty()
             || self.vector_edit.is_some()
             || self.space_down
-            || self.toolbar.hand
-            || self.draw_tool.is_some()
+            || self.tools.hand
+            || self.tools.drawing.is_some()
             || self.preview_read_only()
             || self.image_crop.is_some()
             || self.colors.dialog.is_some()

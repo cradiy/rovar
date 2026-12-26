@@ -98,8 +98,8 @@ impl Workspace {
         } else {
             self.select(Some(id), cx);
         }
-        self.draw_tool = None;
-        self.toolbar.hand = false;
+        self.tools.drawing = None;
+        self.tools.hand = false;
         self.corner_editor.clear_hover();
         self.measure_target = None;
         for popover in &self.inspector.paint_popovers {

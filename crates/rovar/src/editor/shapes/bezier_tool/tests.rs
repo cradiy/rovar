@@ -68,7 +68,7 @@ fn bezier_creation_and_independent_handles_remain_editable_outside_curve_bounds(
             assert!((shape.rect.y - 80.).abs() < 0.001);
             assert!((shape.rect.height - 44.44444).abs() < 0.01);
             assert_eq!(this.history.borrow().undo_len(), 2);
-            assert!(this.bezier_draft.is_none() && this.draw_tool.is_none());
+            assert!(this.bezier_draft.is_none() && this.tools.drawing.is_none());
         })
         .unwrap();
     window
@@ -267,7 +267,7 @@ fn draft_node_history_and_escape_leave_document_history_and_freehand_available(
     window
         .update(&mut visual.cx, |this, _, _| {
             assert_eq!(this.shapes[1].kind, ShapeKind::Bezier);
-            assert_eq!(this.draw_tool, Some(DrawTool::Shape(ShapeKind::Pen)));
+            assert_eq!(this.tools.drawing, Some(DrawTool::Shape(ShapeKind::Pen)));
             assert!(this.bezier_draft.is_none());
         })
         .unwrap();

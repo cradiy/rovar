@@ -248,7 +248,7 @@ impl Workspace {
                     if this.space_down {
                         this.begin(
                             GestureKind::Pan {
-                                original: this.view.pan,
+                                original: crate::scene::bezier::local(this.view.pan),
                             },
                             event.position,
                             event.button,
@@ -272,7 +272,7 @@ impl Workspace {
                 cx.listener(|this, event: &gpui::MouseDownEvent, window, cx| {
                     this.begin(
                         GestureKind::Pan {
-                            original: this.view.pan,
+                            original: crate::scene::bezier::local(this.view.pan),
                         },
                         event.position,
                         event.button,
@@ -305,18 +305,18 @@ impl Workspace {
                     "space" => this.space_down = true,
                     "escape" => {
                         this.measure_target = None;
-                        this.toolbar.hand = false;
+                        this.tools.hand = false;
                         this.cancel_gesture(window, cx);
                         this.discard_bezier();
-                        this.draw_tool = None;
+                        this.tools.drawing = None;
                         this.media.cancel_import();
                     }
-                    "enter" if this.draw_tool == Some(DrawTool::Shape(ShapeKind::Bezier)) => {
+                    "enter" if this.tools.drawing == Some(DrawTool::Shape(ShapeKind::Bezier)) => {
                         if this.gesture.is_some() {
                             this.finish_gesture(window, cx);
                         }
                         this.finish_bezier(cx);
-                        this.draw_tool = None;
+                        this.tools.drawing = None;
                     }
                     "backspace" | "delete" if this.bezier_draft.is_some() => {
                         this.bezier_history(false, window, cx)
@@ -426,7 +426,7 @@ impl Workspace {
                     self.scene.clone().into_any_element()
                 },
             )
-            .when(self.draw_tool.is_some() || self.toolbar.hand, |el| {
+            .when(self.tools.drawing.is_some() || self.tools.hand, |el| {
                 el.child(
                     div()
                         .id("drawing-surface")
@@ -436,7 +436,7 @@ impl Workspace {
                         .occlude()
                         .on_scroll_wheel(cx.listener(Self::scroll_canvas))
                         .on_pinch(cx.listener(Self::pinch_canvas))
-                        .cursor(if self.toolbar.hand {
+                        .cursor(if self.tools.hand {
                             CursorStyle::OpenHand
                         } else {
                             CursorStyle::Crosshair
@@ -444,10 +444,10 @@ impl Workspace {
                         .on_mouse_down(
                             MouseButton::Left,
                             cx.listener(|this, event: &gpui::MouseDownEvent, window, cx| {
-                                if this.space_down || this.toolbar.hand {
+                                if this.space_down || this.tools.hand {
                                     this.begin(
                                         GestureKind::Pan {
-                                            original: this.view.pan,
+                                            original: crate::scene::bezier::local(this.view.pan),
                                         },
                                         event.position,
                                         event.button,
@@ -623,7 +623,7 @@ impl Workspace {
                 self.boards.is_empty()
                     && self.shapes.is_empty()
                     && self.texts.is_empty()
-                    && self.draw_tool.is_none(),
+                    && self.tools.drawing.is_none(),
                 |el| {
                     el.child(
                         div()
@@ -673,7 +673,7 @@ impl Workspace {
                     if this.space_down {
                         this.begin(
                             GestureKind::Pan {
-                                original: this.view.pan,
+                                original: crate::scene::bezier::local(this.view.pan),
                             },
                             event.position,
                             event.button,
@@ -853,7 +853,7 @@ impl Workspace {
                                 if this.space_down {
                                     this.begin(
                                         GestureKind::Pan {
-                                            original: this.view.pan,
+                                            original: crate::scene::bezier::local(this.view.pan),
                                         },
                                         event.position,
                                         event.button,

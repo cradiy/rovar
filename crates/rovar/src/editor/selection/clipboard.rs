@@ -364,7 +364,7 @@ impl Workspace {
         };
         self.cancel_gesture(window, cx);
         self.seal_text_edits(cx);
-        self.draw_tool = None;
+        self.tools.drawing = None;
         self.vector_edit = None;
         self.insert_copies(clipboard, offset, false, false, window, cx);
     }

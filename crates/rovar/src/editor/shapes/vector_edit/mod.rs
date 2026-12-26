@@ -26,8 +26,8 @@ impl Workspace {
         self.select_shape(id, cx);
         self.vector_edit = Some(id);
         self.vector_bend = false;
-        self.draw_tool = None;
-        self.toolbar.hand = false;
+        self.tools.drawing = None;
+        self.tools.hand = false;
         self.focus.focus(window, cx);
         cx.notify();
     }

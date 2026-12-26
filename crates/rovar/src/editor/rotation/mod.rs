@@ -47,7 +47,7 @@ impl Workspace {
         &mut self,
         id: usize,
         original: f32,
-        start: Point<Pixels>,
+        start: rovar_core::geometry::Point,
         position: Point<Pixels>,
         shift: bool,
         cx: &mut Context<Self>,
@@ -60,7 +60,7 @@ impl Workspace {
         let Some(angle) = rovar_core::selection::rotation(
             original,
             local(pivot.map(f32::from)),
-            local(start.map(f32::from)),
+            start,
             local(position.map(f32::from)),
             shift,
         ) else {

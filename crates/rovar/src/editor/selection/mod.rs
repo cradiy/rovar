@@ -520,7 +520,7 @@ impl Workspace {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> bool {
-        if self.gesture.is_some() || self.bezier_draft.is_some() || self.draw_tool.is_some() {
+        if self.gesture.is_some() || self.bezier_draft.is_some() || self.tools.drawing.is_some() {
             return false;
         }
         let modifiers = event.keystroke.modifiers;

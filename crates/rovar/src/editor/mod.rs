@@ -109,7 +109,7 @@ pub(crate) struct Workspace {
     mask_cache: std::cell::RefCell<crate::scene::mask::Cache>,
     media: media::State,
     svg: svg::State,
-    draw_tool: Option<DrawTool>,
+    tools: rovar_core::tools::Tools,
     box_draft: Option<BoxDraft>,
     toolbar: toolbar::Toolbar,
     sidebar: layers::Sidebar,

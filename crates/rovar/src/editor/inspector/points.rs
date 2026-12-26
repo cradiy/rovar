@@ -65,8 +65,8 @@ impl Workspace {
             || self.preview.is_some()
             || self.image_crop.is_some()
             || self.vector_edit.is_some()
-            || self.draw_tool.is_some()
-            || self.toolbar.hand
+            || self.tools.drawing.is_some()
+            || self.tools.hand
             || self.space_down
             || (self.selected_shape.is_some() && self.inspector.stroke_editing)
         {

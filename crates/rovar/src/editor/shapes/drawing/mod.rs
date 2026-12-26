@@ -15,7 +15,7 @@ impl Workspace {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let Some(kind) = self.draw_tool else {
+        let Some(kind) = self.tools.drawing else {
             return;
         };
         if matches!(kind, DrawTool::Board | DrawTool::Text) {
@@ -96,10 +96,9 @@ impl Workspace {
         }
     }
     pub(in crate::editor) fn move_drawing(&mut self, position: Point<Pixels>, shift: bool) {
-        let moved = self.gesture.is_none_or(|g| {
-            (f32::from(position.x - g.start.x).abs() + f32::from(position.y - g.start.y).abs())
-                >= 2.
-        });
+        let moved = self
+            .gesture
+            .is_none_or(|g| g.past_threshold(interaction::pointer(position)));
         if let Some(draft) = &self.box_draft {
             let start = draft.start;
             let end = if moved {
@@ -183,7 +182,7 @@ impl Workspace {
     ) {
         if let Some(draft) = self.box_draft.take() {
             if draft.rect.width.min(draft.rect.height) * self.view.zoom >= 2. {
-                self.draw_tool = None;
+                self.tools.drawing = None;
                 if draft.kind == DrawTool::Board {
                     self.add_artboard(draft.rect, cx);
                 } else {
@@ -228,7 +227,7 @@ impl Workspace {
             }],
             None,
         );
-        self.draw_tool = None;
+        self.tools.drawing = None;
         self.select_shape(id, cx);
     }
     pub(in crate::editor) fn move_line_endpoint(
@@ -253,9 +252,9 @@ impl Workspace {
             p = snap_line(anchor, p);
         }
         // A click on the endpoint must not jump to a nearby target.
-        let moved = self.gesture.is_none_or(|g| {
-            f32::from(position.x - g.start.x).abs() + f32::from(position.y - g.start.y).abs() >= 3.
-        });
+        let moved = self
+            .gesture
+            .is_none_or(|g| g.past_threshold(interaction::pointer(position)));
         if !moved {
             return;
         }
@@ -312,7 +311,7 @@ impl Workspace {
                             if this.space_down {
                                 this.begin(
                                     GestureKind::Pan {
-                                        original: this.view.pan,
+                                        original: crate::scene::bezier::local(this.view.pan),
                                     },
                                     event.position,
                                     event.button,

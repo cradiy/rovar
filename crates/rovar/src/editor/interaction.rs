@@ -12,123 +12,11 @@ pub(super) fn resize_cursor(handle: Handle) -> gpui::CursorStyle {
     }
 }
 
-#[derive(Clone, Copy)]
-pub(super) enum GestureKind {
-    Rotate {
-        id: usize,
-        original: f32,
-    },
-    LayerSort,
-    PrototypeConnection,
-    Marquee,
-    SelectionMove,
-    CornerRadius,
-    ImageCrop {
-        original: crate::scene::image_fill::Placement,
-    },
-    SelectionResize {
-        original: Rect,
-        handle: Handle,
-    },
-    Spacing {
-        axis: usize,
-        original: f32,
-    },
-    MultiProperty {
-        property: Property,
-    },
-    Draw,
-    Panel {
-        side: panels::Side,
-        original: f32,
-        displayed: f32,
-        limit: f32,
-    },
-    Property {
-        index: usize,
-        original: f32,
-    },
-    LayoutProperty {
-        index: usize,
-        original: f32,
-    },
-    BatchStrokeWidth {
-        original: f32,
-    },
-    EffectProperty {
-        index: usize,
-        field: usize,
-        original: f32,
-    },
-    ColorStyleProperty {
-        angle: bool,
-        original: f32,
-    },
-    ColorStyleStop {
-        left: f32,
-        width: f32,
-    },
-    FillGradientStop {
-        id: usize,
-        original: f32,
-        width: f32,
-        inserted: bool,
-    },
-    PointGradient {
-        index: usize,
-        original: rovar_core::geometry::Point,
-        rect: Rect,
-        angle: f32,
-        zoom: f32,
-    },
-    GradientMidpoint {
-        style: bool,
-        id: usize,
-        original: f32,
-        width: f32,
-    },
-    GradientSeam {
-        style: bool,
-        original: f32,
-    },
-    BezierPlace,
-    BezierEdit {
-        id: usize,
-        index: usize,
-        part: usize,
-    },
-    LineEnd {
-        id: usize,
-        end: usize,
-    },
-    Move {
-        id: usize,
-        original: Rect,
-    },
-    Resize {
-        id: usize,
-        original: Rect,
-        handle: Handle,
-    },
-    Text {
-        id: usize,
-        original: Rect,
-        handle: Option<Handle>,
-    },
-    Shape {
-        id: usize,
-        original: Rect,
-        handle: Option<Handle>,
-    },
-    Pan {
-        original: Point<f32>,
-    },
-}
-#[derive(Clone, Copy)]
-pub(super) struct Gesture {
-    pub kind: GestureKind,
-    pub start: Point<Pixels>,
-    pub button: MouseButton,
+pub(super) use rovar_core::gesture::GestureKind;
+pub(super) type Gesture = rovar_core::gesture::Gesture<MouseButton>;
+
+pub(super) fn pointer(position: Point<Pixels>) -> rovar_core::geometry::Point {
+    crate::scene::bezier::local(position.map(f32::from))
 }
 
 impl Workspace {
@@ -195,16 +83,7 @@ impl Workspace {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let target = match kind {
-            GestureKind::Rotate { id, .. } => Some(id),
-            GestureKind::Move { id, .. }
-            | GestureKind::Resize { id, .. }
-            | GestureKind::Text { id, .. }
-            | GestureKind::Shape { id, .. }
-            | GestureKind::LineEnd { id, .. }
-            | GestureKind::BezierEdit { id, .. } => Some(id),
-            _ => None,
-        };
+        let target = kind.target();
         if target.is_some_and(|id| !self.layer_editable(id)) {
             cx.stop_propagation();
             return;
@@ -214,7 +93,7 @@ impl Workspace {
         self.measure_target = None;
         self.gesture = Some(Gesture {
             kind,
-            start: position,
+            start: pointer(position),
             button,
         });
         // A numeric drag inside a color popover must not dismiss its own editor.
@@ -266,10 +145,7 @@ impl Workspace {
         cx: &mut Context<Self>,
     ) {
         let Some(gesture) = self.gesture else { return };
-        let delta = point(
-            f32::from(position.x - gesture.start.x),
-            f32::from(position.y - gesture.start.y),
-        );
+        let delta = crate::scene::bezier::ui(gesture.delta(pointer(position)));
         let snapped = self.snap_delta(delta / self.view.zoom);
         match gesture.kind {
             GestureKind::Rotate { id, original } => {
@@ -391,7 +267,9 @@ impl Workspace {
             GestureKind::LineEnd { id, end } => {
                 self.move_line_endpoint(id, end, position, shift, cx)
             }
-            GestureKind::Pan { original } => self.view.pan = original + delta,
+            GestureKind::Pan { original } => {
+                self.view.pan = crate::scene::bezier::ui(original) + delta
+            }
             GestureKind::Text {
                 id,
                 original,
@@ -505,7 +383,7 @@ impl Workspace {
                         *shape = before;
                     }
                 }
-                GestureKind::Pan { original } => self.view.pan = original,
+                GestureKind::Pan { original } => self.view.pan = crate::scene::bezier::ui(original),
                 GestureKind::Text { id, original, .. } => {
                     if let Some(text) = self.texts.iter_mut().find(|t| t.id == id) {
                         text.rect = original;

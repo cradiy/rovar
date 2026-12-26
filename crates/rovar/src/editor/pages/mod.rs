@@ -109,7 +109,7 @@ impl Workspace {
         self.vector_edit = None;
         self.selected_node = None;
         self.vector_hover = None;
-        self.draw_tool = None;
+        self.tools.drawing = None;
         self.shape_paths.borrow_mut().clear();
         *self.boolean_cache.borrow_mut() = Default::default();
         self.media.clear_page();
