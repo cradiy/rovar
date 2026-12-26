@@ -160,19 +160,12 @@ impl Workspace {
             return;
         };
         let parent = self.layer_parent(target);
-        let mut order = self.ordered_children(parent);
-        let original = order.clone();
-        let moving: Vec<_> = order
-            .iter()
-            .copied()
-            .filter(|id| drag.ids.contains(id))
-            .collect();
-        order.retain(|id| !drag.ids.contains(id));
-        let Some(at) = order.iter().position(|id| *id == target) else {
-            return;
-        };
-        order.splice(at + usize::from(above)..at + usize::from(above), moving);
-        if order != original {
+        if let Some(order) = rovar_core::layer::order::move_to(
+            self.ordered_children(parent),
+            &drag.ids,
+            target,
+            above,
+        ) {
             let before = self.snapshot_hierarchy();
             self.set_sibling_order(&order);
             self.history.borrow_mut().record(vec![before], None);

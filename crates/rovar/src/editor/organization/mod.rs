@@ -413,19 +413,11 @@ impl Workspace {
     }
 
     pub(super) fn set_sibling_order(&mut self, ids: &[usize]) {
-        // Materialize current order before overriding one sibling list.
-        let mut all = self.layer_ids();
-        let rank: HashMap<_, _> = self
-            .hierarchy
-            .order
-            .iter()
-            .enumerate()
-            .map(|(i, id)| (*id, i))
-            .collect();
-        all.sort_unstable_by_key(|id| rank.get(id).map_or((1, *id), |i| (0, *i)));
-        all.retain(|id| !ids.contains(id));
-        all.extend_from_slice(ids);
-        self.hierarchy.order = all;
+        self.hierarchy.order = rovar_core::layer::order::replace_siblings(
+            self.layer_ids(),
+            &self.hierarchy.order,
+            ids,
+        );
         self.prune_masks();
     }
 
@@ -434,37 +426,15 @@ impl Workspace {
         let Some(parent) = self.common_parent(&selected) else {
             return;
         };
-        let before = self.snapshot_hierarchy();
-        let mut ids = self.ordered_children(parent);
-        let original = ids.clone();
-        if edge {
-            let moved: Vec<_> = ids
-                .iter()
-                .copied()
-                .filter(|id| selected.contains(id))
-                .collect();
-            ids.retain(|id| !selected.contains(id));
-            if forward {
-                ids.extend(moved);
-            } else {
-                ids.splice(0..0, moved);
-            }
-        } else if forward {
-            for i in (0..ids.len().saturating_sub(1)).rev() {
-                if selected.contains(&ids[i]) && !selected.contains(&ids[i + 1]) {
-                    ids.swap(i, i + 1);
-                }
-            }
-        } else {
-            for i in 1..ids.len() {
-                if selected.contains(&ids[i]) && !selected.contains(&ids[i - 1]) {
-                    ids.swap(i, i - 1);
-                }
-            }
-        }
-        if ids == original {
+        let Some(ids) = rovar_core::layer::order::shift(
+            self.ordered_children(parent),
+            &selected,
+            forward,
+            edge,
+        ) else {
             return;
-        }
+        };
+        let before = self.snapshot_hierarchy();
         self.seal_text_edits(cx);
         self.set_sibling_order(&ids);
         self.history.borrow_mut().record(vec![before], None);

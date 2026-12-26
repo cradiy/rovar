@@ -183,100 +183,12 @@ impl Workspace {
             return None;
         }
         let parent = self.layer_parent(id).unwrap();
-        let axis = self.hierarchy.layouts[&parent].axis;
-        let mut order = self.ordered_children(Some(parent));
-        let mut flow: Vec<_> = order
-            .iter()
-            .copied()
-            .filter(|id| self.is_layout_flow_item(*id))
-            .collect();
-        if axis == Axis::Grid {
-            let moved = self.world_rect(id)?;
-            let center = point(moved.x + moved.width / 2., moved.y + moved.height / 2.);
-            flow.retain(|item| *item != id);
-            let closest = flow
-                .iter()
-                .enumerate()
-                .filter_map(|(index, id)| self.world_rect(*id).map(|rect| (index, rect)))
-                .min_by(|(_, a), (_, b)| {
-                    let distance = |r: Rect| {
-                        (center.x - center.x.clamp(r.x, r.x + r.width)).powi(2)
-                            + (center.y - center.y.clamp(r.y, r.y + r.height)).powi(2)
-                    };
-                    distance(*a).total_cmp(&distance(*b))
-                });
-            let at = closest.map_or(0, |(index, rect)| {
-                let after = center.y > rect.y + rect.height
-                    || (center.y >= rect.y && center.x > rect.x + rect.width / 2.);
-                index + usize::from(after)
-            });
-            flow.insert(at, id);
-        } else if self.hierarchy.layouts[&parent].wrap {
-            let moved = self.world_rect(id)?;
-            flow.retain(|item| *item != id);
-            let spans = |r: Rect| {
-                if axis != Axis::Vertical {
-                    (r.x + r.width / 2., r.y, r.y + r.height)
-                } else {
-                    (r.y + r.height / 2., r.x, r.x + r.width)
-                }
-            };
-            let (main, start, end) = spans(moved);
-            let cross = (start + end) / 2.;
-            let mut lines: Vec<(f32, f32, usize, usize)> = Vec::new();
-            for (index, item) in flow.iter().enumerate() {
-                let (_, start, end) = spans(self.world_rect(*item)?);
-                if let Some(line) = lines
-                    .last_mut()
-                    .filter(|line| start < line.1 && end > line.0)
-                {
-                    line.0 = line.0.min(start);
-                    line.1 = line.1.max(end);
-                    line.3 = index + 1;
-                } else {
-                    lines.push((start, end, index, index + 1));
-                }
-            }
-            let at = lines
-                .iter()
-                .min_by(|a, b| {
-                    let distance = |line: &(f32, f32, usize, usize)| {
-                        (cross - cross.clamp(line.0, line.1)).abs()
-                    };
-                    distance(a).total_cmp(&distance(b))
-                })
-                .map_or(0, |line| {
-                    (line.2..line.3)
-                        .find(|index| {
-                            self.world_rect(flow[*index])
-                                .is_some_and(|r| spans(r).0 > main)
-                        })
-                        .unwrap_or(line.3)
-                });
-            flow.insert(at, id);
-        } else {
-            flow.sort_by(|a, b| {
-                let key = |id| {
-                    self.world_rect(id).map_or(0., |r| {
-                        if axis == Axis::Horizontal {
-                            r.x + r.width / 2.
-                        } else {
-                            r.y + r.height / 2.
-                        }
-                    })
-                };
-                key(*a).total_cmp(&key(*b))
-            });
-        }
-        let mut next = flow.into_iter();
-        for item in &mut order {
-            if self.is_layout_flow_item(*item) {
-                *item = next.next().unwrap();
-            }
-        }
-        if order == self.ordered_children(Some(parent)) {
-            return None;
-        }
+        let order = self.hierarchy.layouts[&parent].reorder(
+            id,
+            self.ordered_children(Some(parent)),
+            &self.hierarchy.sizing,
+            |item| self.world_rect(item),
+        )?;
         let before = self.snapshot_hierarchy();
         self.set_sibling_order(&order);
         Some(before)

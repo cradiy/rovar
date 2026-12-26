@@ -1,7 +1,7 @@
 use super::*;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
-pub(crate) enum Constraint {
+pub enum Constraint {
     #[default]
     Start,
     End,
@@ -11,7 +11,7 @@ pub(crate) enum Constraint {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
-pub(crate) struct Constraints {
+pub struct Constraints {
     pub horizontal: Constraint,
     pub vertical: Constraint,
     /// Geometry relative to the parent when the constraints were authored.

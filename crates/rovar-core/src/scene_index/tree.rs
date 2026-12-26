@@ -4,10 +4,7 @@ use std::collections::{BTreeMap, HashMap};
 type Children = HashMap<Option<usize>, Vec<usize>>;
 
 pub fn sort_children(children: &mut Children, order: &[usize]) {
-    let ranks: HashMap<_, _> = order.iter().enumerate().map(|(i, id)| (*id, i)).collect();
-    for ids in children.values_mut() {
-        ids.sort_unstable_by_key(|id| ranks.get(id).map_or((1, *id), |rank| (0, *rank)));
-    }
+    crate::layer::order::sort_siblings(children.values_mut(), order);
 }
 
 pub fn visible_layers(

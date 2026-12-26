@@ -1,7 +1,7 @@
 use super::*;
 mod grid;
 use crate::{
-    scene::artboard::Artboard,
+    scene::artboard::{Artboard, Rect},
     scene::shape::{Shape, ShapeKind},
     scene::text::styles::StyledText,
 };

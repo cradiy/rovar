@@ -11,6 +11,14 @@ derive_more = { version = "2", features = ["add", "add_assign", "mul"] }
 rovar-format = { path = "../rovar-format" }
 serde = { version = "1", features = ["derive", "rc"] }
 serde_json = "1"
+taffy = { version = "0.10.1", default-features = false, features = [
+  "std",
+  "taffy_tree",
+  "flexbox",
+  "grid",
+  "detailed_layout_info",
+  "block_layout",
+] }
 unicode-segmentation = "1.12"
 uuid = { version = "1", features = ["serde"] }
 web-time = "1"

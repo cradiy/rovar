@@ -1,3 +1,4 @@
+pub mod auto_layout;
 pub mod bezier;
 pub mod blend;
 pub mod document;
