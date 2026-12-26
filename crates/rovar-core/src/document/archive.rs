@@ -31,50 +31,44 @@ impl<A: Clone> Loaded<A> {
             .iter_mut()
             .chain(document.components.values_mut().map(|c| &mut c.page))
         {
-            for fill in page
-                .boards
-                .iter_mut()
-                .flat_map(|b| &mut b.fill_layers)
-                .chain(page.shapes.iter_mut().flat_map(|s| &mut s.fill_layers))
-            {
-                if let Some(hash) = &fill.image_hash {
-                    fill.image_fill.asset = Some(
-                        self.assets
-                            .get(hash)
-                            .context("Missing paint image")?
-                            .clone(),
-                    );
-                }
-            }
-            for use_ in &page.assets {
-                let asset = self
-                    .assets
-                    .get(&use_.hash)
-                    .ok_or_else(|| anyhow::anyhow!("Missing asset"))?
-                    .clone();
-                if use_.fill {
-                    if let Some(board) = page.boards.iter_mut().find(|b| b.id == use_.object) {
-                        board.image_fill.asset = Some(asset);
-                    } else if let Some(shape) = page.shapes.iter_mut().find(|s| s.id == use_.object)
-                    {
-                        shape.image_fill.asset = Some(asset);
-                    }
-                } else if let Some(shape) = page.shapes.iter_mut().find(|s| s.id == use_.object) {
-                    shape.asset = Some(asset);
-                }
-            }
-            for paint in page.action_paints_mut() {
-                if let Some(hash) = &paint.image_hash {
-                    paint.image.asset = Some(
-                        self.assets
-                            .get(hash)
-                            .context("Missing action image")?
-                            .clone(),
-                    );
-                }
-            }
+            page.bind_assets(&self.assets)?;
         }
         Ok(document)
+    }
+}
+
+impl<A: Clone> Page<A> {
+    /// Restore file-backed paints and media on one decoded page.
+    pub fn bind_assets(&mut self, assets: &BTreeMap<String, A>) -> Result<()> {
+        for fill in self
+            .boards
+            .iter_mut()
+            .flat_map(|b| &mut b.fill_layers)
+            .chain(self.shapes.iter_mut().flat_map(|s| &mut s.fill_layers))
+        {
+            if let Some(hash) = &fill.image_hash {
+                fill.image_fill.asset =
+                    Some(assets.get(hash).context("Missing paint image")?.clone());
+            }
+        }
+        for use_ in &self.assets {
+            let asset = assets.get(&use_.hash).context("Missing asset")?.clone();
+            if use_.fill {
+                if let Some(board) = self.boards.iter_mut().find(|b| b.id == use_.object) {
+                    board.image_fill.asset = Some(asset);
+                } else if let Some(shape) = self.shapes.iter_mut().find(|s| s.id == use_.object) {
+                    shape.image_fill.asset = Some(asset);
+                }
+            } else if let Some(shape) = self.shapes.iter_mut().find(|s| s.id == use_.object) {
+                shape.asset = Some(asset);
+            }
+        }
+        for paint in self.action_paints_mut() {
+            if let Some(hash) = &paint.image_hash {
+                paint.image.asset = Some(assets.get(hash).context("Missing action image")?.clone());
+            }
+        }
+        Ok(())
     }
 }
 
