@@ -15,66 +15,18 @@ impl Workspace {
     }
 
     pub(super) fn saved_text(&self, index: usize, cx: &gpui::App) -> SavedText {
-        Self::snapshot_text(&self.texts[index], cx)
-    }
-
-    fn snapshot_text(text: &TextBox, cx: &gpui::App) -> SavedText {
-        SavedText {
-            uid: text.uid,
-            id: text.id,
-            layer: text.layer,
-            board: text.board,
-            rect: text.rect,
-            text: text.editor.read(cx).snapshot(),
-        }
+        let text = &self.texts[index];
+        text.saved(text.editor.read(cx).snapshot())
     }
 
     pub(super) fn delete_selected(&mut self, cx: &mut Context<Self>) {
         self.seal_text_edits(cx);
-        let hierarchy_before = self.snapshot_hierarchy();
-        let ids = self.descendants(&self.selection_ids());
-        let fallback = self.selected.filter(|id| !ids.contains(id));
-        let included = |id, parent: Option<usize>| {
-            ids.contains(&id) || parent.is_some_and(|p| ids.contains(&p))
-        };
-        let mut changes = Vec::new();
-        use rovar_core::layer::transfer::take_layers;
-        for (index, text) in take_layers(&mut self.texts, |t| included(t.id, t.board)) {
-            changes.push(Change::TextBox {
-                id: text.id,
-                index,
-                value: Some(Self::snapshot_text(&text, cx)),
-            });
-        }
-        for (index, shape) in take_layers(&mut self.model.shapes, |s| included(s.id, s.board)) {
-            self.shape_paths.borrow_mut().remove(&shape.id);
-            changes.push(Change::Shape {
-                id: shape.id,
-                index,
-                value: Some(Box::new(shape)),
-            });
-        }
-        for (index, board) in take_layers(&mut self.boards, |b| ids.contains(&b.id)) {
-            changes.push(Change::Board {
-                id: board.id,
-                index,
-                value: Some(board),
-            });
-        }
-        for id in &ids {
-            self.hierarchy.groups.remove(id);
-            self.hierarchy.parents.remove(id);
-        }
-        self.prune_hierarchy();
-        if let Change::Hierarchy { ref value, .. } = hierarchy_before
-            && *value != self.hierarchy
-        {
-            changes.insert(0, hierarchy_before);
-        }
-        if !changes.is_empty() {
-            self.history.borrow_mut().record(changes, None);
-        }
-        self.select(fallback, cx);
+        let previous = (self.selected, self.selected_shape);
+        let retained = self.model.delete_selection(|text| text.read(cx).snapshot());
+        self.shape_paths
+            .borrow_mut()
+            .retain(|id, _| retained.contains(id));
+        self.sync_selection(previous, cx);
     }
 
     pub(super) fn finish_gesture(&mut self, window: &mut Window, cx: &mut Context<Self>) {

@@ -30,36 +30,9 @@ pub(super) type ShapePaths = Rc<RefCell<HashMap<usize, Rc<Geometry>>>>;
 
 impl Workspace {
     pub(super) fn select_shape(&mut self, id: usize, cx: &mut Context<Self>) {
-        if !self.layer_editable(id) {
-            return;
+        if self.shapes.iter().any(|s| s.id == id) {
+            self.select(Some(id), cx);
         }
-        let Some(board) = self.shapes.iter().find(|s| s.id == id).map(|s| s.board) else {
-            return;
-        };
-        let changed = self.selected_shape != Some(id);
-        let duplicate = self
-            .duplicate
-            .take()
-            .filter(|d| d.ids == std::collections::BTreeSet::from([id]));
-        self.reset_selection(board, cx);
-        self.selected_shape = Some(id);
-        self.duplicate = duplicate;
-        if changed {
-            self.inspector.stroke_editing = self.selected_shape().unwrap().kind.is_path();
-            let shape = self.selected_shape().unwrap();
-            self.inspector.paint_stops = [
-                shape.gradient.stops()[0].id,
-                shape.stroke.gradient.stops()[0].id,
-            ];
-        }
-        self.inspector.active_stop = self
-            .selected_shape()
-            .unwrap()
-            .paint_gradient(self.inspector.stroke_editing)
-            .stops()[0]
-            .id;
-        self.sync_fields(cx);
-        cx.notify();
     }
     #[cfg(test)]
     pub(super) fn content_elements(

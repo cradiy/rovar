@@ -4,6 +4,7 @@ mod edit;
 mod layers;
 mod layout;
 mod organization;
+pub use organization::GroupKind;
 mod page;
 mod scene;
 mod transform;

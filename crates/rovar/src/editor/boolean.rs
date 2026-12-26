@@ -19,25 +19,18 @@ impl Workspace {
             return;
         }
         self.suspend(window, cx);
-        if let Some(id) = self.boolean_target() {
-            if self.hierarchy.groups[&id].boolean == Some(operation) {
-                return;
+        if self.boolean_target().is_some() {
+            if self.set_boolean_operation(operation, |op| t(op.key())) {
+                self.sync_fields(cx);
+                cx.notify();
             }
-            let before = self.snapshot_hierarchy();
-            let group = self.hierarchy.groups.get_mut(&id).unwrap();
-            if Operation::ALL
-                .iter()
-                .any(|op| group.name == crate::i18n::t(op.key()))
-            {
-                group.name = crate::i18n::t(operation.key()).to_owned();
-            }
-            group.boolean = Some(operation);
-            self.history.borrow_mut().record(vec![before], None);
         } else {
-            self.group_selection_with(Some(operation), cx);
+            self.create_group(
+                t(operation.key()).to_owned(),
+                rovar_core::editor::GroupKind::Boolean(operation),
+                cx,
+            );
         }
-        self.sync_fields(cx);
-        cx.notify();
     }
 
     pub(super) fn boolean_menu(

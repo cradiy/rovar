@@ -1,4 +1,5 @@
 use super::*;
+use crate::history::SavedText;
 use crate::paint::FillMode;
 impl<A: Clone + PartialEq, T> Editor<A, T> {
     pub fn edit_board<R>(
@@ -99,7 +100,6 @@ impl<A: Clone + PartialEq, T> Editor<A, T> {
             }],
             None,
         );
-
         id
     }
     pub fn add_text(&mut self, board: Option<usize>, rect: Rect, editor: T) -> usize {
@@ -121,7 +121,6 @@ impl<A: Clone + PartialEq, T> Editor<A, T> {
             }],
             None,
         );
-
         id
     }
     /// Commit a drawn shape and resolve its parent from the final bounds.
@@ -139,11 +138,9 @@ impl<A: Clone + PartialEq, T> Editor<A, T> {
             }],
             None,
         );
-
         id
     }
-}
-impl<A: Clone + PartialEq, T> Editor<A, T> {
+
     pub fn restore_batch(
         &mut self,
         changes: &[Change<A>],
@@ -210,5 +207,69 @@ impl<A: Clone + PartialEq, T> Editor<A, T> {
                 .is_some_and(|t| snapshot(&t.editor) != *value),
             _ => false,
         })
+    }
+
+    /// Delete the selected subtrees, returning the surviving IDs for renderer caches.
+    pub fn delete_selection(
+        &mut self,
+        snapshot: impl Fn(&T) -> crate::text::Snapshot,
+    ) -> BTreeSet<usize> {
+        let hierarchy_before = self.snapshot_hierarchy();
+        let ids = self.descendants(&self.selection_ids());
+        let fallback = self.selected.filter(|id| !ids.contains(id));
+        let included = |id, parent: Option<usize>| {
+            ids.contains(&id) || parent.is_some_and(|p| ids.contains(&p))
+        };
+        let mut changes = Vec::new();
+        use crate::layer::transfer::take_layers;
+        for (index, text) in take_layers(&mut self.texts, |t| included(t.id, t.board)) {
+            changes.push(Change::TextBox {
+                id: text.id,
+                index,
+                value: Some(text.saved(snapshot(&text.editor))),
+            });
+        }
+        for (index, shape) in take_layers(&mut self.shapes, |s| included(s.id, s.board)) {
+            changes.push(Change::Shape {
+                id: shape.id,
+                index,
+                value: Some(Box::new(shape)),
+            });
+        }
+        for (index, board) in take_layers(&mut self.boards, |b| ids.contains(&b.id)) {
+            changes.push(Change::Board {
+                id: board.id,
+                index,
+                value: Some(board),
+            });
+        }
+        for id in &ids {
+            self.hierarchy.groups.remove(id);
+            self.hierarchy.parents.remove(id);
+        }
+        let retained = self.prune_hierarchy();
+        if let Change::Hierarchy { ref value, .. } = hierarchy_before
+            && *value != self.hierarchy
+        {
+            changes.insert(0, hierarchy_before);
+        }
+        if !changes.is_empty() {
+            self.history.borrow_mut().record(changes, None);
+        }
+        self.select_layer(fallback);
+        retained
+    }
+}
+
+impl<T> TextBox<T> {
+    pub fn saved(&self, snapshot: crate::text::Snapshot) -> SavedText {
+        SavedText {
+            uid: self.uid,
+            id: self.id,
+            layer: self.layer,
+            board: self.board,
+            rect: self.rect,
+            text: snapshot,
+        }
     }
 }

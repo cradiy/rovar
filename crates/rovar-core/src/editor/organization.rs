@@ -1,5 +1,13 @@
 use super::*;
+use crate::layer::LayerGroup;
 use std::collections::HashMap;
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum GroupKind {
+    Group,
+    Mask,
+    Boolean(boolean::Operation),
+}
+
 impl<A: Clone + PartialEq, T> Editor<A, T> {
     pub fn layer_parent(&self, id: usize) -> Option<usize> {
         self.hierarchy.parents.get(&id).copied().or_else(|| {
@@ -212,5 +220,118 @@ impl<A: Clone + PartialEq, T> Editor<A, T> {
         self.prune_masks();
         self.boolean_cache.borrow_mut().retain(&self.hierarchy);
         ids
+    }
+
+    pub fn group_selection(&mut self, name: String, kind: GroupKind) -> Option<usize> {
+        let ids = self.selection_ids();
+        if ids.len() < 2 {
+            return None;
+        }
+        let parent = self.common_parent(&ids)?;
+        let board = self.hierarchy.container_board(&self.boards, parent).ok()?;
+        if !ids.iter().all(|id| self.layer_editable(*id)) {
+            return None;
+        }
+        let (operation, mask) = match kind {
+            GroupKind::Group => (None, None),
+            GroupKind::Mask if self.can_mask() => (None, Some(self.mask_candidate()?)),
+            GroupKind::Boolean(op) if self.can_boolean() => (Some(op), None),
+            _ => return None,
+        };
+        let before = self.snapshot_hierarchy();
+        let id = self.next_id;
+        self.next_id += 1;
+        let order = self.ordered_children(parent);
+        let order = self.hierarchy.group(
+            id,
+            LayerGroup {
+                boolean: operation,
+                mask,
+                uid: uuid::Uuid::new_v4(),
+                name,
+                board,
+                layer: LayerState::default(),
+            },
+            parent,
+            &ids,
+            order,
+        );
+        for child in ids {
+            self.refresh_constraints(child);
+        }
+        self.set_sibling_order(&order);
+        self.select_layer(Some(id));
+        self.history.borrow_mut().record(vec![before], None);
+        Some(id)
+    }
+
+    pub fn ungroup_selection(&mut self) -> Vec<usize> {
+        let groups: Vec<_> = self
+            .selection_ids()
+            .into_iter()
+            .filter(|id| self.hierarchy.groups.contains_key(id))
+            .collect();
+        if groups.is_empty() {
+            return groups;
+        }
+        let before = self.snapshot_hierarchy();
+        let mut selected = self.selection_ids();
+        for &id in &groups {
+            let parent = self.layer_parent(id);
+            let children = self.ordered_children(Some(id));
+            let order = self.ordered_children(parent);
+            let order = self.hierarchy.ungroup(id, &children, order);
+            for child in &children {
+                self.refresh_constraints(*child);
+            }
+            self.set_sibling_order(&order);
+            selected.remove(&id);
+            selected.extend(children);
+        }
+        self.boolean_cache.borrow_mut().retain(&self.hierarchy);
+        self.select_layers(selected);
+        self.history.borrow_mut().record(vec![before], None);
+        groups
+    }
+
+    pub fn shift_layers(&mut self, forward: bool, edge: bool) -> bool {
+        let selected = self.selection_ids();
+        let Some(parent) = self.common_parent(&selected) else {
+            return false;
+        };
+        let Some(ids) =
+            crate::layer::order::shift(self.ordered_children(parent), &selected, forward, edge)
+        else {
+            return false;
+        };
+        let before = self.snapshot_hierarchy();
+        self.set_sibling_order(&ids);
+        self.history.borrow_mut().record(vec![before], None);
+        true
+    }
+
+    /// Keep custom group names while switching boolean operations.
+    pub fn set_boolean_operation(
+        &mut self,
+        operation: boolean::Operation,
+        label: impl Fn(boolean::Operation) -> &'static str,
+    ) -> bool {
+        let Some(id) = self.boolean_target().filter(|_| self.can_boolean()) else {
+            return false;
+        };
+        if self.hierarchy.groups[&id].boolean == Some(operation) {
+            return false;
+        }
+        let before = self.snapshot_hierarchy();
+        let group = self.hierarchy.groups.get_mut(&id).unwrap();
+        if boolean::Operation::ALL
+            .iter()
+            .any(|op| group.name == label(*op))
+        {
+            group.name = label(operation).to_owned();
+        }
+        group.boolean = Some(operation);
+        self.history.borrow_mut().record(vec![before], None);
+        true
     }
 }

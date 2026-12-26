@@ -18,15 +18,12 @@ impl Workspace {
         if !self.can_mask() {
             return;
         }
-        let source = self.mask_candidate().unwrap();
         self.suspend(window, cx);
-        self.group_selection(cx);
-        let id = *self.selection_ids().first().unwrap();
-        let group = self.hierarchy.groups.get_mut(&id).unwrap();
-        group.mask = Some(source);
-        group.name = t("mask-group").into();
-        self.sync_fields(cx);
-        cx.notify();
+        self.create_group(
+            t("mask-group").into(),
+            rovar_core::editor::GroupKind::Mask,
+            cx,
+        );
     }
 
     pub(super) fn release_mask(&mut self, window: &mut Window, cx: &mut Context<Self>) {

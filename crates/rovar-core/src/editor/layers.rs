@@ -102,3 +102,51 @@ impl<A, T> Editor<A, T> {
             .is_some_and(|(own, parent)| self.effective_layer(own, parent).editable())
     }
 }
+
+impl<A: Clone + PartialEq, T> Editor<A, T> {
+    /// Resolve a marquee, layer-list or restored selection to editable roots.
+    pub fn select_layers(&mut self, ids: BTreeSet<usize>) -> bool {
+        let ids =
+            crate::selection::roots(ids, |id| self.layer_editable(id), |id| self.ancestors(id));
+        if ids == self.selection_ids() {
+            return false;
+        }
+        self.replace_selection(ids);
+        true
+    }
+
+    /// A direct click also exits vector editing when it reselects the same object.
+    pub fn select_layer(&mut self, id: Option<usize>) -> bool {
+        if id.is_some_and(|id| !self.layer_editable(id)) {
+            return false;
+        }
+        self.replace_selection(id.into_iter().collect());
+        true
+    }
+
+    fn replace_selection(&mut self, ids: BTreeSet<usize>) {
+        self.selected = None;
+        self.selected_text = None;
+        self.selected_shape = None;
+        self.selected_node = None;
+        self.vector_edit = None;
+        self.vector_hover = None;
+        self.multi_selection.clear();
+        if ids.len() == 1
+            && let Some(&id) = ids.first()
+            && !self.hierarchy.groups.contains_key(&id)
+        {
+            if let Some(t) = self.texts.iter().find(|t| t.id == id) {
+                self.selected_text = Some(id);
+                self.selected = t.board;
+            } else if let Some(s) = self.shapes.iter().find(|s| s.id == id) {
+                self.selected_shape = Some(id);
+                self.selected = s.board;
+            } else {
+                self.selected = Some(id);
+            }
+        } else {
+            self.multi_selection = ids;
+        }
+    }
+}

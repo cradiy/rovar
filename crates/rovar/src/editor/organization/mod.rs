@@ -1,5 +1,5 @@
 use super::*;
-use crate::scene::layer::{LayerGroup, LayerState};
+use rovar_core::editor::GroupKind;
 use std::collections::BTreeSet;
 mod controls;
 
@@ -73,107 +73,37 @@ impl Workspace {
     }
 
     pub(super) fn group_selection(&mut self, cx: &mut Context<Self>) {
-        self.group_selection_with(None, cx);
+        let name = crate::i18n::message("group-name", &[("id", self.next_id.to_string())]);
+        self.create_group(name, GroupKind::Group, cx);
     }
 
-    pub(super) fn group_selection_with(
-        &mut self,
-        operation: Option<crate::scene::boolean::Operation>,
-        cx: &mut Context<Self>,
-    ) {
-        let ids = self.selection_ids();
-        if ids.len() < 2 {
-            return;
-        }
-        let Some(parent) = self.common_parent(&ids) else {
-            return;
-        };
-        let Ok(board) = self.hierarchy.container_board(&self.boards, parent) else {
-            return;
-        };
-        if !ids.iter().all(|id| self.layer_editable(*id)) {
-            return;
-        }
+    pub(super) fn create_group(&mut self, name: String, kind: GroupKind, cx: &mut Context<Self>) {
         self.seal_text_edits(cx);
-        let before = self.snapshot_hierarchy();
-        let id = self.next_id;
-        self.next_id += 1;
-        let order = self.ordered_children(parent);
-        let order = self.hierarchy.group(
-            id,
-            LayerGroup {
-                boolean: operation,
-                mask: None,
-                uid: uuid::Uuid::new_v4(),
-                name: operation.map_or_else(
-                    || crate::i18n::message("group-name", &[("id", id.to_string())]),
-                    |op| crate::i18n::t(op.key()).to_owned(),
-                ),
-                board,
-                layer: LayerState::default(),
-            },
-            parent,
-            &ids,
-            order,
-        );
-        for child in ids {
-            self.refresh_constraints(child);
+        let previous = (self.selected, self.selected_shape);
+        if self.model.group_selection(name, kind).is_some() {
+            self.sync_selection(previous, cx);
         }
-        self.set_sibling_order(&order);
-        self.set_selection(BTreeSet::from([id]), cx);
-        self.history.borrow_mut().record(vec![before], None);
-        cx.notify();
     }
 
     pub(super) fn ungroup_selection(&mut self, cx: &mut Context<Self>) {
-        let groups: Vec<_> = self
-            .selection_ids()
-            .into_iter()
-            .filter(|id| self.hierarchy.groups.contains_key(id))
-            .collect();
-        if groups.is_empty() {
-            return;
-        }
         self.seal_text_edits(cx);
-        let before = self.snapshot_hierarchy();
-        let mut selected = self.selection_ids();
-        for id in groups {
-            let parent = self.layer_parent(id);
-            let children = self.ordered_children(Some(id));
-            let order = self.ordered_children(parent);
-            let order = self.hierarchy.ungroup(id, &children, order);
-            for child in &children {
-                self.refresh_constraints(*child);
+        let previous = (self.selected, self.selected_shape);
+        let removed = self.model.ungroup_selection();
+        if !removed.is_empty() {
+            let mut paths = self.shape_paths.borrow_mut();
+            for id in removed {
+                paths.remove(&id);
             }
-            self.shape_paths.borrow_mut().remove(&id);
-            self.set_sibling_order(&order);
-            selected.remove(&id);
-            selected.extend(children);
+            drop(paths);
+            self.sync_selection(previous, cx);
         }
-        self.boolean_cache.borrow_mut().retain(&self.hierarchy);
-        self.set_selection(selected, cx);
-        self.history.borrow_mut().record(vec![before], None);
-        cx.notify();
     }
 
     pub(super) fn shift_layers(&mut self, forward: bool, edge: bool, cx: &mut Context<Self>) {
-        let selected = self.selection_ids();
-        let Some(parent) = self.common_parent(&selected) else {
-            return;
-        };
-        let Some(ids) = rovar_core::layer::order::shift(
-            self.ordered_children(parent),
-            &selected,
-            forward,
-            edge,
-        ) else {
-            return;
-        };
-        let before = self.snapshot_hierarchy();
         self.seal_text_edits(cx);
-        self.set_sibling_order(&ids);
-        self.history.borrow_mut().record(vec![before], None);
-        cx.notify();
+        if self.model.shift_layers(forward, edge) {
+            cx.notify();
+        }
     }
 
     pub(super) fn layer_name(&self, id: usize, cx: &gpui::App) -> String {
@@ -203,13 +133,6 @@ impl Workspace {
             })
             .filter(|s| !s.trim().is_empty())
             .unwrap_or_else(|| crate::i18n::message("text-name", &[("id", id.to_string())]))
-    }
-
-    pub(super) fn prune_hierarchy(&mut self) {
-        let ids = self.model.prune_hierarchy();
-        self.shape_paths
-            .borrow_mut()
-            .retain(|id, _| ids.contains(id));
     }
 }
 

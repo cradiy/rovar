@@ -17,29 +17,62 @@ pub(super) use rovar_core::selection::Marquee;
 
 impl Workspace {
     pub(super) fn set_selection(&mut self, ids: BTreeSet<usize>, cx: &mut Context<Self>) {
-        let ids = rovar_core::selection::roots(
-            ids,
-            |id| self.layer_editable(id),
-            |id| self.ancestors(id),
-        );
-        if ids == self.selection_ids() {
-            return;
+        let previous = (self.selected, self.selected_shape);
+        if self.model.select_layers(ids) {
+            self.sync_selection(previous, cx);
         }
-        if ids.len() == 1 && !self.hierarchy.groups.contains_key(ids.first().unwrap()) {
-            let id = *ids.first().unwrap();
-            if self.texts.iter().any(|t| t.id == id) {
-                self.select_text(id, cx);
-            } else if self.shapes.iter().any(|s| s.id == id) {
-                self.select_shape(id, cx);
-            } else {
-                self.select(Some(id), cx);
+    }
+
+    pub(super) fn select(&mut self, id: Option<usize>, cx: &mut Context<Self>) {
+        let previous = (self.selected, self.selected_shape);
+        if self.model.select_layer(id) {
+            self.sync_selection(previous, cx);
+        }
+    }
+
+    pub(super) fn sync_selection(
+        &mut self,
+        (board, shape): (Option<usize>, Option<usize>),
+        cx: &mut Context<Self>,
+    ) {
+        self.image_crop = None;
+        self.finish_corner_input(false, cx);
+        self.corner_editor.clear_hover();
+        self.duplicate = self
+            .duplicate
+            .take()
+            .filter(|d| d.ids == self.selection_ids());
+        self.seal_text_edits(cx);
+        for text in &self.texts {
+            if text.editor.read(cx).editing {
+                text.editor
+                    .update(cx, |editor, _| editor.set_editing(false));
             }
-        } else {
-            self.reset_selection(None, cx);
-            self.multi_selection = ids;
-            self.sync_fields(cx);
-            cx.notify();
         }
+        self.inspector.invalid.fill(false);
+        if board != self.selected {
+            self.inspector.active_stop = self
+                .selected_board()
+                .map_or(0, |b| b.gradient.stops()[0].id);
+        }
+        if let Some(id) = self.selected_shape {
+            if shape != Some(id) {
+                self.inspector.stroke_editing = self.selected_shape().unwrap().kind.is_path();
+                let shape = self.selected_shape().unwrap();
+                self.inspector.paint_stops = [
+                    shape.gradient.stops()[0].id,
+                    shape.stroke.gradient.stops()[0].id,
+                ];
+            }
+            self.inspector.active_stop = self
+                .selected_shape()
+                .unwrap()
+                .paint_gradient(self.inspector.stroke_editing)
+                .stops()[0]
+                .id;
+        }
+        self.sync_fields(cx);
+        cx.notify();
     }
 
     pub(super) fn toggle_selection(&mut self, id: usize, cx: &mut Context<Self>) {

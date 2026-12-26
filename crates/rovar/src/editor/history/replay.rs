@@ -41,7 +41,7 @@ impl ReplayTarget<std::sync::Arc<crate::asset::FileAsset>> for Host<'_, '_> {
             .position(|t| t.id == id)
             .map(|i| {
                 let text = self.workspace.texts.remove(i);
-                Workspace::snapshot_text(&text, self.cx)
+                text.saved(text.editor.read(self.cx).snapshot())
             });
         if let Some(saved) = value {
             let mut text =
