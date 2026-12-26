@@ -38,12 +38,7 @@ pub(crate) struct Text {
     pub styles: StyledText,
 }
 
-#[derive(Clone, PartialEq, Serialize, Deserialize)]
-pub(crate) struct AssetUse {
-    pub object: usize,
-    pub fill: bool,
-    pub hash: String,
-}
+pub(crate) use rovar_core::document::AssetUse;
 
 #[derive(Clone, PartialEq, Serialize, Deserialize)]
 pub(crate) struct Page {

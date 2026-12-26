@@ -1,5 +1,3 @@
-use crate::i18n::t;
-
 /// Separable blend functions, evaluated in sRGB before source-over compositing.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[cfg_attr(any(unix, windows), derive(schemars::JsonSchema))]
@@ -48,10 +46,6 @@ impl Mode {
             Self::Darken => "blend-darken",
             Self::Lighten => "blend-lighten",
         }
-    }
-
-    pub fn label(self) -> &'static str {
-        t(self.key())
     }
 }
 

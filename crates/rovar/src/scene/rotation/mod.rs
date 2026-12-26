@@ -25,17 +25,7 @@ pub fn pixels(p: Point<Pixels>, center: Point<Pixels>, angle: f32) -> Point<Pixe
     center + vector((p - center).map(f32::from), angle).map(px)
 }
 
-pub fn bounds(rect: Rect, angle: f32) -> Rect {
-    let (s, c) = angle.to_radians().sin_cos();
-    let width = c.abs() * rect.width + s.abs() * rect.height;
-    let height = s.abs() * rect.width + c.abs() * rect.height;
-    Rect {
-        x: rect.x + (rect.width - width) / 2.,
-        y: rect.y + (rect.height - height) / 2.,
-        width,
-        height,
-    }
-}
+pub use rovar_core::geometry::bounds;
 
 /// Rectangle intersection on both rectangles' edge normals, excluding the empty
 /// corners of a rotated object's axis-aligned bounding box from marquee hits.

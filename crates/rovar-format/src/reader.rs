@@ -20,7 +20,8 @@ impl Reader {
     pub fn open(path: impl AsRef<Path>) -> Result<Self> {
         Self::from_file(File::open(path)?)
     }
-    pub(crate) fn from_file(mut file: File) -> Result<Self> {
+    /// Opens a snapshot using an existing seekable file supplied by the host.
+    pub fn from_file(mut file: File) -> Result<Self> {
         let (commit, index) = layout::read_commit(&mut file)?;
         Ok(Self {
             file: Arc::new(Mutex::new(file)),

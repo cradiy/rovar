@@ -1,4 +1,4 @@
-use crate::scene::artboard::Rect;
+use crate::geometry::Rect;
 use std::ops::Range;
 
 struct Branch {

@@ -44,6 +44,7 @@ unic-langid = "0.9"
 serde_json = { version = "1", features = ["float_roundtrip"] }
 serde = { version = "1", features = ["derive", "rc"] }
 rovar-format = { path = "../rovar-format" }
+rovar-core = { path = "../rovar-core" }
 rovar-api = { path = "../rovar-api" }
 futures-channel = "0.3"
 futures-util = "0.3"
@@ -73,6 +74,7 @@ windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_Securit
 wgpu = { version = "30", default-features = false, features = ["static-dxc"] }
 
 [target.'cfg(not(target_family = "wasm"))'.dependencies]
+solor-io = { git = "https://github.com/cradiy/solor.git", rev = "82cc1f9fa0c268e18f971f8066776db2a864c74d" }
 dirs = "7"
 gpui_io = { git = "https://github.com/cradiy/gpui-fusion.git", rev = "38dc856387eeb9e7540cb92351da95d0dd541081" }
 flexi_logger = { version = "0.31", default-features = false, features = ["async", "colors"] }

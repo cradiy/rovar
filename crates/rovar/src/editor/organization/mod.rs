@@ -45,17 +45,8 @@ impl Workspace {
     }
 
     pub(super) fn hierarchy_children(&self) -> HashMap<Option<usize>, Vec<usize>> {
-        let ranks: HashMap<_, _> = self
-            .hierarchy
-            .order
-            .iter()
-            .enumerate()
-            .map(|(i, id)| (*id, i))
-            .collect();
         let mut children = self.hierarchy_children_unordered();
-        for ids in children.values_mut() {
-            ids.sort_unstable_by_key(|id| ranks.get(id).map_or((1, *id), |rank| (0, *rank)));
-        }
+        rovar_core::scene_index::sort_children(&mut children, &self.hierarchy.order);
         children
     }
 
@@ -94,46 +85,24 @@ impl Workspace {
     }
 
     pub(super) fn canvas_layer_order(&self) -> Vec<usize> {
-        let mut children = self.hierarchy_children();
-        if !self.presentation.raised.is_empty() {
-            let raised: HashMap<_, _> = self
-                .presentation
-                .raised
-                .iter()
-                .enumerate()
-                .map(|(rank, id)| (*id, rank))
-                .collect();
-            for siblings in children.values_mut() {
-                siblings.sort_by_key(|id| raised.get(id).map_or((0, 0), |rank| (1, *rank)));
-            }
-        }
-        let states: HashMap<_, _> = self
+        let hidden = self
             .boards
             .iter()
-            .map(|b| (b.id, b.layer))
-            .chain(self.shapes.iter().map(|s| (s.id, s.layer)))
-            .chain(self.texts.iter().map(|t| (t.id, t.layer)))
-            .chain(self.hierarchy.groups.iter().map(|(id, g)| (*id, g.layer)))
+            .map(|b| (b.id, b.layer.hidden))
+            .chain(self.shapes.iter().map(|s| (s.id, s.layer.hidden)))
+            .chain(self.texts.iter().map(|t| (t.id, t.layer.hidden)))
+            .chain(
+                self.hierarchy
+                    .groups
+                    .iter()
+                    .map(|(id, g)| (*id, g.layer.hidden)),
+            )
             .collect();
-        fn visit(
-            parent: Option<usize>,
-            children: &HashMap<Option<usize>, Vec<usize>>,
-            states: &HashMap<usize, LayerState>,
-            out: &mut Vec<usize>,
-        ) {
-            if let Some(ids) = children.get(&parent) {
-                for id in ids {
-                    if states[id].hidden {
-                        continue;
-                    }
-                    out.push(*id);
-                    visit(Some(*id), children, states, out);
-                }
-            }
-        }
-        let mut result = Vec::new();
-        visit(None, &children, &states, &mut result);
-        result
+        rovar_core::scene_index::visible_layers(
+            self.hierarchy_children(),
+            &self.presentation.raised,
+            &hidden,
+        )
     }
 
     // Place the group's hit area below its children, at the group's own layer depth.
@@ -212,68 +181,6 @@ impl Workspace {
             }
         }
         visited
-    }
-
-    /// Accumulate conservative group bounds, including hidden descendants.
-    /// Special groups resolve exact paint and hit bounds separately.
-    pub(super) fn group_content_bounds(&self) -> HashMap<usize, Rect> {
-        let boards: HashMap<_, _> = self.boards.iter().map(|b| (b.id, b.rect)).collect();
-        let objects: Vec<_> = self
-            .boards
-            .iter()
-            .map(|b| (b.id, None, b.rect, b.layer.rotation))
-            .chain(
-                self.shapes
-                    .iter()
-                    .map(|s| (s.id, s.board, s.rect, s.layer.rotation)),
-            )
-            .chain(
-                self.texts
-                    .iter()
-                    .map(|t| (t.id, t.board, t.rect, t.layer.rotation)),
-            )
-            .collect();
-        let parents: HashMap<_, _> = objects
-            .iter()
-            .map(|(id, board, _, _)| (*id, self.hierarchy.parents.get(id).copied().or(*board)))
-            .chain(
-                self.hierarchy
-                    .groups
-                    .iter()
-                    .map(|(id, g)| (*id, self.hierarchy.parents.get(id).copied().or(g.board))),
-            )
-            .collect();
-        let mut bounds: HashMap<usize, Rect> = HashMap::new();
-        for (id, board, mut rect, rotation) in objects {
-            if let Some(origin) = board.and_then(|id| boards.get(&id)) {
-                rect.x += origin.x;
-                rect.y += origin.y;
-            }
-            let rect = crate::scene::rotation::bounds(rect, rotation);
-            let mut parent = parents.get(&id).copied().flatten();
-            let mut depth = 0;
-            while let Some(id) = parent {
-                if depth >= parents.len() {
-                    break;
-                }
-                depth += 1;
-                if self.hierarchy.groups.contains_key(&id) {
-                    bounds
-                        .entry(id)
-                        .and_modify(|current| {
-                            let right = (current.x + current.width).max(rect.x + rect.width);
-                            let bottom = (current.y + current.height).max(rect.y + rect.height);
-                            current.x = current.x.min(rect.x);
-                            current.y = current.y.min(rect.y);
-                            current.width = right - current.x;
-                            current.height = bottom - current.y;
-                        })
-                        .or_insert(rect);
-                }
-                parent = parents.get(&id).copied().flatten();
-            }
-        }
-        bounds
     }
 
     /// Group appearance edits reach vector leaves, without changing the selection.

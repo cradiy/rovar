@@ -110,13 +110,9 @@ impl Workspace {
                                         .text_size(px(12.))
                                         .text_color(TEXT.color())
                                         .hover(|s| s.bg(Color::Hover.color()))
-                                        .child(
-                                            div()
-                                                .flex_1()
-                                                .min_w_0()
-                                                .truncate()
-                                                .child(selected.map_or(t("mixed"), Mode::label)),
-                                        )
+                                        .child(div().flex_1().min_w_0().truncate().child(
+                                            selected.map_or(t("mixed"), |mode| t(mode.key())),
+                                        ))
                                         .child(
                                             icon(GpuiIcons::LucideChevronDown, 12.).flex_shrink_0(),
                                         ),
@@ -146,7 +142,7 @@ impl Workspace {
                                                 .child(div().w(px(14.)).when(current, |el| {
                                                     el.child(icon(GpuiIcons::LucideCheck, 13.))
                                                 }))
-                                                .child(mode.label())
+                                                .child(crate::i18n::t(mode.key()))
                                                 .on_click(cx.listener(
                                                     move |this, _, window, cx| {
                                                         this.set_blend(mode, window, cx)

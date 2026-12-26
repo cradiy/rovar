@@ -1,12 +1,6 @@
 use super::*;
 
-pub(crate) type Sets = BTreeMap<String, ComponentSet>;
-
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-pub(crate) struct ComponentSet {
-    pub name: String,
-    pub variants: BTreeMap<String, String>,
-}
+pub(crate) use rovar_core::document::{ComponentSet, Sets};
 
 pub(crate) fn validate(sets: &Sets, definitions: &Definitions) -> anyhow::Result<()> {
     let mut members = BTreeSet::new();

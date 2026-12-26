@@ -2,6 +2,7 @@
 resolver = "2"
 members = [
   "crates/rovar",
+  "crates/rovar-core",
   "crates/rovar-format",
   "crates/rovar-storage",
   "crates/rovar-api",

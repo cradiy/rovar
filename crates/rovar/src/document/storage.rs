@@ -2,90 +2,11 @@ use super::*;
 use rovar_format::{Reader, Writer};
 use std::io::Read;
 
-const METADATA_LIMIT: u64 = 64 * 1024 * 1024;
+use crate::scene::color_styles::ColorStyle;
+use rovar_core::document::{Index, METADATA_LIMIT, Manifest, Media, PageIndex, objects};
 
-#[derive(Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-struct Manifest {
-    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
-    colors: crate::scene::color_styles::Palette,
-    schema: u32,
-    id: String,
-    #[serde(default, skip_serializing, rename = "cover")]
-    previous_cover: Option<String>,
-    pages: Vec<String>,
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    components: Vec<String>,
-    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
-    component_sets: crate::scene::components::variants::Sets,
-    media: BTreeMap<String, Media>,
-}
-#[derive(Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-struct PageIndex {
-    id: String,
-    name: String,
-    next_id: usize,
-    boards: Vec<usize>,
-    shapes: Vec<usize>,
-    texts: Vec<usize>,
-    assets: Vec<AssetUse>,
-}
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-struct SinglePageManifest {
-    schema: u32,
-    id: String,
-    next_id: usize,
-    boards: Vec<usize>,
-    shapes: Vec<usize>,
-    texts: Vec<usize>,
-    assets: Vec<AssetUse>,
-    media: BTreeMap<String, Media>,
-}
-#[derive(Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-struct Media {
-    name: String,
-    size: [u32; 2],
-}
-
-enum Index {
-    Pages(Manifest),
-    Single(SinglePageManifest),
-}
-impl Index {
-    fn id(&self) -> &str {
-        match self {
-            Self::Pages(info) => &info.id,
-            Self::Single(info) => &info.id,
-        }
-    }
-    fn media(&self) -> &BTreeMap<String, Media> {
-        match self {
-            Self::Pages(info) => &info.media,
-            Self::Single(info) => &info.media,
-        }
-    }
-}
-
-fn manifest(reader: &Reader) -> Result<Index> {
-    let value: serde_json::Value =
-        serde_json::from_slice(&reader.read("document", METADATA_LIMIT)?)?;
-    let schema = value
-        .get("schema")
-        .and_then(|v| v.as_u64())
-        .context("Missing document schema")?;
-    let index = match schema {
-        1 => Index::Single(serde_json::from_value(value)?),
-        2 | 3 => Index::Pages(serde_json::from_value(value)?),
-        _ => anyhow::bail!("Unsupported Rovar document schema: {schema}"),
-    };
-    ensure!(
-        uuid::Uuid::parse_str(index.id()).is_ok(),
-        "Invalid document ID"
-    );
-    Ok(index)
+fn manifest(reader: &Reader) -> Result<Index<ColorStyle>> {
+    rovar_core::document::manifest(reader)
 }
 
 pub(crate) fn read_id(reader: &Reader) -> Result<String> {
@@ -93,20 +14,6 @@ pub(crate) fn read_id(reader: &Reader) -> Result<String> {
 }
 
 fn read_page(reader: &Reader, prefix: &str, info: PageIndex, legacy: bool) -> Result<Page> {
-    fn objects<T: serde::de::DeserializeOwned>(
-        reader: &Reader,
-        prefix: &str,
-        kind: &str,
-        ids: &[usize],
-    ) -> Result<Vec<T>> {
-        ids.iter()
-            .map(|id| {
-                Ok(serde_json::from_slice(
-                    &reader.read(&format!("{prefix}{kind}/{id}"), METADATA_LIMIT)?,
-                )?)
-            })
-            .collect()
-    }
     let mut page = Page {
         id: info.id,
         name: info.name,
@@ -397,6 +304,9 @@ pub(crate) fn save_as(
 }
 
 pub(crate) fn load(path: &Path) -> Result<Loaded> {
+    #[cfg(not(target_family = "wasm"))]
+    let reader = Reader::from_file(solor_io::open_regular_file(path)?.0)?;
+    #[cfg(target_family = "wasm")]
     let reader = Reader::open(path)?;
     let info = manifest(&reader)?;
     let document = read_document(&reader)?;
