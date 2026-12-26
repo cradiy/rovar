@@ -37,7 +37,7 @@ fn equal_gaps_snap_while_dragging_release_with_alt_and_undo_as_one_edit(cx: &mut
             assert_eq!(this.shapes[2].rect.x, 180.);
             assert_eq!(
                 this.snapping
-                    .gaps
+                    .gaps()
                     .iter()
                     .map(|g| g.end - g.start)
                     .collect::<Vec<_>>(),
@@ -55,7 +55,7 @@ fn equal_gaps_snap_while_dragging_release_with_alt_and_undo_as_one_edit(cx: &mut
     window
         .update(&mut visual.cx, |this, _, _| {
             assert_eq!(this.shapes[2].rect.x, 183.);
-            assert!(this.snapping.gaps.is_empty());
+            assert!(this.snapping.gaps().is_empty());
         })
         .unwrap();
     modifiers(&mut visual, Default::default());
@@ -64,7 +64,7 @@ fn equal_gaps_snap_while_dragging_release_with_alt_and_undo_as_one_edit(cx: &mut
     window
         .update(&mut visual.cx, |this, _, _| {
             assert_eq!(this.shapes[2].rect.x, 180.);
-            assert!(this.snapping.gaps.is_empty());
+            assert!(this.snapping.gaps().is_empty());
             assert_eq!(this.history.borrow().undo_len(), 1);
         })
         .unwrap();
@@ -104,9 +104,9 @@ fn spacing_between_neighbors_respects_zoom_and_parent_scope(cx: &mut TestAppCont
                 handle: None,
             });
             assert_eq!(this.snap_delta(point(-298., 0.)).x, -300.); // Two equal 60-unit gaps.
-            assert_eq!(this.snapping.gaps.len(), 2);
+            assert_eq!(this.snapping.gaps().len(), 2);
             assert_eq!(this.snap_delta(point(-296., 0.)).x, -296.); // Eight screen pixels is outside tolerance.
-            assert!(this.snapping.gaps.is_empty());
+            assert!(this.snapping.gaps().is_empty());
             // A different parent cannot supply a spacing neighbor, even if nearby.
             this.next_id = 4;
             this.add_artboard(
@@ -126,7 +126,7 @@ fn spacing_between_neighbors_respects_zoom_and_parent_scope(cx: &mut TestAppCont
                 handle: None,
             });
             assert_eq!(this.snap_delta(point(-298., 0.)).x, -298.);
-            assert!(this.snapping.gaps.is_empty());
+            assert!(this.snapping.gaps().is_empty());
         })
         .unwrap();
 }
@@ -202,7 +202,7 @@ fn reverse_creation_snaps_corners_and_click_does_not_create_after_alt_changes(
                         height: 100.
                     })
                 );
-                assert!(this.snapping.guides.is_empty());
+                assert!(this.snapping.guides().is_empty());
                 this.replay_history(false, window, cx);
             })
             .unwrap();
@@ -296,7 +296,7 @@ fn resizing_preserves_opposite_corner_aspect_and_reacts_to_stationary_modifiers(
                     height: 100.
                 }
             );
-            assert!(!this.snapping.guides.is_empty());
+            assert!(!this.snapping.guides().is_empty());
         })
         .unwrap();
     modifiers(
@@ -311,7 +311,7 @@ fn resizing_preserves_opposite_corner_aspect_and_reacts_to_stationary_modifiers(
         .update(&mut visual.cx, |this, _, _| {
             assert_eq!(this.shapes[0].rect.width, 198.);
             assert_eq!(this.shapes[0].rect.height, 99.);
-            assert!(this.snapping.guides.is_empty());
+            assert!(this.snapping.guides().is_empty());
         })
         .unwrap();
     modifiers(&mut visual, Default::default());
@@ -347,7 +347,7 @@ fn resizing_preserves_opposite_corner_aspect_and_reacts_to_stationary_modifiers(
             assert_eq!(r.height, 1.);
             assert_eq!(r.x + r.width, 200.);
             assert_eq!(r.y + r.height, 150.);
-            assert!(this.snapping.guides.is_empty());
+            assert!(this.snapping.guides().is_empty());
         })
         .unwrap();
     visual.simulate_keystrokes("escape");
@@ -423,7 +423,7 @@ fn text_resize_snaps_in_world_coordinates_and_frame_resize_excludes_its_children
             );
             assert_eq!(rect.width, 199.);
             assert_eq!(rect.height, 199.);
-            assert!(this.snapping.guides.is_empty());
+            assert!(this.snapping.guides().is_empty());
         })
         .unwrap();
 }

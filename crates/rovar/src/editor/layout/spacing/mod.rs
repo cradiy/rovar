@@ -1,5 +1,5 @@
-use super::measurement::interval;
 use super::*;
+use rovar_core::measurement::interval;
 #[cfg(test)]
 mod tests;
 mod view;

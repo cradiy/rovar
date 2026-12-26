@@ -1,44 +1,16 @@
 use super::*;
-use crate::scene::bezier::{local, ui};
-use rovar_core::selection::{drag_rect, resize::Drag};
+use crate::scene::bezier::local;
+use rovar_core::selection::resize::Drag;
 
 impl Workspace {
     pub(in crate::editor) fn snap_box_rect(
         &mut self,
         start: Point<f32>,
-        mut end: Point<f32>,
+        end: Point<f32>,
         square: bool,
     ) -> Rect {
-        if end == start {
-            self.snapping.guides.clear();
-            return drag_rect(local(start), local(end));
-        }
-        let sign = point(
-            if end.x < start.x { -1. } else { 1. },
-            if end.y < start.y { -1. } else { 1. },
-        );
-        if square {
-            let side = (end.x - start.x).abs().max((end.y - start.y).abs());
-            end = start + sign * side;
-        }
-        end = self.snap_point(end, [true, true], square.then_some(sign));
-        let rect = drag_rect(local(start), local(end));
-        // Size clamping can reject a reference beyond the supported dimensions.
-        let endpoint = point(
-            if end.x < start.x {
-                rect.x
-            } else {
-                rect.x + rect.width
-            },
-            if end.y < start.y {
-                rect.y
-            } else {
-                rect.y + rect.height
-            },
-        );
-        self.point_guides(endpoint, [true, true]);
-        self.extend_snap_guides(rect);
-        rect
+        self.snapping
+            .snap_box_rect(self.view.zoom, local(start), local(end), square)
     }
 
     pub(in crate::editor) fn resize_with_snapping(
@@ -71,13 +43,7 @@ impl Workspace {
         drag: Drag,
         delta: Point<f32>,
     ) -> Rect {
-        let (rect, guides) = drag.apply(local(delta), self.view.zoom, |end, axes, direction| {
-            local(self.snap_point(ui(end), axes, direction.map(ui)))
-        });
-        if let Some(guides) = guides {
-            self.point_guides(ui(guides.endpoint), guides.axes);
-            self.extend_snap_guides(guides.bounds);
-        }
-        rect
+        self.snapping
+            .resize_bounds_with_snapping(self.view.zoom, drag, local(delta))
     }
 }

@@ -1,5 +1,4 @@
-use super::super::measurement::{Dimension, interval};
-use super::*;
+use super::{Dimension, Rect, interval};
 
 pub(super) struct Match {
     pub correction: f32,
