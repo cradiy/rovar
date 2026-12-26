@@ -113,7 +113,7 @@ impl State {
                 }
                 if let Some(text) = this.selected_text_mut() {
                     text.editor.update(cx, |editor, cx| {
-                        editor.apply_style(StyleChange::Family(event.0.clone()), cx)
+                        editor.apply_style(StyleChange::Family(event.0.clone().into()), cx)
                     });
                     cx.notify();
                 }

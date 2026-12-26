@@ -1,4 +1,5 @@
 use super::*;
+use crate::scene::shape::ShapeExt;
 use crate::scene::shape::{Shape, ShapeKind};
 
 fn shape(id: usize) -> Shape {

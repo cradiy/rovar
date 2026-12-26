@@ -39,7 +39,11 @@ impl Workspace {
                     shape.fill_enabled = false;
                     shape.stroke.enabled = true;
                     shape.stroke.width = 2.;
-                    shape.set_path(&[point(rect.x, rect.y), point(rect.x + width, rect.y)]);
+                    shape.set_path(
+                        [point(rect.x, rect.y), point(rect.x + width, rect.y)]
+                            .into_iter()
+                            .map(crate::scene::bezier::local),
+                    );
                 }
                 if kind.is_path() || kind.is_polygon() {
                     shape.stroke.align = crate::scene::shape::StrokeAlign::Center;

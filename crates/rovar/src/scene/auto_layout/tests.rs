@@ -1,4 +1,5 @@
 use super::*;
+use crate::scene::shape::ShapeExt;
 mod grid;
 use crate::{
     scene::artboard::{Artboard, Rect},
@@ -445,9 +446,9 @@ fn hug_text_resizes_its_container_and_wraps_at_fixed_width(cx: &mut gpui::TestAp
     resolve(&mut page, &system).unwrap();
     let short = page.boards[0].rect.width;
     for align in [
-        gpui::TextAlign::Center,
-        gpui::TextAlign::Right,
-        gpui::TextAlign::Left,
+        rovar_core::text::TextAlign::Center,
+        rovar_core::text::TextAlign::Right,
+        rovar_core::text::TextAlign::Left,
     ] {
         page.texts[0].styles.apply(
             0..5,

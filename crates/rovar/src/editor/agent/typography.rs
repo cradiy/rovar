@@ -98,9 +98,9 @@ fn changes(page: &Page, style: &dto::Style) -> Result<Vec<StyleChange>> {
     }
     if let Some(v) = style.text_align {
         result.push(StyleChange::Align(match v {
-            dto::Align::Left => gpui::TextAlign::Left,
-            dto::Align::Center => gpui::TextAlign::Center,
-            dto::Align::Right => gpui::TextAlign::Right,
+            dto::Align::Left => rovar_core::text::TextAlign::Left,
+            dto::Align::Center => rovar_core::text::TextAlign::Center,
+            dto::Align::Right => rovar_core::text::TextAlign::Right,
         }));
     }
     if let Some(v) = style.vertical_align {

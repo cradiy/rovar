@@ -23,10 +23,10 @@ fn unicode_range_edits_preserve_other_styles_expand_paragraphs_and_undo(cx: &mut
         assert_eq!(text.styles.at(6).fill_mode,FillMode::Linear);
         assert_eq!(text.styles.at(0).weight,400.);
         assert_eq!(text.styles.at(0).line_height,2.);
-        assert_eq!(text.styles.at(0).align,gpui::TextAlign::Center);
+        assert_eq!(text.styles.at(0).align,rovar_core::text::TextAlign::Center);
         let second=text.content.find('第').unwrap();
         assert_eq!(text.styles.at(second).line_height,1.5);
-        assert_eq!(text.styles.at(second).align,gpui::TextAlign::Left);
+        assert_eq!(text.styles.at(second).align,rovar_core::text::TextAlign::Left);
         assert_eq!(edited["nodes"][0]["text"]["length"],12);
         assert!(edited["nodes"][0]["text"]["runs"].as_array().unwrap().iter().any(|r|r["start"]==6 && r["end"]==8 && r["style"]["font_weight"]==700.));
         let unchanged=apply(w,json!([{"op":"update","id":uid,"properties":{"content":text.content}}]));

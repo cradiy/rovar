@@ -1,6 +1,6 @@
 use gpui::{App, Global, SharedString};
 
-pub(crate) const SYSTEM: &str = ".SystemUIFont";
+pub(crate) use rovar_core::text::SYSTEM_FONT as SYSTEM;
 
 struct UiFont(SharedString);
 impl Global for UiFont {}

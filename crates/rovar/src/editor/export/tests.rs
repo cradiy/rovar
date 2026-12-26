@@ -230,7 +230,7 @@ fn exported_text_keeps_wrapping_rich_styles_and_alignment(cx: &mut TestAppContex
             let style = TextStyle {
                 family: "DejaVu Sans".into(),
                 size: 20.,
-                align: gpui::TextAlign::Right,
+                align: rovar_core::text::TextAlign::Right,
                 ..Default::default()
             };
             let red = TextStyle {

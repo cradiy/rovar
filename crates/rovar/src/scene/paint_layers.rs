@@ -90,10 +90,6 @@ impl FillPaint for Fill {
     }
 }
 
-pub fn enabled() -> bool {
-    true
-}
-pub use rovar_core::paint::opacity;
 pub fn point_opacity(
     mut gradient: super::point_gradient::PointGradient,
     opacity: f32,

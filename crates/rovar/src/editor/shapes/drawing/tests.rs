@@ -52,8 +52,14 @@ fn line_draw_endpoint_crossing_and_properties_use_board_coordinates_and_one_step
     window
         .update(&mut visual.cx, |this, _, _| {
             assert_eq!(this.shapes[0].kind, ShapeKind::Line);
-            assert_eq!(this.shapes[0].path_point(0), point(20., 40.));
-            assert_eq!(this.shapes[0].path_point(1), point(220., 40.));
+            assert_eq!(
+                this.shapes[0].path_point(0),
+                rovar_core::geometry::point(20., 40.)
+            );
+            assert_eq!(
+                this.shapes[0].path_point(1),
+                rovar_core::geometry::point(220., 40.)
+            );
             assert_eq!(this.shapes[0].rect.height, 0.);
             assert!(this.inspector.stroke_editing);
             assert_eq!(this.history.borrow().undo_len(), 2);
@@ -67,8 +73,14 @@ fn line_draw_endpoint_crossing_and_properties_use_board_coordinates_and_one_step
     drag(&mut visual, handle, crossed, false);
     window
         .update(&mut visual.cx, |this, _, _| {
-            assert_eq!(this.shapes[0].path_point(0), point(20., 40.));
-            assert_eq!(this.shapes[0].path_point(1), point(-80., 80.));
+            assert_eq!(
+                this.shapes[0].path_point(0),
+                rovar_core::geometry::point(20., 40.)
+            );
+            assert_eq!(
+                this.shapes[0].path_point(1),
+                rovar_core::geometry::point(-80., 80.)
+            );
             assert_eq!(this.history.borrow().undo_len(), 3);
         })
         .unwrap();
@@ -89,7 +101,10 @@ fn line_draw_endpoint_crossing_and_properties_use_board_coordinates_and_one_step
     draw(&mut visual);
     window
         .update(&mut visual.cx, |this, _, _| {
-            assert_eq!(this.shapes[0].path_point(1), point(-120., 80.))
+            assert_eq!(
+                this.shapes[0].path_point(1),
+                rovar_core::geometry::point(-120., 80.)
+            )
         })
         .unwrap();
     click(&mut visual, "fill-linear");
@@ -110,7 +125,10 @@ fn line_draw_endpoint_crossing_and_properties_use_board_coordinates_and_one_step
     window
         .update(&mut visual.cx, |this, _, _| {
             assert_eq!(this.shapes[1].rect.width, 0.);
-            assert_eq!(this.shapes[1].path_point(1), point(20., 200.));
+            assert_eq!(
+                this.shapes[1].path_point(1),
+                rovar_core::geometry::point(20., 200.)
+            );
         })
         .unwrap();
     visual.simulate_keystrokes("secondary-z");
@@ -185,7 +203,7 @@ fn pen_keeps_bends_and_moves_from_bounding_box_with_shared_geometry(cx: &mut Tes
             let shape = &this.shapes[0];
             assert_eq!(shape.kind, ShapeKind::Pen);
             assert_eq!(shape.points.0.len(), 3);
-            assert_eq!(shape.path_point(1), point(180., 180.));
+            assert_eq!(shape.path_point(1), rovar_core::geometry::point(180., 180.));
             assert_eq!(this.history.borrow().undo_len(), 2);
             (
                 shape.points.0.clone(),
@@ -209,7 +227,10 @@ fn pen_keeps_bends_and_moves_from_bounding_box_with_shared_geometry(cx: &mut Tes
             assert!(Arc::ptr_eq(&points, &this.shapes[0].points.0));
             assert!(Rc::ptr_eq(&geometry, &this.shape_paths.borrow()[&2]));
             assert_eq!(this.shapes[0].stroke.width, 3.);
-            assert_eq!(this.shapes[0].path_point(0), point(100., 90.));
+            assert_eq!(
+                this.shapes[0].path_point(0),
+                rovar_core::geometry::point(100., 90.)
+            );
         })
         .unwrap();
     visual.simulate_keystrokes("secondary-z");

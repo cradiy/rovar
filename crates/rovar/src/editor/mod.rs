@@ -50,7 +50,7 @@ pub(crate) use pages::PageViews;
 use crate::scene::artboard::{Artboard, FillMode, Handle, Rect, Viewport};
 use crate::scene::history::{Change, Group, SharedHistory};
 use crate::scene::property::{Property, TextProperty};
-use crate::scene::shape::{Shape, ShapeKind};
+use crate::scene::shape::{Shape, ShapeExt, ShapeKind};
 use crate::scene::text::{StyleChange, TextBox, TextEditor};
 use crate::ui::{ACCENT, BORDER, MUTED, PANEL, TEXT, WORKSPACE, font_picker, icon};
 #[cfg(test)]

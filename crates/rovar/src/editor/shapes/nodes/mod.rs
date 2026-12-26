@@ -64,7 +64,7 @@ impl Workspace {
         let node_before = self.selected_node;
         let pivot = crate::scene::rotation::center(before.rect);
         self.shapes[index].apply_vector_nodes(&nodes, closed);
-        self.shapes[index].preserve_rotation_pivot(pivot);
+        self.shapes[index].preserve_rotation_pivot(crate::scene::bezier::local(pivot));
         self.selected_node = selected.map(|i| (before.id, i));
         if self.shapes[index] != before {
             self.seal_text_edits(cx);

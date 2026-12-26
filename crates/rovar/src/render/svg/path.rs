@@ -14,7 +14,7 @@ pub(super) fn contour(shape: &Shape, offset: f32) -> String {
         if shape.kind == ShapeKind::Arrow && shape.points.0.len() >= 2 {
             let a = shape.path_point(0);
             let b = shape.path_point(1);
-            let [l, r] = crate::scene::shape::arrow_wings(a, b, shape.stroke.width);
+            let [l, r] = rovar_core::path::arrow_wings(a, b, shape.stroke.width);
             return format!(
                 "M {} {} L {} {} M {} {} L {} {} L {} {}",
                 a.x, a.y, b.x, b.y, l.x, l.y, b.x, b.y, r.x, r.y

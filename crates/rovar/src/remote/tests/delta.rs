@@ -1,5 +1,6 @@
 use super::*;
 use crate::document::{Document, Page};
+use crate::scene::shape::ShapeExt;
 use crate::scene::{
     artboard::Rect,
     shape::{Shape, ShapeKind},

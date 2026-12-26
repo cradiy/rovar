@@ -25,7 +25,7 @@ pub(crate) mod merge;
 mod storage;
 pub(crate) use storage::{cache_preview, load, read_id, save, save_as};
 
-pub(crate) type Text = rovar_core::document::Text<crate::scene::text::TextStyle>;
+pub(crate) use rovar_core::document::Text;
 
 pub(crate) use rovar_core::document::AssetUse;
 

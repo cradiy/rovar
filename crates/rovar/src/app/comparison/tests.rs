@@ -1,4 +1,5 @@
 use super::*;
+use crate::scene::shape::ShapeExt;
 use crate::{
     document::{Document, Loaded, Page},
     scene::artboard::Rect,

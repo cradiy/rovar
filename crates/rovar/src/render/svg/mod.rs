@@ -1,3 +1,4 @@
+use crate::scene::shape::ShapeExt;
 use crate::scene::text::TextFragment;
 use crate::{
     document::{AssetSource, Page},
@@ -217,7 +218,9 @@ impl Scene<'_> {
                         "<text x=\"{}\" y=\"{}\" font-family=\"{}\" font-size=\"{}\" font-weight=\"{}\" font-style=\"{}\" text-decoration=\"{}\" letter-spacing=\"{}\" {fill}>{}</text>",
                         rect.x + fragment.x,
                         rect.y + fragment.baseline,
-                        escape(&crate::platform::render_font_family(&style.family)),
+                        escape(&crate::platform::render_font_family(
+                            &style.family.clone().into()
+                        )),
                         style.size,
                         style.weight,
                         if style.italic { "italic" } else { "normal" },

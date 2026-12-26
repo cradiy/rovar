@@ -474,8 +474,8 @@ fn line_endpoint_snapping_keeps_shift_angle_and_freehand_is_not_magnetized(
     window
         .update(&mut visual.cx, |this, _, _| {
             let path = this.shapes.last().unwrap();
-            assert_eq!(path.path_point(0), point(103., 103.));
-            assert_eq!(path.path_point(1), point(197., 197.));
+            assert_eq!(path.path_point(0), rovar_core::geometry::point(103., 103.));
+            assert_eq!(path.path_point(1), rovar_core::geometry::point(197., 197.));
         })
         .unwrap();
 }

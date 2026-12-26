@@ -286,7 +286,7 @@ impl Workspace {
         }
         if let Some(shape) = self.shapes.iter_mut().find(|s| s.id == id) {
             shape.apply_vector_nodes(&nodes, before.editable_closed());
-            shape.preserve_rotation_pivot(pivot);
+            shape.preserve_rotation_pivot(crate::scene::bezier::local(pivot));
         }
         self.sync_fields(cx);
     }

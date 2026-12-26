@@ -19,7 +19,7 @@ fn wrapping_alignment_spacing_and_zoom_share_the_caret_hit_test_layout(cx: &mut 
             let width = left.caret_bounds(content.len()).left() - bounds.left();
             style.apply(
                 0..content.len(),
-                &StyleChange::Align(gpui::TextAlign::Center),
+                &StyleChange::Align(rovar_core::text::TextAlign::Center),
                 true,
             );
             style.apply(0..content.len(), &StyleChange::Spacing(5.), true);
@@ -270,10 +270,10 @@ fn mixed_sizes_wrap_and_align_to_one_baseline_and_paragraph_styles_do_not_leak(
                 text.move_cursor(6, true);
                 text.apply_style(StyleChange::Size(64.), cx);
                 text.apply_style(StyleChange::LineHeight(2.), cx);
-                text.apply_style(StyleChange::Align(gpui::TextAlign::Right), cx);
+                text.apply_style(StyleChange::Align(rovar_core::text::TextAlign::Right), cx);
                 assert_eq!(text.styles.at(0).line_height, 2.);
                 assert_eq!(text.styles.at(7).line_height, 1.5);
-                assert_eq!(text.styles.at(7).align, gpui::TextAlign::Left);
+                assert_eq!(text.styles.at(7).align, rovar_core::text::TextAlign::Left);
                 let bounds =
                     gpui::Bounds::new(gpui::point(px(0.), px(0.)), size(px(400.), px(30.)));
                 let layout = TextLayout::new(&text.content, &text.styles, 1., bounds, window);

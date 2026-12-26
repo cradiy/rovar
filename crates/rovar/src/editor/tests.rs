@@ -934,7 +934,7 @@ fn text_creation_typing_properties_and_escape_preserve_the_artboard(cx: &mut Tes
             assert_eq!(this.texts[0].editor.read(cx).effective_style().size, 48.);
             assert_eq!(
                 this.texts[0].editor.read(cx).effective_style().align,
-                gpui::TextAlign::Center
+                rovar_core::text::TextAlign::Center
             );
             assert_eq!(this.texts[0].editor.read(cx).content, "hello world\n");
             assert_eq!(this.boards[0].rect.height, 480.);

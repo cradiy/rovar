@@ -5,7 +5,7 @@ use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 
 #[derive(Clone, PartialEq, Serialize, Deserialize)]
-pub struct Text<S> {
+pub struct Text {
     #[serde(default, skip_serializing_if = "uuid::Uuid::is_nil")]
     pub uid: uuid::Uuid,
     pub id: usize,
@@ -13,7 +13,7 @@ pub struct Text<S> {
     pub rect: Rect,
     pub layer: LayerState,
     pub content: String,
-    pub styles: StyledText<S>,
+    pub styles: StyledText,
 }
 
 #[derive(Clone, PartialEq, Serialize, Deserialize)]

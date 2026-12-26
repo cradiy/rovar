@@ -251,7 +251,7 @@ impl Workspace {
             };
             self.inspector
                 .font_picker
-                .update(cx, |picker, cx| picker.set_selected(family, cx));
+                .update(cx, |picker, cx| picker.set_selected(family.into(), cx));
             self.sync_picker(color, cx);
         } else if let Some(shape) = self.paint_shape() {
             let color =
@@ -290,7 +290,7 @@ impl Workspace {
             }
             self.inspector
                 .font_picker
-                .update(cx, |picker, cx| picker.set_selected(family, cx));
+                .update(cx, |picker, cx| picker.set_selected(family.into(), cx));
             self.sync_picker(color, cx);
         }
     }

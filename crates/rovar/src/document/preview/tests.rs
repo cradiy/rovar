@@ -88,9 +88,11 @@ fn thumbnail_preserves_rich_text_alignment_wrapping_and_clipped_overflow(
     };
     let initial = green_bounds(&render(&doc, &[], &text_system).unwrap());
     let len = doc.texts[0].content.len();
-    doc.texts[0]
-        .styles
-        .apply(0..len, &StyleChange::Align(gpui::TextAlign::Right), true);
+    doc.texts[0].styles.apply(
+        0..len,
+        &StyleChange::Align(rovar_core::text::TextAlign::Right),
+        true,
+    );
     let right = green_bounds(&render(&doc, &[], &text_system).unwrap());
     assert!(
         right.0 > initial.0 + 20,

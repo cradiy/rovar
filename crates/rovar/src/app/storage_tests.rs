@@ -1,4 +1,5 @@
 use super::*;
+use crate::scene::shape::ShapeExt;
 use gpui::{TestAppContext, VisualTestContext, size};
 
 #[test]

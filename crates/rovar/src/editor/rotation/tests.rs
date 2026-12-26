@@ -291,7 +291,11 @@ fn rotated_line_endpoint_keeps_other_endpoint_and_undo_exact(cx: &mut TestAppCon
     let before = window
         .update(cx, |this, _, cx| {
             this.shapes[0].kind = ShapeKind::Line;
-            this.shapes[0].set_path(&[point(0., 0.), point(200., 100.)]);
+            this.shapes[0].set_path(
+                [point(0., 0.), point(200., 100.)]
+                    .into_iter()
+                    .map(crate::scene::bezier::local),
+            );
             this.shapes[0].layer.rotation = 30.;
             this.sync_fields(cx);
             this.shapes[0].clone()
@@ -308,12 +312,12 @@ fn rotated_line_endpoint_keeps_other_endpoint_and_undo_exact(cx: &mut TestAppCon
     window
         .update(&mut visual.cx, |this, _, _| {
             near_point(
-                this.shapes[0].display_path_point(0),
-                before.display_path_point(0),
+                crate::scene::bezier::ui(this.shapes[0].display_path_point(0)),
+                crate::scene::bezier::ui(before.display_path_point(0)),
             );
             near_point(
-                this.shapes[0].display_path_point(1),
-                before.display_path_point(1) + point(50., -30.),
+                crate::scene::bezier::ui(this.shapes[0].display_path_point(1)),
+                crate::scene::bezier::ui(before.display_path_point(1)) + point(50., -30.),
             );
             near(this.shapes[0].layer.rotation, 30.);
         })

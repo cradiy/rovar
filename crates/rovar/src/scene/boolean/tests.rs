@@ -1,5 +1,6 @@
 use super::*;
 use crate::scene::layer::LayerGroup;
+use crate::scene::shape::ShapeExt;
 
 pub(crate) fn rect(x: f32, y: f32, width: f32, height: f32) -> Rect {
     Rect {

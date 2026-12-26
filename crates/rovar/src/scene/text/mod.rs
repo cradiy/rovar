@@ -29,66 +29,7 @@ pub struct TextBox {
 
 pub(crate) use rovar_core::text::VerticalAlign;
 
-#[derive(Clone, PartialEq, serde::Serialize, serde::Deserialize)]
-pub struct TextStyle {
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub color_style: Option<String>,
-    pub family: SharedString,
-    pub weight: f32,
-    #[serde(default)]
-    pub italic: bool,
-    #[serde(default)]
-    pub underline: bool,
-    #[serde(default)]
-    pub strikethrough: bool,
-    pub size: f32,
-    pub line_height: f32,
-    pub spacing: f32,
-    pub color: Rgba,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub background: Option<Rgba>,
-    pub align: TextAlign,
-    pub vertical_align: VerticalAlign,
-    pub fill_mode: FillMode,
-    pub gradient: LinearGradient,
-}
-
-impl Default for TextStyle {
-    fn default() -> Self {
-        let mut gradient = LinearGradient::default();
-        gradient.stop_mut(0).unwrap().color = rovar_core::paint::rgb(0x20232b);
-        Self {
-            family: crate::ui::font::SYSTEM.into(),
-            color_style: None,
-            weight: 400.,
-            italic: false,
-            underline: false,
-            strikethrough: false,
-            size: 24.,
-            line_height: 1.5,
-            spacing: 0.,
-            color: rovar_core::paint::rgb(0x20232b),
-            background: None,
-            align: TextAlign::Left,
-            vertical_align: VerticalAlign::Baseline,
-            fill_mode: FillMode::Solid,
-            gradient,
-        }
-    }
-}
-impl TextStyle {
-    pub fn editable_color(&self, stop: usize) -> Rgba {
-        if self.fill_mode == FillMode::Linear {
-            self.gradient
-                .stop(stop)
-                .unwrap_or(&self.gradient.stops()[0])
-                .color
-        } else {
-            self.color
-        }
-    }
-}
-
+pub use rovar_core::text::TextStyle;
 #[derive(Clone, PartialEq)]
 pub(crate) struct Snapshot {
     content: String,

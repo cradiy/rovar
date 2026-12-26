@@ -332,7 +332,7 @@ mod tests {
     use super::GeometryKey;
     use crate::{
         scene::artboard::Rect,
-        scene::shape::{Shape, ShapeKind, StrokeAlign},
+        scene::shape::{Shape, ShapeExt, ShapeKind, StrokeAlign},
     };
     use gpui::{Path, Pixels};
 
@@ -459,7 +459,7 @@ mod tests {
         let points: Vec<_> = (0..4096)
             .map(|i| gpui::point(i as f32 * 2., if i % 2 == 0 { 0. } else { 10. }))
             .collect();
-        shape.set_path(&points);
+        shape.set_path(points.into_iter().map(crate::scene::bezier::local));
         shape.stroke.enabled = true;
         shape.stroke.width = 50_000.;
         let geometry = GeometryKey::new(&shape, 4.).build();

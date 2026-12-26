@@ -148,7 +148,7 @@ pub(super) fn apply_shape_field(
             return false;
         }
         let end = usize::from(matches!(property, EndX | EndY));
-        let pivot = crate::scene::rotation::center(shape.rect);
+        let pivot = rovar_core::geometry::center(shape.rect);
         let mut p = shape.display_path_point(end);
         if matches!(property, StartX | EndX) {
             p.x = value;
@@ -157,7 +157,7 @@ pub(super) fn apply_shape_field(
         }
         shape.set_endpoint(
             end,
-            crate::scene::rotation::around(p, pivot, -shape.layer.rotation),
+            rovar_core::geometry::around(p, pivot, -shape.layer.rotation),
         );
         shape.preserve_rotation_pivot(pivot);
         return true;

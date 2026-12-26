@@ -2,37 +2,19 @@ use super::paint::{PaintBackground, PointPaint};
 use super::paint_layers::FillPaint;
 use crate::scene::image_fill::ImagePaint;
 use gpui::{Background, Div, Point, checkerboard, div, point, prelude::*, px, rgb};
-use rovar_core::paint::Rgba;
+
 pub use rovar_core::paint::{FillMode, LinearGradient, default_seam_width};
 
 pub use rovar_core::geometry::{MAX_SIZE, MIN_SIZE, Rect};
 
-#[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
-pub struct Artboard {
-    #[serde(default, skip_serializing_if = "uuid::Uuid::is_nil")]
-    pub uid: uuid::Uuid,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub color_style: Option<String>,
-    pub id: usize,
-    pub layer: crate::scene::layer::LayerState,
-    pub name: String,
-    pub rect: Rect,
-    pub color: Rgba,
-    pub fill_mode: FillMode,
-    pub gradient: LinearGradient,
-    pub image_fill: crate::scene::image_fill::ImageFill,
-    #[serde(default = "super::paint_layers::enabled")]
-    pub fill_enabled: bool,
-    #[serde(default = "super::paint_layers::opacity")]
-    pub fill_opacity: f32,
-    #[serde(default)]
-    pub fill_hidden: bool,
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub fill_layers: Vec<super::paint_layers::Fill>,
+pub type Artboard = rovar_core::shape::Artboard<std::sync::Arc<crate::asset::FileAsset>>;
+pub(crate) trait ArtboardPaint {
+    fn background(&self) -> Background;
+    /// Child content must stay unclipped while editing.
+    fn surface(&self, zoom: f32) -> Div;
 }
-
-impl Artboard {
-    pub fn background(&self) -> Background {
+impl ArtboardPaint for Artboard {
+    fn background(&self) -> Background {
         if !self.fill_enabled || self.fill_hidden {
             return gpui::rgba(0).into();
         }
@@ -44,30 +26,7 @@ impl Artboard {
         background.opacity(self.fill_opacity)
     }
 
-    pub fn editable_color(&self, stop: usize) -> Rgba {
-        if let FillMode::Points(g) = self.fill_mode {
-            return g.points[stop.min(3)].color;
-        }
-        if self.fill_mode == FillMode::Linear {
-            self.gradient
-                .stop(stop)
-                .unwrap_or(&self.gradient.stops()[0])
-                .color
-        } else {
-            self.color
-        }
-    }
-
-    pub fn editable_color_mut(&mut self, stop: usize) -> Option<&mut Rgba> {
-        match &mut self.fill_mode {
-            FillMode::Points(g) => g.points.get_mut(stop).map(|p| &mut p.color),
-            FillMode::Linear => self.gradient.stop_mut(stop).map(|s| &mut s.color),
-            _ => Some(&mut self.color),
-        }
-    }
-    /// Only the background is painted here. Future child content must not be
-    /// clipped by the artboard during editing.
-    pub fn surface(&self, zoom: f32) -> Div {
+    fn surface(&self, zoom: f32) -> Div {
         div()
             .relative()
             .w(px(self.rect.width * zoom))

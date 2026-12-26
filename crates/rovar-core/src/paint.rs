@@ -566,3 +566,7 @@ impl<A> Fill<A> {
         Ok(())
     }
 }
+
+pub fn enabled() -> bool {
+    true
+}

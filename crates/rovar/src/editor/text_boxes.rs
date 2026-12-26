@@ -3,7 +3,8 @@ use super::*;
 use crate::i18n::t;
 use crate::scene::text::{TextFormat, VerticalAlign};
 use crate::ui::theme::Color;
-use gpui::{CursorStyle, TextAlign};
+use gpui::CursorStyle;
+use rovar_core::text::TextAlign;
 
 impl Workspace {
     fn text_format_controls(&self, cx: &mut Context<Self>) -> Div {

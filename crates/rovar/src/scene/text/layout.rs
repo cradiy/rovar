@@ -38,7 +38,7 @@ fn shape(
     zoom: f32,
     text_system: &gpui::WindowTextSystem,
 ) -> ShapedLine {
-    let mut font = gpui::font(crate::platform::font_family(&style.family));
+    let mut font = gpui::font(crate::platform::font_family(&style.family.clone().into()));
     font.weight = FontWeight(style.weight);
     if style.italic {
         font.style = FontStyle::Italic;
@@ -292,8 +292,8 @@ impl TextLayout {
                 let slack = (bounds.size.width - x).max(px(0.));
                 let left = bounds.left()
                     + match paragraph_style.align {
-                        TextAlign::Center => slack / 2.,
-                        TextAlign::Right => slack,
+                        rovar_core::text::TextAlign::Center => slack / 2.,
+                        rovar_core::text::TextAlign::Right => slack,
                         _ => px(0.),
                     };
                 // Align within this row's font metric band, excluding its leading.
@@ -613,9 +613,9 @@ mod tests {
                 styles.apply(range.clone(), &StyleChange::Gradient(gradient), false);
                 styles.apply(7..10, &StyleChange::Weight(700.), false);
                 for align in [
-                    gpui::TextAlign::Left,
-                    gpui::TextAlign::Center,
-                    gpui::TextAlign::Right,
+                    rovar_core::text::TextAlign::Left,
+                    rovar_core::text::TextAlign::Center,
+                    rovar_core::text::TextAlign::Right,
                 ] {
                     styles.apply(0..content.len(), &StyleChange::Align(align), true);
                     for zoom in [0.5, 2.] {
@@ -661,7 +661,7 @@ mod tests {
                 }
                 styles.apply(
                     0..content.len(),
-                    &StyleChange::Align(gpui::TextAlign::Left),
+                    &StyleChange::Align(rovar_core::text::TextAlign::Left),
                     true,
                 );
                 let bounds = Bounds::new(point(px(0.), px(0.)), size(px(55.), px(200.)));
@@ -701,7 +701,10 @@ mod tests {
                     for content in ["", "你好\n\na", "你好你好你好你好"] {
                         let mut styles = StyledText::default();
                         styles.replace(0..0, content.len());
-                        for alignment in [gpui::TextAlign::Left, gpui::TextAlign::Right] {
+                        for alignment in [
+                            rovar_core::text::TextAlign::Left,
+                            rovar_core::text::TextAlign::Right,
+                        ] {
                             styles.apply(0..content.len(), &StyleChange::Align(alignment), true);
                             let bounds = Bounds::new(
                                 point(px(40.5), px(30.25)),
@@ -720,7 +723,7 @@ mod tests {
                                 }
                             }
                             let first = layout.caret_bounds(0);
-                            if alignment == gpui::TextAlign::Left {
+                            if alignment == rovar_core::text::TextAlign::Left {
                                 assert_eq!(first.left(), bounds.left());
                             }
                             assert_eq!(layout.index(first.origin), 0);

@@ -1,3 +1,4 @@
+use crate::scene::shape::ShapeExt;
 use crate::{
     agent::protocol::{self as p, Error, Result},
     document::{Page, Text},

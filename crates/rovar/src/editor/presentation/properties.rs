@@ -295,9 +295,9 @@ impl Workspace {
         if let Property::TextAlign(align) = property {
             return Some(el.child(self.text_alignment_control(
                 Some(match align {
-                    Align::Left => gpui::TextAlign::Left,
-                    Align::Center => gpui::TextAlign::Center,
-                    Align::Right => gpui::TextAlign::Right,
+                    Align::Left => rovar_core::text::TextAlign::Left,
+                    Align::Center => rovar_core::text::TextAlign::Center,
+                    Align::Right => rovar_core::text::TextAlign::Right,
                 }),
                 cx,
             )));

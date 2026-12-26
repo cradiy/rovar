@@ -73,10 +73,11 @@ fn arrow_draws_endpoints_in_both_directions_and_converts_its_head(cx: &mut TestA
             assert_eq!(this.selected_shape().unwrap().display_path_point(1).x, -40.);
             this.replay_history(false, window, cx);
             let id = this.selected_shape.unwrap();
-            this.shapes
-                .last_mut()
-                .unwrap()
-                .set_path(&[point(0., 0.), point(0., 120.)]);
+            this.shapes.last_mut().unwrap().set_path(
+                [point(0., 0.), point(0., 120.)]
+                    .into_iter()
+                    .map(crate::scene::bezier::local),
+            );
             this.enter_vector_edit(id, window, cx);
             let original = this.selected_shape().unwrap().clone();
             let handles = this.vector_handle_shape(&original);

@@ -1,4 +1,6 @@
+mod style;
 use std::ops::Range;
+pub use style::{SYSTEM_FONT, StyleChange, TextAlign, TextStyle};
 use unicode_segmentation::UnicodeSegmentation;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
@@ -50,44 +52,41 @@ pub fn next(content: &str, cursor: usize) -> usize {
         .map_or(cursor, |g| cursor + g.len())
 }
 
-pub trait StyleChange<S> {
-    fn apply(&self, style: &mut S);
-}
 #[derive(Clone, PartialEq, serde::Serialize, serde::Deserialize)]
-pub struct StyleRun<S> {
+pub struct StyleRun {
     pub range: Range<usize>,
-    pub style: S,
+    pub style: TextStyle,
 }
 
 /// Non-overlapping UTF-8 ranges covering every byte of the document.
 #[derive(Clone, Default, PartialEq, serde::Serialize, serde::Deserialize)]
-pub struct StyledText<S> {
-    pub default: S,
-    pub runs: Vec<StyleRun<S>>,
+pub struct StyledText {
+    pub default: TextStyle,
+    pub runs: Vec<StyleRun>,
 }
 
-impl<S: Clone + PartialEq> StyledText<S> {
-    pub fn at(&self, offset: usize) -> &S {
+impl StyledText {
+    pub fn at(&self, offset: usize) -> &TextStyle {
         let index = self.runs.partition_point(|run| run.range.end <= offset);
         self.runs
             .get(index)
             .or_else(|| self.runs.last())
             .map_or(&self.default, |run| &run.style)
     }
-    pub fn runs_in(&self, range: Range<usize>) -> &[StyleRun<S>] {
+    pub fn runs_in(&self, range: Range<usize>) -> &[StyleRun] {
         let start = self
             .runs
             .partition_point(|run| run.range.end <= range.start);
         let end = self.runs.partition_point(|run| run.range.start < range.end);
         &self.runs[start..end.max(start)]
     }
-    pub fn in_range(&self, range: Range<usize>) -> impl Iterator<Item = &S> {
+    pub fn in_range(&self, range: Range<usize>) -> impl Iterator<Item = &TextStyle> {
         let runs = self.runs_in(range);
         runs.iter()
             .map(|run| &run.style)
             .chain(runs.is_empty().then_some(&self.default))
     }
-    pub fn apply(&mut self, range: Range<usize>, change: &impl StyleChange<S>, whole: bool) {
+    pub fn apply(&mut self, range: Range<usize>, change: &StyleChange, whole: bool) {
         if whole {
             change.apply(&mut self.default);
         }
@@ -159,7 +158,7 @@ impl<S: Clone + PartialEq> StyledText<S> {
         self.normalize();
     }
     fn normalize(&mut self) {
-        let mut normalized: Vec<StyleRun<S>> = Vec::new();
+        let mut normalized: Vec<StyleRun> = Vec::new();
         for run in self.runs.drain(..) {
             if run.range.is_empty() {
                 continue;

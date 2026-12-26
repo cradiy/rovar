@@ -1,4 +1,5 @@
 use super::*;
+use crate::scene::shape::ShapeExt;
 use crate::{scene::artboard::FillMode, scene::shape::ShapeKind};
 
 #[gpui::test]

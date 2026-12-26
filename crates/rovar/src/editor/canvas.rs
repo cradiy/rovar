@@ -1,5 +1,6 @@
 use super::*;
 use crate::i18n::t;
+use crate::scene::artboard::ArtboardPaint;
 use crate::scene::paint_layers::FillPaint;
 use crate::ui::theme::Color;
 use gpui::{CursorStyle, DispatchPhase, HitboxBehavior, MouseMoveEvent, MouseUpEvent, canvas};

@@ -71,7 +71,7 @@ impl Workspace {
                 shape.stroke = previous.stroke.clone();
                 shape.stroke.enabled = true;
             }
-            shape.set_path(&[p, p]);
+            shape.set_path([p, p].into_iter().map(crate::scene::bezier::local));
         }
         if kind.is_polygon() {
             shape.stroke.align = StrokeAlign::Center;
@@ -89,7 +89,9 @@ impl Workspace {
             draft.shape.rect.x = p.x;
             draft.shape.rect.y = p.y;
             if kind.is_line() {
-                draft.shape.set_path(&[p, p]);
+                draft
+                    .shape
+                    .set_path([p, p].into_iter().map(crate::scene::bezier::local));
             }
         }
     }
@@ -134,7 +136,11 @@ impl Workspace {
             if moved {
                 p = self.snap_point(p + origin, [true, true], shift.then_some(p - start)) - origin;
             }
-            self.draft.as_mut().unwrap().shape.set_path(&[start, p]);
+            self.draft
+                .as_mut()
+                .unwrap()
+                .shape
+                .set_path([start, p].into_iter().map(crate::scene::bezier::local));
             return;
         }
         let draft = self.draft.as_mut().unwrap();
@@ -162,7 +168,13 @@ impl Workspace {
                 draft.points.push(last);
             }
         }
-        draft.shape.set_path(&draft.points);
+        draft.shape.set_path(
+            draft
+                .points
+                .iter()
+                .copied()
+                .map(crate::scene::bezier::local),
+        );
     }
     pub(in crate::editor) fn finish_drawing(
         &mut self,
@@ -190,7 +202,10 @@ impl Workspace {
         let length = if !shape.kind.is_path() {
             shape.rect.width.min(shape.rect.height)
         } else if shape.kind.is_line() {
-            distance(shape.path_point(0), shape.path_point(1))
+            distance(
+                crate::scene::bezier::ui(shape.path_point(0)),
+                crate::scene::bezier::ui(shape.path_point(1)),
+            )
         } else {
             draft.points.windows(2).map(|p| distance(p[0], p[1])).sum()
         };
@@ -233,7 +248,7 @@ impl Workspace {
             return;
         };
         let before = before.clone();
-        let anchor = before.display_path_point(1 - end);
+        let anchor = crate::scene::bezier::ui(before.display_path_point(1 - end));
         if shift {
             p = snap_line(anchor, p);
         }
@@ -249,8 +264,8 @@ impl Workspace {
             let pivot = crate::scene::rotation::center(before.rect);
             p = crate::scene::rotation::around(p, pivot, -before.layer.rotation);
             *shape = before;
-            shape.set_endpoint(end, p);
-            shape.preserve_rotation_pivot(pivot);
+            shape.set_endpoint(end, crate::scene::bezier::local(p));
+            shape.preserve_rotation_pivot(crate::scene::bezier::local(pivot));
         }
         self.sync_fields(cx);
     }

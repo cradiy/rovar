@@ -338,9 +338,9 @@ impl Property {
                 Self::LineHeight(v) => Some(StyleChange::LineHeight(*v)),
                 Self::LetterSpacing(v) => Some(StyleChange::Spacing(*v)),
                 Self::TextAlign(v) => Some(StyleChange::Align(match v {
-                    Align::Left => gpui::TextAlign::Left,
-                    Align::Center => gpui::TextAlign::Center,
-                    Align::Right => gpui::TextAlign::Right,
+                    Align::Left => rovar_core::text::TextAlign::Left,
+                    Align::Center => rovar_core::text::TextAlign::Center,
+                    Align::Right => rovar_core::text::TextAlign::Right,
                 })),
                 _ => None,
             };
@@ -462,8 +462,8 @@ pub(crate) fn defaults(page: &Page, id: usize) -> Vec<Property> {
             LineHeight(s.line_height),
             LetterSpacing(s.spacing),
             TextAlign(match s.align {
-                gpui::TextAlign::Center => Align::Center,
-                gpui::TextAlign::Right => Align::Right,
+                rovar_core::text::TextAlign::Center => Align::Center,
+                rovar_core::text::TextAlign::Right => Align::Right,
                 _ => Align::Left,
             }),
         ]);

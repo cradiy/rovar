@@ -1,4 +1,5 @@
 use super::*;
+use crate::scene::shape::ShapeExt;
 
 fn reconcile(remote: &Entity<Remote>, path: &Path, cx: &mut TestAppContext) {
     remote.update(cx, |r, cx| {
