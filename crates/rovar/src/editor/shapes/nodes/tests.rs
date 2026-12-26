@@ -1,12 +1,13 @@
 use super::*;
 use crate::editor::tests::{click, draw, open};
 use gpui::{TestAppContext, VisualTestContext, WindowHandle};
+use rovar_core::geometry::{Point as ModelPoint, point as model_point};
 use std::collections::BTreeSet;
 
-fn near(a: Point<f32>, b: Point<f32>) {
+fn near(a: ModelPoint, b: ModelPoint) {
     assert!((a - b).x.hypot((a - b).y) < 0.03, "{a:?} != {b:?}");
 }
-fn curve(a: Node, b: Node, t: f32) -> Point<f32> {
+fn curve(a: Node, b: Node, t: f32) -> ModelPoint {
     let u = 1. - t;
     a.anchor * (u * u * u)
         + a.outgoing * (3. * u * u * t)
@@ -19,11 +20,11 @@ fn displayed(shape: &Shape) -> Vec<Node> {
         .iter()
         .map(|n| {
             n.map(|p| {
-                crate::scene::rotation::around(
-                    p,
+                bezier::local(crate::scene::rotation::around(
+                    bezier::ui(p),
                     crate::scene::rotation::center(shape.rect),
                     shape.layer.rotation,
-                )
+                ))
             })
         })
         .collect()
@@ -45,13 +46,13 @@ fn fixture(cx: &mut TestAppContext) -> WindowHandle<Workspace> {
                     height: 1.,
                 },
             );
-            let mut a = Node::corner(point(0., 80.));
-            a.outgoing = point(60., -80.);
-            let mut b = Node::corner(point(140., 100.));
-            b.incoming = point(80., 200.);
-            b.outgoing = point(180., 0.);
-            let mut c = Node::corner(point(280., 60.));
-            c.incoming = point(240., 140.);
+            let mut a = Node::corner(model_point(0., 80.));
+            a.outgoing = model_point(60., -80.);
+            let mut b = Node::corner(model_point(140., 100.));
+            b.incoming = model_point(80., 200.);
+            b.outgoing = model_point(180., 0.);
+            let mut c = Node::corner(model_point(280., 60.));
+            c.incoming = model_point(240., 140.);
             shape.set_bezier(&[a, b, c], false);
             shape.layer.rotation = 25.;
             shape.stroke.enabled = true;
@@ -68,11 +69,11 @@ fn fixture(cx: &mut TestAppContext) -> WindowHandle<Workspace> {
 fn screen(
     window: WindowHandle<Workspace>,
     visual: &mut VisualTestContext,
-    p: Point<f32>,
+    p: ModelPoint,
 ) -> Point<Pixels> {
     window
         .update(&mut visual.cx, |this, _, _| {
-            this.bounds.get().origin + this.view.screen(p).map(px)
+            this.bounds.get().origin + this.view.screen(bezier::ui(p)).map(px)
         })
         .unwrap()
 }
@@ -148,7 +149,7 @@ fn double_click_subdivides_rotated_curve_without_changing_it_and_undo_restores_n
         .update(&mut visual.cx, |this, _, _| {
             let now = displayed(&this.shapes[0]);
             let old = displayed(&inserted);
-            near(now[1].anchor, old[1].anchor + point(10., 0.));
+            near(now[1].anchor, old[1].anchor + model_point(10., 0.));
             near(now[0].anchor, old[0].anchor);
         })
         .unwrap();

@@ -104,7 +104,7 @@ impl Workspace {
         let p = self.view.screen(
             self.parent_origin(shape.board)
                 + crate::scene::rotation::around(
-                    p,
+                    bezier::ui(p),
                     crate::scene::rotation::center(shape.rect),
                     shape.layer.rotation,
                 ),
@@ -198,7 +198,7 @@ impl Workspace {
                 .iter()
                 .map(|n| {
                     n.map(|p| {
-                        point(
+                        bezier::point(
                             (p.x - shape.rect.x) / shape.rect.width.max(1.),
                             (p.y - shape.rect.y) / shape.rect.height.max(1.),
                         )

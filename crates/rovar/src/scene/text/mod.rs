@@ -26,14 +26,7 @@ pub struct TextBox {
     pub _subscription: Subscription,
 }
 
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
-pub(crate) enum VerticalAlign {
-    #[default]
-    Baseline,
-    Top,
-    Center,
-    Bottom,
-}
+pub(crate) use rovar_core::text::VerticalAlign;
 
 #[derive(Clone, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct TextStyle {
@@ -428,16 +421,10 @@ impl TextEditor {
         self.marked = None;
     }
     fn previous(&self) -> usize {
-        self.content[..self.cursor]
-            .grapheme_indices(true)
-            .next_back()
-            .map_or(0, |(i, _)| i)
+        rovar_core::text::previous(&self.content, self.cursor)
     }
     fn next(&self) -> usize {
-        self.content[self.cursor..]
-            .graphemes(true)
-            .next()
-            .map_or(self.cursor, |g| self.cursor + g.len())
+        rovar_core::text::next(&self.content, self.cursor)
     }
     fn move_cursor(&mut self, offset: usize, extend: bool) {
         self.history.borrow_mut().break_group();
@@ -544,22 +531,7 @@ impl TextEditor {
     }
 }
 
-fn normalize_newlines(text: &str) -> String {
-    text.replace("\r\n", "\n").replace('\r', "\n")
-}
-fn from_utf16(text: &str, offset: usize) -> usize {
-    let mut units = 0;
-    for (index, ch) in text.char_indices() {
-        if units >= offset {
-            return index;
-        }
-        units += ch.len_utf16();
-    }
-    text.len()
-}
-fn to_utf16(text: &str, offset: usize) -> usize {
-    text[..offset].encode_utf16().count()
-}
+use rovar_core::text::{from_utf16, normalize_newlines, to_utf16};
 
 impl EntityInputHandler for TextEditor {
     fn text_for_range(

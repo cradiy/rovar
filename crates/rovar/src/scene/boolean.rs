@@ -152,7 +152,7 @@ pub(super) fn flatten(shape: &Shape) -> Vec<[f64; 2]> {
     let nodes = shape.editable_nodes();
     let center = super::rotation::center(shape.rect);
     let p = |p| {
-        let p = super::rotation::around(p, center, shape.layer.rotation);
+        let p = super::rotation::around(super::bezier::ui(p), center, shape.layer.rotation);
         kurbo::Point::new(p.x as f64, p.y as f64)
     };
     let mut path = kurbo::BezPath::new();

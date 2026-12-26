@@ -1,7 +1,7 @@
 use super::*;
 use crate::{
     scene::artboard::Artboard,
-    scene::text::{StyleChange, VerticalAlign},
+    scene::text::{StyleChange, VerticalAlign, styles::StyledText},
 };
 
 fn rect(x: f32, y: f32, width: f32, height: f32) -> Rect {

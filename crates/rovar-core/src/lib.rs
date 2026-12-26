@@ -1,6 +1,11 @@
+pub mod bezier;
 pub mod blend;
 pub mod document;
 pub mod geometry;
 pub mod history;
 pub mod layer;
+pub mod path;
+pub mod property;
 pub mod scene_index;
+pub mod shape;
+pub mod text;

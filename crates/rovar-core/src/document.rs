@@ -1,7 +1,20 @@
+use crate::{geometry::Rect, layer::LayerState, text::StyledText};
 use anyhow::{Context, Result, ensure};
 use rovar_format::Reader;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
+
+#[derive(Clone, PartialEq, Serialize, Deserialize)]
+pub struct Text<S> {
+    #[serde(default, skip_serializing_if = "uuid::Uuid::is_nil")]
+    pub uid: uuid::Uuid,
+    pub id: usize,
+    pub board: Option<usize>,
+    pub rect: Rect,
+    pub layer: LayerState,
+    pub content: String,
+    pub styles: StyledText<S>,
+}
 
 #[derive(Clone, PartialEq, Serialize, Deserialize)]
 pub struct AssetUse {

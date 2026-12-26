@@ -356,8 +356,8 @@ fn rich_text_paths_groups_and_external_edit_conflicts_round_trip(cx: &mut gpui::
     document.pages[0].hierarchy.order = vec![3, 2, 1];
     document.pages[0].next_id = 4;
     let nodes = [
-        crate::scene::bezier::Node::corner(gpui::point(12.3, 45.6)),
-        crate::scene::bezier::Node::corner(gpui::point(120., 94.)),
+        crate::scene::bezier::Node::corner(rovar_core::geometry::point(12.3, 45.6)),
+        crate::scene::bezier::Node::corner(rovar_core::geometry::point(120., 94.)),
     ];
     document.pages[0].shapes[0].kind = ShapeKind::Bezier;
     document.pages[0].shapes[0].set_bezier(&nodes, false);

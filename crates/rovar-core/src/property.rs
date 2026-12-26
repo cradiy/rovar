@@ -1,5 +1,5 @@
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum TextProperty {
+pub enum TextProperty {
     Family,
     Color,
     Opacity,
@@ -19,7 +19,7 @@ pub(crate) enum TextProperty {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum Corner {
+pub enum Corner {
     TopLeft,
     TopRight,
     BottomRight,
@@ -37,7 +37,7 @@ impl Corner {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum Property {
+pub enum Property {
     LayerOpacity,
     TextBackgroundColor,
     TextBackgroundOpacity,
@@ -74,7 +74,7 @@ pub(crate) enum Property {
 impl Property {
     /// Minimum, maximum, drag units per pixel, and drag quantization.
     pub fn numeric_limits(self) -> (f32, f32, f32, f32) {
-        use super::artboard::{MAX_SIZE, MIN_SIZE};
+        use super::geometry::{MAX_SIZE, MIN_SIZE};
         use Property::*;
         match self {
             X | Y | StartX | StartY | EndX | EndY | Rotation => (-1_000_000., 1_000_000., 1., 1.),
@@ -93,6 +93,12 @@ impl Property {
             Radius | Corner(_) | StrokeWidth | Gap | LineGap | Padding => (0., MAX_SIZE, 1., 1.),
             Name | Color | TextBackgroundColor => unreachable!("non-numeric property"),
         }
+    }
+
+    pub fn scrub(self, original: f32, delta: f32, shift: bool) -> f32 {
+        let (min, max, step, quantum) = self.numeric_limits();
+        let delta = (delta * step * if shift { 10. } else { 1. } / quantum).round() * quantum;
+        (original + delta).clamp(min, max)
     }
 
     pub fn accepts_number(self, value: f32) -> bool {

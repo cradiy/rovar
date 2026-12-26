@@ -1,6 +1,7 @@
 use super::*;
 use crate::editor::tests::{click, draw, open};
 use gpui::{TestAppContext, VisualTestContext, WindowHandle};
+use rovar_core::geometry::{Point as ModelPoint, point as model_point};
 
 fn fixture(cx: &mut TestAppContext, kind: ShapeKind, rotation: f32) -> WindowHandle<Workspace> {
     let window = open(cx);
@@ -51,16 +52,16 @@ fn displayed(shape: &Shape) -> Vec<bezier::Node> {
         .iter()
         .map(|n| {
             n.map(|p| {
-                crate::scene::rotation::around(
-                    p,
+                bezier::local(crate::scene::rotation::around(
+                    bezier::ui(p),
                     crate::scene::rotation::center(shape.rect),
                     shape.layer.rotation,
-                )
+                ))
             })
         })
         .collect()
 }
-fn near(a: Point<f32>, b: Point<f32>) {
+fn near(a: ModelPoint, b: ModelPoint) {
     assert!((a.x - b.x).hypot(a.y - b.y) < 0.03, "{a:?} != {b:?}");
 }
 
@@ -140,7 +141,7 @@ fn edge_hover_shows_fixed_midpoint_and_keeps_arbitrary_double_click_insertion(
         .update(&mut visual.cx, |this, _, _| {
             let nodes = this.shapes[0].editable_nodes();
             assert_eq!(nodes.len(), 5);
-            near(nodes[1].anchor, point(90., 0.));
+            near(nodes[1].anchor, model_point(90., 0.));
             assert_eq!(this.history.borrow().undo_len(), 1);
         })
         .unwrap();
@@ -186,7 +187,7 @@ fn rotated_rectangle_enters_without_mutation_then_node_drag_converts_and_undo_re
             assert_eq!(shape.gradient, before.gradient);
             let old = displayed(&before);
             let now = displayed(shape);
-            near(now[0].anchor, old[0].anchor + point(24., -16.));
+            near(now[0].anchor, old[0].anchor + model_point(24., -16.));
             for i in 1..4 {
                 near(now[i].anchor, old[i].anchor);
             }
@@ -228,9 +229,9 @@ fn edges_move_and_bend_with_cancel_insertion_and_one_step_history(cx: &mut TestA
     window
         .update(&mut visual.cx, |this, _, _| {
             let n = this.shapes[0].world_nodes();
-            near(n[0].anchor, point(0., 20.));
-            near(n[1].anchor, point(180., 20.));
-            near(n[2].anchor, point(180., 120.));
+            near(n[0].anchor, model_point(0., 20.));
+            near(n[1].anchor, model_point(180., 20.));
+            near(n[2].anchor, model_point(180., 120.));
         })
         .unwrap();
     visual.simulate_keystrokes("secondary-z");
@@ -255,13 +256,13 @@ fn edges_move_and_bend_with_cancel_insertion_and_one_step_history(cx: &mut TestA
     window
         .update(&mut visual.cx, |this, _, _| {
             let n = this.shapes[0].world_nodes();
-            near(n[0].anchor, point(0., 0.));
-            near(n[1].anchor, point(180., 0.));
+            near(n[0].anchor, model_point(0., 0.));
+            near(n[1].anchor, model_point(180., 0.));
             let mid = n[0].anchor * 0.125
                 + n[0].outgoing * 0.375
                 + n[1].incoming * 0.375
                 + n[1].anchor * 0.125;
-            near(mid, point(90., 20.));
+            near(mid, model_point(90., 20.));
             assert_eq!(this.history.borrow().undo_len(), 1);
         })
         .unwrap();
@@ -303,7 +304,7 @@ fn ellipse_and_independent_rounded_corners_restore_exactly_after_editing(cx: &mu
         window
             .update(&mut visual.cx, |this, _, _| {
                 let changed = this.shapes[0].world_nodes();
-                near(changed[0].anchor, nodes[0].anchor + point(10., 0.));
+                near(changed[0].anchor, nodes[0].anchor + model_point(10., 0.));
                 for i in 1..nodes.len() {
                     near(changed[i].anchor, nodes[i].anchor);
                 }

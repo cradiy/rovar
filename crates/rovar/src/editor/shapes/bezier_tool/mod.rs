@@ -1,4 +1,5 @@
 use super::*;
+use crate::scene::bezier::{self, local, ui};
 use crate::ui::theme::Color;
 use crate::{scene::bezier::Node, scene::shape::StrokeAlign};
 
@@ -51,7 +52,7 @@ impl Workspace {
         {
             first
         } else {
-            Node::corner(p)
+            Node::corner(local(p))
         };
         Some([last, end])
     }
@@ -60,8 +61,8 @@ impl Workspace {
         let [from, to] = self.bezier_preview_nodes()?;
         let draft = self.bezier_draft.as_ref()?;
         let origin = self.parent_origin(draft.shape.board);
-        let screen = |p: Point<f32>| {
-            let p = self.view.screen(origin + p);
+        let screen = |p: bezier::Point| {
+            let p = self.view.screen(origin + ui(p));
             point(px(p.x), px(p.y))
         };
         // Only tessellate the provisional segment; the draft's cached mesh stays untouched.
@@ -103,7 +104,7 @@ impl Workspace {
             .as_ref()
             .map(|d| d.shape.board)
             .unwrap_or_else(|| self.board_at(self.board_point(None, position)));
-        let p = self.board_point(board, position);
+        let p = local(self.board_point(board, position));
         if let Some(draft) = &mut self.bezier_draft {
             if draft.nodes.len() >= 2
                 && (draft.nodes[0].anchor.x - p.x).hypot(draft.nodes[0].anchor.y - p.y)
@@ -156,13 +157,13 @@ impl Workspace {
         let Some(board) = self.bezier_draft.as_ref().map(|d| d.shape.board) else {
             return;
         };
-        let mut p = self.board_point(board, position);
+        let mut p = local(self.board_point(board, position));
         let draft = self.bezier_draft.as_mut().unwrap();
         let Some(node) = draft.nodes.last_mut() else {
             return;
         };
         if shift {
-            p = drawing::snap_line(node.anchor, p);
+            p = rovar_core::geometry::snap_line(node.anchor, p);
         }
         if (p.x - node.anchor.x).hypot(p.y - node.anchor.y) * self.view.zoom < 2. {
             p = node.anchor;
@@ -273,59 +274,15 @@ impl Workspace {
                 pivot,
                 -before.layer.rotation,
             );
-            let mut delta = p - start;
-            if shift && part == 3 {
-                if delta.x.abs() >= delta.y.abs() {
-                    delta.y = 0.;
-                } else {
-                    delta.x = 0.;
-                }
-            }
-            let next = (index + 1) % nodes.len();
-            if part == 3 {
-                nodes[index] = nodes[index].map(|p| p + delta);
-                nodes[next] = nodes[next].map(|p| p + delta);
-            } else {
-                let t = self.vector_segment_t;
-                let bend = delta / (3. * t * (1. - t));
-                nodes[index].outgoing += bend;
-                nodes[next].incoming += bend;
-                nodes[index].smooth = false;
-                nodes[next].smooth = false;
-            }
+            rovar_core::bezier::move_segment(
+                &mut nodes,
+                index,
+                local(p - start),
+                shift,
+                (part != 3).then_some(self.vector_segment_t),
+            );
         } else {
-            let node = &mut nodes[index];
-            if part == 0 {
-                let delta = p - node.anchor;
-                node.anchor = p;
-                node.incoming += delta;
-                node.outgoing += delta;
-            } else {
-                let p = if shift {
-                    drawing::snap_line(node.anchor, p)
-                } else {
-                    p
-                };
-                if part == 1 {
-                    node.incoming = p;
-                } else {
-                    node.outgoing = p;
-                }
-                if node.smooth {
-                    let direction = p - node.anchor;
-                    let length = direction.x.hypot(direction.y);
-                    if length > 0.0001 {
-                        let other = if part == 1 {
-                            &mut node.outgoing
-                        } else {
-                            &mut node.incoming
-                        };
-                        let opposite_length =
-                            (other.x - node.anchor.x).hypot(other.y - node.anchor.y);
-                        *other = node.anchor - direction * (opposite_length / length);
-                    }
-                }
-            }
+            nodes[index].move_handle(part, local(p), shift);
         }
         if let Some(shape) = self.shapes.iter_mut().find(|s| s.id == id) {
             shape.apply_vector_nodes(&nodes, before.editable_closed());
@@ -346,7 +303,7 @@ impl Workspace {
             .iter()
             .map(|node| {
                 node.map(|p| {
-                    point(
+                    bezier::point(
                         outset + p.x * shape.rect.width * self.view.zoom,
                         outset + p.y * shape.rect.height * self.view.zoom,
                     )
@@ -356,11 +313,15 @@ impl Workspace {
         // Node stores f32 coordinates; build the control guide in screen-local pixels.
         let mut guide = gpui::PathBuilder::stroke(px(1.));
         if self.vector_edit == Some(id) && !nodes.is_empty() {
-            guide.move_to(nodes[0].anchor.map(px));
+            guide.move_to(ui(nodes[0].anchor).map(px));
             for i in 0..nodes.len() - 1 + usize::from(shape.closed) {
                 let a = nodes[i];
                 let b = nodes[(i + 1) % nodes.len()];
-                guide.cubic_bezier_to(b.anchor.map(px), a.outgoing.map(px), b.incoming.map(px));
+                guide.cubic_bezier_to(
+                    ui(b.anchor).map(px),
+                    ui(a.outgoing).map(px),
+                    ui(b.incoming).map(px),
+                );
             }
             if shape.closed {
                 guide.close();

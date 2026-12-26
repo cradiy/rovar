@@ -431,7 +431,7 @@ pub(in crate::editor) fn insert_nodes(
                     shape.name = name.clone();
                 }
                 let transform = |p: [f32; 2]| {
-                    point(
+                    rovar_core::geometry::point(
                         rect.x + p[0] * rect.width / size[0],
                         rect.y + p[1] * rect.height / size[1],
                     )

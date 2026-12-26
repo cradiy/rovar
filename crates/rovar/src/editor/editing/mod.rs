@@ -1,36 +1,9 @@
 use super::*;
 use crate::i18n::t;
-use crate::scene::artboard::{MAX_SIZE, MIN_SIZE};
 use crate::ui::theme::Color;
 use std::sync::Arc;
 
-pub(super) fn set_dimension(rect: &mut Rect, property: Property, value: f32, locked: bool) -> bool {
-    if !matches!(property, Property::Width | Property::Height)
-        || !value.is_finite()
-        || !(MIN_SIZE..=MAX_SIZE).contains(&value)
-    {
-        return false;
-    }
-    if locked && rect.width > 0. && rect.height > 0. {
-        let scale = (value
-            / if property == Property::Width {
-                rect.width
-            } else {
-                rect.height
-            })
-        .clamp(
-            (MIN_SIZE / rect.width).max(MIN_SIZE / rect.height),
-            (MAX_SIZE / rect.width).min(MAX_SIZE / rect.height),
-        );
-        rect.width *= scale;
-        rect.height *= scale;
-    } else if property == Property::Width {
-        rect.width = value;
-    } else {
-        rect.height = value;
-    }
-    true
-}
+pub(super) use rovar_core::geometry::set_dimension;
 impl Workspace {
     pub(super) fn can_flip(&self) -> bool {
         let ids = self.operation_ids();
@@ -75,7 +48,8 @@ impl Workspace {
             if shape.kind.is_polygon() {
                 shape.mirrored[usize::from(!horizontal)] ^= true;
             }
-            let mirror = |p: Point<f32>| {
+            let mirror = |p: rovar_core::geometry::Point| {
+                use rovar_core::geometry::point;
                 if horizontal {
                     point(1. - p.x, p.y)
                 } else {

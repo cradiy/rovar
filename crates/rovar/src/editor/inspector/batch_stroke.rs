@@ -186,9 +186,7 @@ impl Workspace {
         if delta.abs() < 3. && !self.history.borrow().can_merge(None) {
             return;
         }
-        let (min, max, step, quantum) = Property::StrokeWidth.numeric_limits();
-        let delta = (delta * step * if shift { 10. } else { 1. } / quantum).round() * quantum;
-        let width = (original + delta).clamp(min, max);
+        let width = Property::StrokeWidth.scrub(original, delta, shift);
         if self.batch_stroke_width() != Some(width) {
             self.set_batch_stroke_width(width, cx);
         }

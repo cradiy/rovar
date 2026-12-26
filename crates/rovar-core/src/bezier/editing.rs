@@ -1,10 +1,71 @@
 use super::*;
 
-fn lerp(a: Point<f32>, b: Point<f32>, t: f32) -> Point<f32> {
+pub fn move_segment(
+    nodes: &mut [Node],
+    index: usize,
+    mut delta: Point,
+    shift: bool,
+    bend_at: Option<f32>,
+) {
+    let next = (index + 1) % nodes.len();
+    if let Some(t) = bend_at {
+        let bend = delta / (3. * t * (1. - t));
+        nodes[index].outgoing += bend;
+        nodes[next].incoming += bend;
+        nodes[index].smooth = false;
+        nodes[next].smooth = false;
+    } else {
+        if shift {
+            if delta.x.abs() >= delta.y.abs() {
+                delta.y = 0.;
+            } else {
+                delta.x = 0.;
+            }
+        }
+        nodes[index] = nodes[index].map(|p| p + delta);
+        nodes[next] = nodes[next].map(|p| p + delta);
+    }
+}
+impl Node {
+    pub fn move_handle(&mut self, part: usize, p: Point, shift: bool) {
+        if part == 0 {
+            let delta = p - self.anchor;
+            self.anchor = p;
+            self.incoming += delta;
+            self.outgoing += delta;
+        } else {
+            let p = if shift {
+                crate::geometry::snap_line(self.anchor, p)
+            } else {
+                p
+            };
+            if part == 1 {
+                self.incoming = p;
+            } else {
+                self.outgoing = p;
+            }
+            if self.smooth {
+                let direction = p - self.anchor;
+                let length = direction.x.hypot(direction.y);
+                if length > 0.0001 {
+                    let other = if part == 1 {
+                        &mut self.outgoing
+                    } else {
+                        &mut self.incoming
+                    };
+                    let opposite_length = (other.x - self.anchor.x).hypot(other.y - self.anchor.y);
+                    *other = self.anchor - direction * (opposite_length / length);
+                }
+            }
+        }
+    }
+}
+
+fn lerp(a: Point, b: Point, t: f32) -> Point {
     a + (b - a) * t
 }
 
-fn split(p: [Point<f32>; 4], t: f32) -> ([Point<f32>; 4], [Point<f32>; 4]) {
+fn split(p: [Point; 4], t: f32) -> ([Point; 4], [Point; 4]) {
     let a = lerp(p[0], p[1], t);
     let b = lerp(p[1], p[2], t);
     let c = lerp(p[2], p[3], t);
@@ -15,7 +76,7 @@ fn split(p: [Point<f32>; 4], t: f32) -> ([Point<f32>; 4], [Point<f32>; 4]) {
 }
 
 /// De Casteljau subdivision preserves the complete curve, including the closing edge.
-pub(crate) fn split_segment(nodes: &mut Vec<Node>, index: usize, t: f32) -> usize {
+pub fn split_segment(nodes: &mut Vec<Node>, index: usize, t: f32) -> usize {
     let next = (index + 1) % nodes.len();
     let (a, b) = split(
         [
@@ -40,7 +101,7 @@ pub(crate) fn split_segment(nodes: &mut Vec<Node>, index: usize, t: f32) -> usiz
     index + 1
 }
 
-pub(crate) fn smooth_node(nodes: &mut [Node], index: usize, closed: bool) {
+pub fn smooth_node(nodes: &mut [Node], index: usize, closed: bool) {
     let anchor = nodes[index].anchor;
     let prev = if index > 0 {
         nodes[index - 1].anchor
@@ -72,10 +133,10 @@ pub(crate) fn smooth_node(nodes: &mut [Node], index: usize, closed: bool) {
 
 /// Adaptive subdivision in document units; pruning keeps distant paths cheap.
 /// Flatness is tied to hit tolerance so zoom does not change picking accuracy.
-pub(crate) fn nearest_segment(
+pub fn nearest_segment(
     nodes: &[Node],
     closed: bool,
-    position: Point<f32>,
+    position: Point,
     tolerance: f32,
 ) -> Option<(usize, f32)> {
     let count = nodes.len().saturating_sub(1) + usize::from(closed && nodes.len() > 1);

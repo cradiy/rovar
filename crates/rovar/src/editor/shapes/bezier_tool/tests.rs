@@ -1,6 +1,7 @@
 use super::*;
 use crate::editor::tests::{click, create, draw, open};
 use gpui::{TestAppContext, VisualTestContext, WindowHandle};
+use rovar_core::geometry::{Point as ModelPoint, point as model_point};
 use std::sync::Arc;
 
 fn screen(
@@ -22,7 +23,7 @@ fn drag(visual: &mut VisualTestContext, from: Point<Pixels>, to: Point<Pixels>) 
     visual.simulate_mouse_up(to, MouseButton::Left, Default::default());
     draw(visual);
 }
-fn near(a: Point<f32>, b: Point<f32>) {
+fn near(a: ModelPoint, b: ModelPoint) {
     assert!(
         (a.x - b.x).abs() < 0.001 && (a.y - b.y).abs() < 0.001,
         "{a:?} != {b:?}"
@@ -62,7 +63,7 @@ fn bezier_creation_and_independent_handles_remain_editable_outside_curve_bounds(
             let shape = &this.shapes[0];
             assert_eq!(shape.kind, ShapeKind::Bezier);
             assert!(!shape.closed);
-            near(shape.world_nodes()[0].outgoing, point(80., 180.));
+            near(shape.world_nodes()[0].outgoing, model_point(80., 180.));
             // An unused incoming handle must not enlarge the geometric bounds.
             assert!((shape.rect.y - 80.).abs() < 0.001);
             assert!((shape.rect.height - 44.44444).abs() < 0.01);
@@ -87,8 +88,8 @@ fn bezier_creation_and_independent_handles_remain_editable_outside_curve_bounds(
     window
         .update(&mut visual.cx, |this, _, _| {
             let n = this.shapes[0].world_nodes()[0];
-            near(n.outgoing, point(100., 220.));
-            near(n.incoming, point(80., -20.));
+            near(n.outgoing, model_point(100., 220.));
+            near(n.incoming, model_point(80., -20.));
             assert_eq!(this.history.borrow().undo_len(), 3);
         })
         .unwrap();
@@ -104,7 +105,10 @@ fn bezier_creation_and_independent_handles_remain_editable_outside_curve_bounds(
     draw(&mut visual);
     window
         .update(&mut visual.cx, |this, _, _| {
-            near(this.shapes[0].world_nodes()[0].outgoing, point(100., 220.))
+            near(
+                this.shapes[0].world_nodes()[0].outgoing,
+                model_point(100., 220.),
+            )
         })
         .unwrap();
     let anchor = visual.debug_bounds("bezier-node-1-0").unwrap().center();
@@ -113,7 +117,7 @@ fn bezier_creation_and_independent_handles_remain_editable_outside_curve_bounds(
     window
         .update(&mut visual.cx, |this, _, _| {
             let n = this.shapes[0].world_nodes()[1];
-            near(n.anchor, point(320., 120.));
+            near(n.anchor, model_point(320., 120.));
             near(n.incoming, n.anchor);
             near(n.outgoing, n.anchor);
         })
@@ -310,9 +314,9 @@ fn hover_previews_next_curve_without_committing_and_tracks_closure_zoom_and_undo
     window
         .update(&mut visual.cx, |this, _, _| {
             let [from, to] = this.bezier_preview_nodes().unwrap();
-            near(from.anchor, point(80., 80.));
-            near(from.outgoing, point(80., 180.));
-            near(to.anchor, point(280., 100.));
+            near(from.anchor, model_point(80., 80.));
+            near(from.outgoing, model_point(80., 180.));
+            near(to.anchor, model_point(280., 100.));
             near(to.incoming, to.anchor);
             assert!(Arc::ptr_eq(
                 &nodes,
@@ -336,9 +340,9 @@ fn hover_previews_next_curve_without_committing_and_tracks_closure_zoom_and_undo
     window
         .update(&mut visual.cx, |this, _, _| {
             let [from, to] = this.bezier_preview_nodes().unwrap();
-            near(from.anchor, point(280., 100.));
-            near(to.anchor, point(80., 80.));
-            near(to.incoming, point(80., -20.));
+            near(from.anchor, model_point(280., 100.));
+            near(to.anchor, model_point(80., 80.));
+            near(to.incoming, model_point(80., -20.));
         })
         .unwrap();
     let cursor = screen(window, &mut visual, point(400., 200.));
@@ -350,7 +354,7 @@ fn hover_previews_next_curve_without_committing_and_tracks_closure_zoom_and_undo
         .update(&mut visual.cx, |this, _, _| {
             near(
                 this.bezier_preview_nodes().unwrap()[0].anchor,
-                point(80., 80.),
+                model_point(80., 80.),
             )
         })
         .unwrap();

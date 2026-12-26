@@ -28,7 +28,7 @@ impl Workspace {
                 if shape.kind == ShapeKind::Bezier {
                     t("path")
                 } else {
-                    shape.kind.label()
+                    crate::scene::shape::label(shape.kind)
                 },
                 match shape.kind {
                     ShapeKind::Rectangle => GpuiIcons::LucideSquare,

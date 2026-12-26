@@ -7,6 +7,7 @@ use std::collections::BTreeSet;
 
 #[gpui::test]
 fn grouped_flip_reflects_geometry_handles_corners_and_paint_with_undo(cx: &mut TestAppContext) {
+    use rovar_core::geometry::point;
     let window = fixture(cx);
     let before = window
         .update(cx, |this, _, cx| {

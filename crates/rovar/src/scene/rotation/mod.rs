@@ -1,50 +1,25 @@
-use crate::scene::artboard::Rect;
+use crate::scene::{
+    artboard::Rect,
+    bezier::{local, ui},
+};
+use gpui::Point;
 #[cfg(test)]
-use gpui::{Bounds, Pixels, px};
-use gpui::{Point, point};
-
-pub fn normalize(angle: f32) -> f32 {
-    (angle + 180.).rem_euclid(360.) - 180.
-}
+use gpui::{Bounds, Pixels, point, px};
+pub use rovar_core::geometry::{bounds, intersects, normalize};
 
 pub fn vector(p: Point<f32>, angle: f32) -> Point<f32> {
-    let (s, c) = angle.to_radians().sin_cos();
-    point(c * p.x - s * p.y, s * p.x + c * p.y)
+    ui(rovar_core::geometry::vector(local(p), angle))
 }
-
 pub fn center(r: Rect) -> Point<f32> {
-    point(r.x + r.width / 2., r.y + r.height / 2.)
+    ui(rovar_core::geometry::center(r))
 }
-
 pub fn around(p: Point<f32>, center: Point<f32>, angle: f32) -> Point<f32> {
-    center + vector(p - center, angle)
+    ui(rovar_core::geometry::around(local(p), local(center), angle))
 }
 
 #[cfg(test)]
 pub fn pixels(p: Point<Pixels>, center: Point<Pixels>, angle: f32) -> Point<Pixels> {
     center + vector((p - center).map(f32::from), angle).map(px)
-}
-
-pub use rovar_core::geometry::bounds;
-
-/// Rectangle intersection on both rectangles' edge normals, excluding the empty
-/// corners of a rotated object's axis-aligned bounding box from marquee hits.
-pub fn intersects(rect: Rect, angle: f32, marquee: Rect) -> bool {
-    let a = center(rect);
-    let b = center(marquee);
-    let x = vector(point(1., 0.), angle);
-    let y = vector(point(0., 1.), angle);
-    let dot = |a: Point<f32>, b: Point<f32>| a.x * b.x + a.y * b.y;
-    [point(1., 0.), point(0., 1.), x, y]
-        .into_iter()
-        .all(|axis| {
-            dot(b - a, axis).abs()
-                <= (dot(x, axis).abs() * rect.width
-                    + dot(y, axis).abs() * rect.height
-                    + axis.x.abs() * marquee.width
-                    + axis.y.abs() * marquee.height)
-                    / 2.
-        })
 }
 
 #[cfg(test)]

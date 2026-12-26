@@ -7,9 +7,11 @@ publish = false
 
 [dependencies]
 anyhow = "1"
+derive_more = { version = "2", features = ["add", "add_assign", "mul"] }
 rovar-format = { path = "../rovar-format" }
-serde = { version = "1", features = ["derive"] }
+serde = { version = "1", features = ["derive", "rc"] }
 serde_json = "1"
+unicode-segmentation = "1.12"
 uuid = { version = "1", features = ["serde"] }
 web-time = "1"
 

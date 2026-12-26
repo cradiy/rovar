@@ -1,68 +1,26 @@
 use crate::i18n::t;
 use crate::scene::artboard::{FillMode, LinearGradient, Rect};
-use gpui::{Background, Point, Rgba, point, rgb};
+use gpui::{Background, Point, Rgba, rgb};
 use std::sync::Arc;
 mod vector;
 pub(crate) use vector::arrow_wings;
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
-pub(crate) enum ShapeKind {
-    Rectangle,
-    Ellipse,
-    Polygon,
-    Star,
-    Arrow,
-    Image,
-    Svg,
-    Video,
-    Audio,
-    Line,
-    Pen,
-    Bezier,
-}
-
-impl ShapeKind {
-    pub fn is_path(self) -> bool {
-        matches!(self, Self::Line | Self::Arrow | Self::Pen | Self::Bezier)
+pub(crate) use rovar_core::shape::{ShapeKind, StrokeAlign};
+pub(crate) fn label(kind: ShapeKind) -> &'static str {
+    match kind {
+        ShapeKind::Rectangle => t("shape-rectangle"),
+        ShapeKind::Ellipse => t("shape-ellipse"),
+        ShapeKind::Polygon => t("shape-polygon"),
+        ShapeKind::Star => t("shape-star"),
+        ShapeKind::Arrow => t("shape-arrow"),
+        ShapeKind::Image => t("shape-image"),
+        ShapeKind::Svg => "SVG",
+        ShapeKind::Video => t("shape-video"),
+        ShapeKind::Audio => t("shape-audio"),
+        ShapeKind::Line => t("shape-line"),
+        ShapeKind::Pen => t("tool-pencil"),
+        ShapeKind::Bezier => t("tool-pen"),
     }
-    pub fn is_line(self) -> bool {
-        matches!(self, Self::Line | Self::Arrow)
-    }
-    pub fn is_polygon(self) -> bool {
-        matches!(self, Self::Polygon | Self::Star)
-    }
-    pub fn is_asset(self) -> bool {
-        matches!(self, Self::Image | Self::Video | Self::Audio | Self::Svg)
-    }
-    pub fn is_playable(self) -> bool {
-        matches!(self, Self::Video | Self::Audio)
-    }
-    pub fn supports_corners(self) -> bool {
-        matches!(self, Self::Rectangle | Self::Image)
-    }
-    pub fn label(self) -> &'static str {
-        match self {
-            Self::Rectangle => t("shape-rectangle"),
-            Self::Ellipse => t("shape-ellipse"),
-            Self::Polygon => t("shape-polygon"),
-            Self::Star => t("shape-star"),
-            Self::Arrow => t("shape-arrow"),
-            Self::Image => t("shape-image"),
-            Self::Svg => "SVG",
-            Self::Video => t("shape-video"),
-            Self::Audio => t("shape-audio"),
-            Self::Line => t("shape-line"),
-            Self::Pen => t("tool-pencil"),
-            Self::Bezier => t("tool-pen"),
-        }
-    }
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
-pub(crate) enum StrokeAlign {
-    Inside,
-    Center,
-    Outside,
 }
 
 #[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
@@ -114,22 +72,11 @@ impl Stroke {
         if !self.enabled {
             return 0.;
         }
-        match self.align {
-            StrokeAlign::Inside => 0.,
-            StrokeAlign::Center => self.width / 2.,
-            StrokeAlign::Outside => self.width,
-        }
+        self.align.outset(self.width)
     }
 }
 
-/// Immutable normalized points shared by rendering and history snapshots.
-#[derive(Clone, Debug, Default, serde::Serialize, serde::Deserialize)]
-pub(crate) struct PathPoints(pub Arc<Vec<Point<f32>>>);
-impl PartialEq for PathPoints {
-    fn eq(&self, other: &Self) -> bool {
-        Arc::ptr_eq(&self.0, &other.0) || self.0 == other.0
-    }
-}
+pub(crate) use rovar_core::path::PathPoints;
 
 #[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
 pub(crate) struct Shape {
@@ -208,7 +155,7 @@ impl Shape {
             rect,
             name: crate::i18n::message(
                 "object-name",
-                &[("kind", kind.label().into()), ("id", id.to_string())],
+                &[("kind", label(kind).into()), ("id", id.to_string())],
             ),
             radius: 0.,
             independent_corners: false,
@@ -237,50 +184,16 @@ impl Shape {
         })
     }
     pub fn set_path(&mut self, points: &[Point<f32>]) {
-        if points.is_empty() {
-            return;
+        if let Some((rect, points)) = PathPoints::normalize(
+            points.iter().copied().map(crate::scene::bezier::local),
+            self.kind.is_line(),
+        ) {
+            self.rect = rect;
+            self.points = points;
         }
-        let mut min = points[0];
-        let mut max = min;
-        for p in points {
-            min.x = min.x.min(p.x);
-            min.y = min.y.min(p.y);
-            max.x = max.x.max(p.x);
-            max.y = max.y.max(p.y);
-        }
-        let floor = if self.kind.is_line() { 0. } else { 1. };
-        self.rect = Rect {
-            x: min.x,
-            y: min.y,
-            width: (max.x - min.x).max(floor),
-            height: (max.y - min.y).max(floor),
-        };
-        self.points = PathPoints(Arc::new(
-            points
-                .iter()
-                .map(|p| {
-                    point(
-                        if self.rect.width > 0. {
-                            (p.x - min.x) / self.rect.width
-                        } else {
-                            0.
-                        },
-                        if self.rect.height > 0. {
-                            (p.y - min.y) / self.rect.height
-                        } else {
-                            0.
-                        },
-                    )
-                })
-                .collect(),
-        ));
     }
     pub fn path_point(&self, index: usize) -> Point<f32> {
-        let p = self.points.0[index];
-        point(
-            self.rect.x + p.x * self.rect.width,
-            self.rect.y + p.y * self.rect.height,
-        )
+        crate::scene::bezier::ui(self.points.0[index].in_rect(self.rect))
     }
     pub fn display_path_point(&self, index: usize) -> Point<f32> {
         crate::scene::rotation::around(
@@ -304,38 +217,28 @@ impl Shape {
         self.set_path(&points);
     }
     pub fn can_fill(&self) -> bool {
-        !self.kind.is_asset()
-            && (!self.kind.is_path() || (self.kind == ShapeKind::Bezier && self.closed))
+        self.kind.can_fill(self.closed)
     }
     pub fn world_nodes(&self) -> Vec<crate::scene::bezier::Node> {
         self.nodes
             .0
             .iter()
-            .map(|node| {
-                node.map(|p| {
-                    point(
-                        self.rect.x + p.x * self.rect.width,
-                        self.rect.y + p.y * self.rect.height,
-                    )
-                })
-            })
+            .map(|node| node.map(|p| p.in_rect(self.rect)))
             .collect()
     }
     pub fn set_bezier(&mut self, nodes: &[crate::scene::bezier::Node], closed: bool) {
         self.closed = closed;
-        let bounds = crate::scene::bezier::extrema(nodes, closed);
-        self.set_path(&bounds);
+        if let Some((rect, points)) = PathPoints::normalize(
+            rovar_core::bezier::extrema(nodes, closed).into_iter(),
+            self.kind.is_line(),
+        ) {
+            self.rect = rect;
+            self.points = points;
+        }
         self.nodes = crate::scene::bezier::Nodes(Arc::new(
             nodes
                 .iter()
-                .map(|node| {
-                    node.map(|p| {
-                        point(
-                            (p.x - self.rect.x) / self.rect.width,
-                            (p.y - self.rect.y) / self.rect.height,
-                        )
-                    })
-                })
+                .map(|node| node.map(|p| p.relative_to(self.rect)))
                 .collect(),
         ));
     }

@@ -60,9 +60,7 @@ impl Workspace {
         let Some(property) = self.field_property(index) else {
             return;
         };
-        let (min, max, step, quantum) = property.numeric_limits();
-        let delta = (delta * step * if shift { 10. } else { 1. } / quantum).round() * quantum;
-        let value = number((original + delta).clamp(min, max));
+        let value = number(property.scrub(original, delta, shift));
         if self
             .inspector
             .row_scrub

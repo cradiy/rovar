@@ -150,6 +150,7 @@ impl GeometryKey {
         let Some(first) = self.nodes.0.first() else {
             return;
         };
+        let to_pixel = |p| to_pixel(crate::scene::bezier::ui(p));
         path.move_to(to_pixel(first.anchor));
         let segments = self.nodes.0.len().saturating_sub(1)
             + usize::from(self.closed && self.nodes.0.len() > 1);
@@ -395,7 +396,7 @@ mod tests {
     #[test]
     fn bezier_mesh_follows_curve_and_closes_fill_without_using_control_hull() {
         use crate::scene::bezier::Node;
-        use gpui::point;
+        use rovar_core::geometry::point;
         let mut shape = Shape::new(
             1,
             None,

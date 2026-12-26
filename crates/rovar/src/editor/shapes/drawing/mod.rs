@@ -201,7 +201,7 @@ impl Workspace {
         let id = self.next_id;
         self.next_id += 1;
         draft.shape.id = id;
-        draft.shape.name = format!("{} {id}", draft.shape.kind.label());
+        draft.shape.name = format!("{} {id}", crate::scene::shape::label(draft.shape.kind));
         (draft.shape.board, draft.shape.rect) =
             self.parent_for_rect(draft.shape.board, draft.shape.rect);
         self.shapes.push(draft.shape);
@@ -325,17 +325,8 @@ fn distance(a: Point<f32>, b: Point<f32>) -> f32 {
     (a.x - b.x).hypot(a.y - b.y)
 }
 pub(super) fn snap_line(origin: Point<f32>, p: Point<f32>) -> Point<f32> {
-    let delta = p - origin;
-    let step = std::f32::consts::FRAC_PI_4;
-    let angle = (delta.y.atan2(delta.x) / step).round() * step;
-    let length = delta.x.hypot(delta.y);
-    let x = angle.cos();
-    let y = angle.sin();
-    origin
-        + point(
-            if x.abs() < 0.00001 { 0. } else { length * x },
-            if y.abs() < 0.00001 { 0. } else { length * y },
-        )
+    use crate::scene::bezier::{local, ui};
+    ui(rovar_core::geometry::snap_line(local(origin), local(p)))
 }
 
 #[cfg(test)]

@@ -15,7 +15,7 @@ pub(crate) mod mask;
 pub(crate) mod paint_layers;
 pub(crate) mod point_gradient;
 pub(crate) mod presentation;
-pub(crate) mod property;
+pub(crate) use rovar_core::property;
 pub(crate) mod rotation;
 pub(crate) mod shape;
 pub(crate) mod text;

@@ -37,7 +37,7 @@ pub(super) fn validate(page: &Page) -> Result<()> {
     Ok(())
 }
 
-fn point(value: p::Point) -> Result<gpui::Point<f32>> {
+fn point(value: p::Point) -> Result<bezier::Point> {
     if [value.x, value.y]
         .iter()
         .any(|v| !v.is_finite() || v.abs() > 1_000_000.)
@@ -46,7 +46,7 @@ fn point(value: p::Point) -> Result<gpui::Point<f32>> {
             "Coordinates must be finite and within +/-1000000",
         ));
     }
-    Ok(gpui::point(value.x, value.y))
+    Ok(bezier::point(value.x, value.y))
 }
 
 pub(super) fn set_path(page: &mut Page, id: usize, path: &p::Path) -> Result<()> {

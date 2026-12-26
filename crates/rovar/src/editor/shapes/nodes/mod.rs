@@ -187,7 +187,7 @@ impl Workspace {
         let closed = shape.editable_closed();
         let mut nodes = shape.editable_nodes();
         let delta = crate::scene::rotation::vector(delta, -shape.layer.rotation);
-        nodes[index] = nodes[index].map(|p| p + delta);
+        nodes[index] = nodes[index].map(|p| p + bezier::local(delta));
         self.commit_nodes(nodes, closed, Some(index), cx);
     }
     pub(in crate::editor) fn node_controls(

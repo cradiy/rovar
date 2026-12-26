@@ -6376,10 +6376,12 @@ name = "rovar-core"
 version = "0.5.1"
 dependencies = [
  "anyhow",
+ "derive_more",
  "rovar-format",
  "schemars",
  "serde",
  "serde_json",
+ "unicode-segmentation",
  "uuid",
  "web-time",
 ]

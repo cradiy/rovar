@@ -1,8 +1,7 @@
 use crate::{
     scene::artboard::{Artboard, Rect},
-    scene::layer::{Hierarchy, LayerState},
+    scene::layer::Hierarchy,
     scene::shape::Shape,
-    scene::text::styles::StyledText,
 };
 use anyhow::{Context, Result, ensure};
 use serde::{Deserialize, Serialize};
@@ -26,17 +25,7 @@ pub(crate) mod merge;
 mod storage;
 pub(crate) use storage::{cache_preview, load, read_id, save, save_as};
 
-#[derive(Clone, PartialEq, Serialize, Deserialize)]
-pub(crate) struct Text {
-    #[serde(default, skip_serializing_if = "uuid::Uuid::is_nil")]
-    pub uid: uuid::Uuid,
-    pub id: usize,
-    pub board: Option<usize>,
-    pub rect: Rect,
-    pub layer: LayerState,
-    pub content: String,
-    pub styles: StyledText,
-}
+pub(crate) type Text = rovar_core::document::Text<crate::scene::text::TextStyle>;
 
 pub(crate) use rovar_core::document::AssetUse;
 
