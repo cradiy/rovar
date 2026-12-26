@@ -157,33 +157,7 @@ impl Workspace {
                 t
             })
             .collect();
-        let mut hierarchy = self.hierarchy.clone();
-        hierarchy.groups.retain(|id, _| included_ids.contains(id));
-        hierarchy
-            .parents
-            .retain(|id, p| included_ids.contains(id) && included_ids.contains(p));
-        hierarchy.names.retain(|id, _| included_ids.contains(id));
-        hierarchy.order.retain(|id| included_ids.contains(id));
-        hierarchy.layouts.retain(|id, _| included_ids.contains(id));
-        hierarchy.sizing.retain(|id, _| included_ids.contains(id));
-        hierarchy.exports.retain(|id, _| included_ids.contains(id));
-        hierarchy.effects.retain(|id, _| included_ids.contains(id));
-        hierarchy.start = None;
-        hierarchy
-            .interactions
-            .retain(|id, _| included_ids.contains(id));
-        hierarchy
-            .components
-            .retain(|id, _| included_ids.contains(id));
-        for (id, layout) in &mut hierarchy.layouts {
-            if let Some(group) = hierarchy.groups.get(id)
-                && group.board.is_none_or(|b| !copied_boards.contains(&b))
-            {
-                let origin = self.parent_origin(group.board);
-                layout.frame.x += origin.x;
-                layout.frame.y += origin.y;
-            }
-        }
+        let hierarchy = self.hierarchy.fragment(&included_ids, &self.boards);
         let root_parents = roots
             .iter()
             .map(|id| (*id, self.layer_parent(*id)))
@@ -262,24 +236,17 @@ impl Workspace {
         self.delete_selected(cx);
     }
     fn paste_objects(&mut self, in_place: bool, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(mut clipboard) = cx.try_global::<Clipboard>().and_then(|c| c.0.clone()) else {
-            return;
-        };
-        if cx
-            .read_from_clipboard()
-            .as_ref()
-            .and_then(|item| item.metadata())
-            != Some(&clipboard.marker)
-        {
+        if !self.can_paste_objects(cx) {
             return;
         }
+        let clipboard = cx.global_mut::<Clipboard>().0.as_mut().unwrap();
         let offset = if in_place {
             0.
         } else {
             clipboard.pastes += 1;
             20. * clipboard.pastes as f32
         };
-        cx.set_global(Clipboard(Some(clipboard.clone())));
+        let mut clipboard = clipboard.clone();
         if clipboard.source != Some(cx.entity_id())
             || clipboard.source_page.as_deref() != Some(&self.pages.active)
         {
@@ -460,15 +427,6 @@ impl Workspace {
         let same_document = clipboard
             .source
             .is_none_or(|source| source == cx.entity_id());
-        self.import_clipboard_colors(&mut clipboard, same_document);
-        for (id, definition) in clipboard.definitions {
-            self.components.definitions.entry(id).or_insert(definition);
-        }
-        for (id, set) in clipboard.component_sets {
-            self.components.sets.entry(id).or_insert(set);
-        }
-        let mut id_map = BTreeMap::new();
-        // Preserve the relative stacking of mixed text and shape objects.
         let ids: BTreeSet<_> = clipboard
             .boards
             .iter()
@@ -477,14 +435,29 @@ impl Workspace {
             .chain(clipboard.texts.iter().map(|t| t.id))
             .chain(clipboard.hierarchy.groups.keys().copied())
             .collect();
-        for id in ids {
-            id_map.insert(id, self.next_id);
-            self.next_id += 1;
+        let existing = self.layer_ids();
+        let same_page =
+            same_document && clipboard.source_page.as_deref() == Some(&self.pages.active);
+        let Some(mut copies) = rovar_core::layer::transfer::Copies::new(
+            ids,
+            &mut self.next_id,
+            crate::scene::bezier::local(offset),
+            existing,
+            same_page,
+        ) else {
+            return;
+        };
+        self.import_clipboard_colors(&mut clipboard, same_document);
+        for (id, definition) in clipboard.definitions {
+            self.components.definitions.entry(id).or_insert(definition);
+        }
+        for (id, set) in clipboard.component_sets {
+            self.components.sets.entry(id).or_insert(set);
         }
         let mut changes = Vec::new();
         for mut board in clipboard.boards {
             board.uid = uuid::Uuid::new_v4();
-            board.id = id_map[&board.id];
+            board.id = copies.nodes[&board.id];
             if rename {
                 board.name = crate::i18n::message("copy-name", &[("name", board.name.clone())]);
             }
@@ -499,17 +472,13 @@ impl Workspace {
         }
         for mut shape in clipboard.shapes {
             shape.uid = uuid::Uuid::new_v4();
-            shape.id = id_map[&shape.id];
+            shape.id = copies.nodes[&shape.id];
             if rename {
                 shape.name = crate::i18n::message("copy-name", &[("name", shape.name.clone())]);
             }
-            if let Some(parent) = shape.board {
-                shape.board = Some(id_map[&parent]);
-            } else {
-                shape.rect.x += offset.x;
-                shape.rect.y += offset.y;
-                (shape.board, shape.rect) = self.parent_for_rect(None, shape.rect);
-            }
+            copies.place(&mut shape.board, &mut shape.rect, |rect| {
+                self.parent_for_rect(None, rect)
+            });
             changes.push(Change::Shape {
                 id: shape.id,
                 index: self.shapes.len(),
@@ -518,14 +487,10 @@ impl Workspace {
             self.shapes.push(shape);
         }
         for mut saved in clipboard.texts {
-            saved.id = id_map[&saved.id];
-            if let Some(parent) = saved.board {
-                saved.board = Some(id_map[&parent]);
-            } else {
-                saved.rect.x += offset.x;
-                saved.rect.y += offset.y;
-                (saved.board, saved.rect) = self.parent_for_rect(None, saved.rect);
-            }
+            saved.id = copies.nodes[&saved.id];
+            copies.place(&mut saved.board, &mut saved.rect, |rect| {
+                self.parent_for_rect(None, rect)
+            });
             let mut text = self.make_text(saved.id, saved.board, saved.rect, window, cx);
             text.layer = saved.layer;
             text.editor.update(cx, |editor, _| {
@@ -539,90 +504,15 @@ impl Workspace {
             });
             self.texts.push(text);
         }
-        for (id, mut group) in clipboard.hierarchy.groups {
-            group.uid = uuid::Uuid::new_v4();
-            group.board = group.board.and_then(|p| id_map.get(&p).copied());
-            group.mask = group.mask.and_then(|id| id_map.get(&id).copied());
-            self.hierarchy.groups.insert(id_map[&id], group);
-        }
-        for (id, parent) in clipboard.hierarchy.parents {
-            self.hierarchy.parents.insert(id_map[&id], id_map[&parent]);
-        }
-        for (id, mut layout) in clipboard.hierarchy.layouts {
-            if self
-                .hierarchy
-                .groups
-                .get(&id_map[&id])
-                .is_some_and(|g| g.board.is_none())
-            {
-                layout.frame.x += offset.x;
-                layout.frame.y += offset.y;
-            }
-            self.hierarchy.layouts.insert(id_map[&id], layout);
-        }
-        for (id, sizing) in clipboard.hierarchy.sizing {
-            self.hierarchy.sizing.insert(id_map[&id], sizing);
-        }
-        for (id, presets) in clipboard.hierarchy.exports {
-            self.hierarchy.exports.insert(id_map[&id], presets);
-        }
-        for (id, effects) in clipboard.hierarchy.effects {
-            self.hierarchy.effects.insert(id_map[&id], effects);
-        }
-        for (id, action) in clipboard.hierarchy.interactions {
-            let action = action.remap(|target| {
-                id_map.get(&target).copied().or_else(|| {
-                    (same_document
-                        && clipboard.source_page.as_deref() == Some(&self.pages.active)
-                        && self.layer_ids().contains(&target))
-                    .then_some(target)
-                })
-            });
-            if let Some(action) = action {
-                self.hierarchy.interactions.insert(id_map[&id], action);
-            }
-        }
-        for (root, mut link) in clipboard.hierarchy.components {
-            for id in link.nodes.values_mut() {
-                *id = id_map.get(id).copied().unwrap_or_else(|| {
-                    let reserved = self.next_id;
-                    self.next_id += 1;
-                    reserved
-                });
-            }
-            if rename {
-                link.master = false;
-            }
-            self.hierarchy.components.insert(id_map[&root], link);
-        }
-        for (id, name) in clipboard.hierarchy.names {
-            self.hierarchy.names.insert(id_map[&id], name);
-        }
-        // Materialize existing order before adding copied objects above it.
-        let mut existing = self.layer_ids();
-        existing.retain(|id| !id_map.values().any(|new| new == id));
-        let ranks: BTreeMap<_, _> = self
-            .hierarchy
-            .order
-            .iter()
-            .enumerate()
-            .map(|(i, id)| (*id, i))
-            .collect();
-        existing.sort_unstable_by_key(|id| ranks.get(id).map_or((1, *id), |rank| (0, *rank)));
-        let mut copied: Vec<_> = id_map.keys().copied().collect();
-        let ranks: BTreeMap<_, _> = clipboard
-            .hierarchy
-            .order
-            .iter()
-            .enumerate()
-            .map(|(i, id)| (*id, i))
-            .collect();
-        copied.sort_unstable_by_key(|id| ranks.get(id).map_or((1, *id), |rank| (0, *rank)));
-        existing.extend(copied.into_iter().map(|id| id_map[&id]));
-        self.hierarchy.order = existing;
+        copies.insert(
+            &mut self.hierarchy,
+            clipboard.hierarchy,
+            &mut self.next_id,
+            rename,
+        );
         for id in &clipboard.roots {
             let parent = clipboard.root_parents.get(id).copied().flatten();
-            let id = id_map[id];
+            let id = copies.nodes[id];
             if in_place && parent.is_none_or(|p| self.layer_editable(p)) {
                 self.restore_copy_parent(id, parent);
             } else if self.hierarchy.groups.contains_key(&id) {
@@ -645,7 +535,11 @@ impl Workspace {
             self.history.borrow_mut().record(changes, None);
         }
         self.set_selection(
-            clipboard.roots.into_iter().map(|id| id_map[&id]).collect(),
+            clipboard
+                .roots
+                .into_iter()
+                .map(|id| copies.nodes[&id])
+                .collect(),
             cx,
         );
         self.focus.focus(window, cx);

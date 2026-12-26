@@ -4,7 +4,7 @@ use crate::{
     document::Page,
     scene::{bezier, boolean, components, shape::ShapeKind},
 };
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeSet;
 
 pub(super) fn validate(page: &Page) -> Result<()> {
     for (id, group) in &page.hierarchy.groups {
@@ -109,88 +109,14 @@ pub(super) fn reparent(
     page.reparent(id, parent, before).map_err(reparent_error)
 }
 
-fn mapping(page: &mut Page, ids: BTreeSet<usize>) -> Result<BTreeMap<usize, usize>> {
-    let end = page
-        .next_id
-        .checked_add(ids.len())
-        .ok_or_else(|| Error::invalid("Node limit reached"))?;
-    let result = ids.into_iter().zip(page.next_id..end).collect();
-    page.next_id = end;
-    Ok(result)
-}
-
-fn append(page: &mut Page, mut fragment: Page) {
-    page.boards.append(&mut fragment.boards);
-    page.shapes.append(&mut fragment.shapes);
-    page.texts.append(&mut fragment.texts);
-    page.assets.append(&mut fragment.assets);
-    macro_rules! maps { ($($name:ident),*) => {$(page.hierarchy.$name.append(&mut fragment.hierarchy.$name);)*}; }
-    maps!(
-        groups,
-        parents,
-        names,
-        layouts,
-        sizing,
-        exports,
-        effects,
-        interactions,
-        components
-    );
-    page.hierarchy.order.append(&mut fragment.hierarchy.order);
-}
-
 pub(super) fn duplicate(page: &mut Page, id: usize, offset: p::Point) -> Result<usize> {
     let offset = point(offset)?;
-    let ids = subtree_editable(page, id)?;
-    let parent = components::parent(page, id);
-    let bounds =
-        components::bounds(page, id).ok_or_else(|| Error::invalid("Missing subtree bounds"))?;
-    let mut template = components::extract(page, id).map_err(|e| Error::invalid(e.to_string()))?;
-    if let Some(sizing) = page.hierarchy.sizing.get(&id) {
-        template.hierarchy.sizing.insert(id, *sizing);
-    }
-    let bindings: Vec<_> = page
-        .hierarchy
-        .components
-        .iter()
-        .filter(|(root, _)| ids.contains(root))
-        .map(|(root, b)| (*root, b.clone()))
-        .collect();
-    let mut allocated = ids.clone();
-    for (_, binding) in &bindings {
-        allocated.extend(binding.nodes.values());
-    }
-    let nodes = mapping(page, allocated)?;
-    let mut fragment = components::place(
-        &template,
-        &nodes,
-        [bounds.x + offset.x, bounds.y + offset.y],
-        None,
-    );
-    fragment.renew_node_ids();
-    // extract/place intentionally discard external links for library templates.
-    // A same-page copy keeps those links and remaps only internal destinations.
-    fragment.hierarchy.interactions = page
-        .hierarchy
-        .interactions
-        .iter()
-        .filter(|(id, _)| ids.contains(id))
-        .filter_map(|(id, action)| {
-            Some((
-                nodes[id],
-                action.remap(|target| Some(nodes.get(&target).copied().unwrap_or(target)))?,
-            ))
-        })
-        .collect();
-    for (root, mut binding) in bindings {
-        binding.master = false;
-        for id in binding.nodes.values_mut() {
-            *id = nodes[id];
-        }
-        fragment.hierarchy.components.insert(nodes[&root], binding);
-    }
-    let root = nodes[&id];
-    append(page, fragment);
+    subtree_editable(page, id)?;
+    let parent = page.parent(id);
+    let (fragment, root) = page
+        .duplicate_fragment(id, offset)
+        .map_err(|e| Error::invalid(e.to_string()))?;
+    page.append_fragment(fragment);
     reparent(page, root, parent, None)?;
     Ok(root)
 }
@@ -328,7 +254,7 @@ pub(super) fn instantiate(
     fragment.renew_node_ids();
     let root = binding.nodes[&definition.root];
     fragment.hierarchy.components.insert(root, binding);
-    append(page, fragment);
+    page.append_fragment(fragment);
     reparent(page, root, parent, None)?;
     Ok(root)
 }

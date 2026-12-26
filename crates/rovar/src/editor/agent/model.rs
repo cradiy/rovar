@@ -412,13 +412,7 @@ pub(super) fn apply(
             for id in &removed {
                 editable(page, *id)?;
             }
-            page.boards.retain(|n| !removed.contains(&n.id));
-            page.shapes.retain(|n| !removed.contains(&n.id));
-            page.texts.retain(|n| !removed.contains(&n.id));
-            page.assets.retain(|n| !removed.contains(&n.object));
-            page.hierarchy.groups.retain(|id, _| !removed.contains(id));
-            let remaining = components::ids(page);
-            page.hierarchy.retain_layers(&remaining);
+            page.remove_layers(&removed);
         }
     }
     Ok(())

@@ -105,10 +105,36 @@ pub fn bounds<A: Clone + PartialEq>(page: &Page<A>, id: usize) -> Option<Rect> {
 pub fn extract<A: Clone + PartialEq>(page: &Page<A>, root: usize) -> anyhow::Result<Page<A>> {
     let bounds = bounds(page, root).ok_or_else(|| anyhow::anyhow!("Missing component root"))?;
     let included = subtree(page, root);
-    let mut out = page.clone();
-    out.boards.retain(|x| included.contains(&x.id));
-    out.shapes.retain(|x| included.contains(&x.id));
-    out.texts.retain(|x| included.contains(&x.id));
+    let mut out = Page {
+        id: page.id.clone(),
+        name: page.name.clone(),
+        next_id: page.next_id,
+        boards: page
+            .boards
+            .iter()
+            .filter(|b| included.contains(&b.id))
+            .cloned()
+            .collect(),
+        shapes: page
+            .shapes
+            .iter()
+            .filter(|s| included.contains(&s.id))
+            .cloned()
+            .collect(),
+        texts: page
+            .texts
+            .iter()
+            .filter(|t| included.contains(&t.id))
+            .cloned()
+            .collect(),
+        hierarchy: page.hierarchy.subset(&included),
+        assets: page
+            .assets
+            .iter()
+            .filter(|a| included.contains(&a.object))
+            .cloned()
+            .collect(),
+    };
     for b in &mut out.boards {
         b.rect.x -= bounds.x;
         b.rect.y -= bounds.y;
@@ -129,7 +155,6 @@ pub fn extract<A: Clone + PartialEq>(page: &Page<A>, root: usize) -> anyhow::Res
             t.board = None;
         }
     }
-    out.hierarchy.groups.retain(|id, _| included.contains(id));
     for (id, g) in &mut out.hierarchy.groups {
         if g.board.is_none_or(|b| !included.contains(&b)) {
             if let Some(layout) = out.hierarchy.layouts.get_mut(id) {
@@ -140,12 +165,11 @@ pub fn extract<A: Clone + PartialEq>(page: &Page<A>, root: usize) -> anyhow::Res
             g.board = None;
         }
     }
-    out.hierarchy.retain_layers(&included);
+    out.hierarchy.retain_interactions(&included);
     if let Some(sizing) = out.hierarchy.sizing.get_mut(&root) {
         sizing.constraints = None;
     }
     out.hierarchy.components.clear();
-    out.assets.retain(|a| included.contains(&a.object));
     Ok(out)
 }
 
@@ -178,87 +202,12 @@ pub fn place<A: Clone>(
         }
         t.board = t.board.map(|p| nodes[&p]).or(external);
     }
-    out.hierarchy.groups = template
-        .hierarchy
-        .groups
-        .iter()
-        .map(|(id, g)| {
-            let mut g = g.clone();
-            g.board = g.board.map(|p| nodes[&p]).or(external);
-            g.mask = g.mask.map(|id| nodes[&id]);
-            (nodes[id], g)
-        })
-        .collect();
-    out.hierarchy.parents = template
-        .hierarchy
-        .parents
-        .iter()
-        .map(|(id, p)| (nodes[id], nodes[p]))
-        .collect();
-    out.hierarchy.names = template
-        .hierarchy
-        .names
-        .iter()
-        .map(|(id, n)| (nodes[id], n.clone()))
-        .collect();
-    out.hierarchy.layouts = template
-        .hierarchy
-        .layouts
-        .iter()
-        .map(|(id, l)| {
-            let mut l = l.clone();
-            if template
-                .hierarchy
-                .groups
-                .get(id)
-                .is_some_and(|g| g.board.is_none())
-            {
-                l.frame.x += offset[0];
-                l.frame.y += offset[1];
-            }
-            (nodes[id], l)
-        })
-        .collect();
-    out.hierarchy.sizing = template
-        .hierarchy
-        .sizing
-        .iter()
-        .map(|(id, s)| (nodes[id], *s))
-        .collect();
-    out.hierarchy.exports = template
-        .hierarchy
-        .exports
-        .iter()
-        .map(|(id, presets)| (nodes[id], presets.clone()))
-        .collect();
-    out.hierarchy.effects = template
-        .hierarchy
-        .effects
-        .iter()
-        .map(|(id, effects)| (nodes[id], effects.clone()))
-        .collect();
-    out.hierarchy.order = template
-        .hierarchy
-        .order
-        .iter()
-        .map(|id| nodes[id])
-        .collect();
-    out.hierarchy.start = template
-        .hierarchy
-        .start
-        .and_then(|id| nodes.get(&id).copied());
-    out.hierarchy.interactions = template
-        .hierarchy
-        .interactions
-        .iter()
-        .filter_map(|(id, action)| {
-            Some((
-                *nodes.get(id)?,
-                action.remap(|target| nodes.get(&target).copied())?,
-            ))
-        })
-        .collect();
-    out.hierarchy.components.clear();
+    out.hierarchy = out.hierarchy.remapped(
+        nodes,
+        crate::geometry::point(offset[0], offset[1]),
+        external,
+        |_| false,
+    );
     for a in &mut out.assets {
         a.object = nodes[&a.object];
     }

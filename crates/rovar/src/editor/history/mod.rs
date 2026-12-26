@@ -48,7 +48,10 @@ impl Workspace {
     }
 
     pub(super) fn saved_text(&self, index: usize, cx: &gpui::App) -> SavedText {
-        let text = &self.texts[index];
+        Self::snapshot_text(&self.texts[index], cx)
+    }
+
+    fn snapshot_text(text: &TextBox, cx: &gpui::App) -> SavedText {
         SavedText {
             uid: text.uid,
             id: text.id,
@@ -68,38 +71,28 @@ impl Workspace {
             ids.contains(&id) || parent.is_some_and(|p| ids.contains(&p))
         };
         let mut changes = Vec::new();
-        for index in (0..self.texts.len()).rev() {
-            let text = &self.texts[index];
-            if included(text.id, text.board) {
-                changes.push(Change::TextBox {
-                    id: text.id,
-                    index,
-                    value: Some(self.saved_text(index, cx)),
-                });
-                self.texts.remove(index);
-            }
+        use rovar_core::layer::transfer::take_layers;
+        for (index, text) in take_layers(&mut self.texts, |t| included(t.id, t.board)) {
+            changes.push(Change::TextBox {
+                id: text.id,
+                index,
+                value: Some(Self::snapshot_text(&text, cx)),
+            });
         }
-        for index in (0..self.shapes.len()).rev() {
-            let shape = &self.shapes[index];
-            if included(shape.id, shape.board) {
-                let shape = self.shapes.remove(index);
-                self.shape_paths.borrow_mut().remove(&shape.id);
-                changes.push(Change::Shape {
-                    id: shape.id,
-                    index,
-                    value: Some(Box::new(shape)),
-                });
-            }
+        for (index, shape) in take_layers(&mut self.shapes, |s| included(s.id, s.board)) {
+            self.shape_paths.borrow_mut().remove(&shape.id);
+            changes.push(Change::Shape {
+                id: shape.id,
+                index,
+                value: Some(Box::new(shape)),
+            });
         }
-        for index in (0..self.boards.len()).rev() {
-            if ids.contains(&self.boards[index].id) {
-                let board = self.boards.remove(index);
-                changes.push(Change::Board {
-                    id: board.id,
-                    index,
-                    value: Some(board),
-                });
-            }
+        for (index, board) in take_layers(&mut self.boards, |b| ids.contains(&b.id)) {
+            changes.push(Change::Board {
+                id: board.id,
+                index,
+                value: Some(board),
+            });
         }
         for id in &ids {
             self.hierarchy.groups.remove(id);
