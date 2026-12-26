@@ -384,25 +384,17 @@ pub(super) fn create_component(
     }
     let template = components::extract(page, id).map_err(|e| Error::invalid(e.to_string()))?;
     let component = uuid::Uuid::new_v4().to_string();
-    let baseline = serde_json::to_value(&template).map_err(|e| Error::invalid(e.to_string()))?;
-    page.hierarchy.components.insert(
-        id,
-        components::Binding {
-            component: component.clone(),
-            master: true,
-            nodes: ids.into_iter().map(|id| (id, id)).collect(),
-            baseline,
-        },
-    );
-    definitions.insert(
-        component.clone(),
-        components::Definition {
-            name,
-            source: None,
-            root: id,
-            page: template,
-        },
-    );
+    let definition = components::Definition {
+        name,
+        source: None,
+        root: id,
+        page: template,
+    };
+    let binding = definition
+        .master_binding(component.clone())
+        .map_err(|e| Error::invalid(e.to_string()))?;
+    page.hierarchy.components.insert(id, binding);
+    definitions.insert(component.clone(), definition);
     Ok(component)
 }
 
@@ -415,20 +407,19 @@ pub(super) fn instantiate(
 ) -> Result<usize> {
     let position = point(position)?;
     target_board(page, parent)?;
-    let nodes = mapping(page, components::ids(&definition.page))?;
-    let mut fragment = components::place(&definition.page, &nodes, [position.x, position.y], None);
-    fragment.renew_node_ids();
-    let root = nodes[&definition.root];
-    fragment.hierarchy.components.insert(
-        root,
-        components::Binding {
-            component,
-            master: false,
-            nodes,
-            baseline: serde_json::to_value(&definition.page)
-                .map_err(|e| Error::invalid(e.to_string()))?,
-        },
+    let binding = definition
+        .placement_binding(component, false, page.next_id)
+        .map_err(|e| Error::invalid(e.to_string()))?;
+    page.next_id += binding.nodes.len();
+    let mut fragment = components::place(
+        &definition.page,
+        &binding.nodes,
+        [position.x, position.y],
+        None,
     );
+    fragment.renew_node_ids();
+    let root = binding.nodes[&definition.root];
+    fragment.hierarchy.components.insert(root, binding);
     append(page, fragment);
     reparent(page, root, parent, None)?;
     Ok(root)

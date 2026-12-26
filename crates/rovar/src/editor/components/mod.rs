@@ -279,15 +279,7 @@ impl Workspace {
             root,
             page: template,
         };
-        let link = Binding {
-            component: id.clone(),
-            master: true,
-            nodes: model::ids(&definition.page)
-                .into_iter()
-                .map(|i| (i, i))
-                .collect(),
-            baseline: serde_json::to_value(&definition.page).unwrap(),
-        };
+        let link = definition.master_binding(id.clone()).unwrap();
         self.hierarchy.components.insert(root, link);
         self.components.definitions.insert(id, definition);
         self.record_page_edit(before);
@@ -321,32 +313,15 @@ impl Workspace {
             ));
             point(center.x - size.width / 2., center.y - size.height / 2.)
         });
-        let first = self.next_id;
-        let nodes = model::ids(&definition.page)
-            .into_iter()
-            .enumerate()
-            .map(|(n, id)| (id, first + n))
-            .collect();
+        let Ok(binding) = definition.placement_binding(id.into(), master, self.next_id) else {
+            return;
+        };
         let suppressed = self.history.borrow().suppressed;
         self.history.borrow_mut().suppressed = true;
-        self.insert_component_document(
-            Document::single(definition.page.clone()),
-            definition.name.clone(),
-            offset,
-            window,
-            cx,
-        );
+        self.insert_component_page(definition.page, definition.name, offset, window, cx);
         self.history.borrow_mut().suppressed = suppressed;
         let root = *self.selection_ids().first().unwrap();
-        self.hierarchy.components.insert(
-            root,
-            Binding {
-                component: id.into(),
-                master,
-                nodes,
-                baseline: serde_json::to_value(&definition.page).unwrap(),
-            },
-        );
+        self.hierarchy.components.insert(root, binding);
         self.avoid_component_nesting(root);
         self.record_page_edit(before);
         self.components.revision = None;

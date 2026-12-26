@@ -407,6 +407,25 @@ fn image_overrides_reset_and_unused_definitions_survive_save_and_window_transfer
                 .unwrap()
                 .image_fill
                 .asset = Some(assets[1].clone());
+            use crate::scene::presentation::{
+                Action, Interaction, paint::Paint, property::Property,
+            };
+            let paint = Paint::new(
+                rovar_core::paint::rgb(0xffffff),
+                crate::scene::artboard::FillMode::Image,
+                Default::default(),
+                this.shapes[0].image_fill.clone(),
+            );
+            this.hierarchy.interactions.insert(
+                2,
+                Interaction {
+                    click: Some(Action::SetProperty {
+                        target: 2,
+                        property: Property::Fill(paint),
+                    }),
+                    ..Default::default()
+                },
+            );
             this.shapes[0].image_fill.asset = Some(assets[2].clone());
             this.components.revision = None;
             this.sync_components(window, cx);
@@ -421,6 +440,16 @@ fn image_overrides_reset_and_unused_definitions_survive_save_and_window_transfer
                     .unwrap()
                     .hash,
                 assets[1].hash
+            );
+            let Some(Action::SetProperty { target, property }) =
+                &this.hierarchy.interactions[&child].click
+            else {
+                panic!("missing instance action")
+            };
+            assert_eq!(*target, child);
+            assert_eq!(
+                property.paint().unwrap().image.asset.as_ref().unwrap().hash,
+                assets[0].hash
             );
             this.reset_component(root, window, cx);
             assert_eq!(

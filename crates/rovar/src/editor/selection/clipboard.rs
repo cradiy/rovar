@@ -348,15 +348,14 @@ impl Workspace {
         cx.notify();
     }
 
-    pub(in crate::editor) fn insert_component_document(
+    pub(in crate::editor) fn insert_component_page(
         &mut self,
-        document: crate::document::Document,
+        mut document: crate::document::Page,
         name: String,
         offset: Point<f32>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let mut document = document.first_page().clone();
         let roots = document
             .boards
             .iter()

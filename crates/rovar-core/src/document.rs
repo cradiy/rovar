@@ -149,6 +149,36 @@ impl<A: Clone> Page<A> {
             .flat_map(|b| &b.fill_layers)
             .chain(self.shapes.iter().flat_map(|s| &s.fill_layers))
     }
+    pub fn media(&self) -> impl Iterator<Item = &A> {
+        self.boards
+            .iter()
+            .filter_map(|b| b.image_fill.asset.as_ref())
+            .chain(self.shapes.iter().flat_map(|s| {
+                [s.asset.as_ref(), s.image_fill.asset.as_ref()]
+                    .into_iter()
+                    .flatten()
+            }))
+            .chain(self.action_images())
+            .chain(
+                self.extra_fills()
+                    .filter_map(|f| f.image_fill.asset.as_ref()),
+            )
+    }
+
+    pub(crate) fn action_paints_mut(
+        &mut self,
+    ) -> impl Iterator<Item = &mut crate::presentation::paint::Paint<A>> {
+        self.hierarchy
+            .interactions
+            .values_mut()
+            .flat_map(|i| [i.click.as_mut(), i.hover.as_mut()].into_iter().flatten())
+            .flat_map(|action| action.steps_mut())
+            .filter_map(|action| match action {
+                crate::presentation::Action::SetProperty { property, .. } => property.paint_mut(),
+                _ => None,
+            })
+    }
+
     pub fn action_images(&self) -> impl Iterator<Item = &A> {
         self.hierarchy
             .interactions

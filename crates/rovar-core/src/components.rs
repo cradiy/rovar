@@ -1,4 +1,7 @@
+mod instance;
+pub mod variants;
 use crate::document::AssetUse;
+pub use instance::{Definitions, extract, place, reset_instance, synchronize};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
 #[derive(Clone, PartialEq, Serialize, Deserialize)]
@@ -47,7 +50,7 @@ fn merge(
     current.clone()
 }
 
-pub fn merge_objects<T: Serialize + serde::de::DeserializeOwned + Clone>(
+fn merge_objects<T: Serialize + serde::de::DeserializeOwned + Clone>(
     current: &mut Vec<T>,
     old: &[T],
     new: &[T],
@@ -75,7 +78,7 @@ pub fn merge_objects<T: Serialize + serde::de::DeserializeOwned + Clone>(
     Ok(())
 }
 
-pub fn merge_map<T: Serialize + serde::de::DeserializeOwned>(
+fn merge_map<T: Serialize + serde::de::DeserializeOwned>(
     current: &mut BTreeMap<usize, T>,
     old: &BTreeMap<usize, T>,
     next: &BTreeMap<usize, T>,
@@ -100,7 +103,7 @@ pub fn merge_map<T: Serialize + serde::de::DeserializeOwned>(
     Ok(())
 }
 
-pub fn merge_assets(current: &mut Vec<AssetUse>, old: &[AssetUse], next: &[AssetUse]) {
+fn merge_assets(current: &mut Vec<AssetUse>, old: &[AssetUse], next: &[AssetUse]) {
     let old_assets: BTreeMap<_, _> = old.iter().map(|a| ((a.object, a.fill), &a.hash)).collect();
     current.retain(|a| {
         old_assets.get(&(a.object, a.fill)) != Some(&&a.hash)

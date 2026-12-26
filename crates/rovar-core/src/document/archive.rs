@@ -63,23 +63,14 @@ impl<A: Clone> Loaded<A> {
                     shape.asset = Some(asset);
                 }
             }
-            for interaction in page.hierarchy.interactions.values_mut() {
-                for action in [&mut interaction.click, &mut interaction.hover]
-                    .into_iter()
-                    .flatten()
-                    .flat_map(|action| action.steps_mut())
-                {
-                    if let crate::presentation::Action::SetProperty { property, .. } = action
-                        && let Some(paint) = property.paint_mut()
-                        && let Some(hash) = &paint.image_hash
-                    {
-                        paint.image.asset = Some(
-                            self.assets
-                                .get(hash)
-                                .ok_or_else(|| anyhow::anyhow!("Missing action image"))?
-                                .clone(),
-                        );
-                    }
+            for paint in page.action_paints_mut() {
+                if let Some(hash) = &paint.image_hash {
+                    paint.image.asset = Some(
+                        self.assets
+                            .get(hash)
+                            .context("Missing action image")?
+                            .clone(),
+                    );
                 }
             }
         }
