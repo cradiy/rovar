@@ -4,26 +4,15 @@ use super::*;
 mod tests;
 mod view;
 
-// The diagonal point on a quarter-circle, measured from its bounding corner.
-const ARC_OFFSET: f32 = 1. - std::f32::consts::FRAC_1_SQRT_2;
-const SIGNS: [(f32, f32); 4] = [(1., 1.), (-1., 1.), (-1., -1.), (1., -1.)];
-
-#[derive(Clone, Copy, PartialEq, Eq)]
-struct Target {
-    id: usize,
-    corner: usize,
-}
-
-struct Edit {
-    target: Target,
-    original: Shape,
-    single: bool,
-}
+use crate::scene::bezier::{local as model, ui};
+#[cfg(test)]
+use rovar_core::drawing::corners::ARC_OFFSET;
+use rovar_core::drawing::corners::{self, Target};
+type Edit = corners::Edit<std::sync::Arc<crate::asset::FileAsset>>;
 
 pub(in crate::editor) struct State {
     hover: Option<Target>,
     drag: Option<Edit>,
-    drag_moved: bool,
     edit: Option<Edit>,
     input: Entity<TextInput>,
     invalid: bool,
@@ -47,7 +36,6 @@ impl State {
             input,
             hover: None,
             drag: None,
-            drag_moved: false,
             edit: None,
             invalid: false,
             _subscriptions: vec![submit, blur],
@@ -70,27 +58,6 @@ impl State {
     }
 }
 
-fn radius_limit(shape: &Shape) -> f32 {
-    shape.rect.width.min(shape.rect.height) / 2.
-}
-
-fn apply(shape: &mut Shape, original: &Shape, corner: usize, single: bool, radius: f32) {
-    if single {
-        let mut corners = if original.independent_corners {
-            original.corners.unwrap_or([original.radius; 4])
-        } else {
-            [original.radius; 4]
-        };
-        corners[corner] = radius;
-        shape.independent_corners = true;
-        shape.corners = Some(corners);
-    } else {
-        shape.independent_corners = original.independent_corners;
-        shape.corners = original.corners;
-        shape.radius = radius;
-    }
-}
-
 impl Workspace {
     fn corner_shape(&self, cx: &gpui::App) -> Option<&Shape> {
         if !self.multi_selection.is_empty()
@@ -110,38 +77,14 @@ impl Workspace {
             return None;
         }
         self.selected_shape().filter(|shape| {
-            shape.kind == ShapeKind::Rectangle
-                && self.layer_editable(shape.id)
-                && shape.rect.width.min(shape.rect.height) * self.view.zoom >= 80.
+            corners::available(shape, self.view.zoom) && self.layer_editable(shape.id)
         })
     }
 
     fn corner_point(&self, shape: &Shape, corner: usize) -> Point<f32> {
-        let origin = self.parent_origin(shape.board);
-        let (sx, sy) = SIGNS[corner];
-        let inset = 16. / self.view.zoom + shape.displayed_radii()[corner] * ARC_OFFSET;
-        let point = point(
-            origin.x
-                + shape.rect.x
-                + if sx > 0. {
-                    inset
-                } else {
-                    shape.rect.width - inset
-                },
-            origin.y
-                + shape.rect.y
-                + if sy > 0. {
-                    inset
-                } else {
-                    shape.rect.height - inset
-                },
-        );
-        let center = origin + crate::scene::rotation::center(shape.rect);
-        self.view.screen(crate::scene::rotation::around(
-            point,
-            center,
-            shape.layer.rotation,
-        ))
+        let origin = model(self.parent_origin(shape.board));
+        self.view
+            .screen(ui(corners::handle(shape, corner, origin, self.view.zoom)))
     }
 
     pub(in crate::editor) fn update_corner_hover(
@@ -162,23 +105,9 @@ impl Workspace {
             && local.y >= 56.
             && local.y < f32::from(self.bounds.get().size.height) - 76.;
         let target = self.corner_shape(cx).filter(|_| visible).and_then(|shape| {
-            if let Some(target) = self.corner_editor.hover.filter(|t| t.id == shape.id) {
-                let p = self.corner_point(shape, target.corner);
-                if (local.x - p.x).hypot(local.y - p.y) <= 34. {
-                    return Some(target);
-                }
-            }
-            (0..4)
-                .filter_map(|corner| {
-                    let p = self.corner_point(shape, corner);
-                    let distance = (local.x - p.x).hypot(local.y - p.y);
-                    (distance <= 30.).then_some((corner, distance))
-                })
-                .min_by(|a, b| a.1.total_cmp(&b.1))
-                .map(|(corner, _)| Target {
-                    id: shape.id,
-                    corner,
-                })
+            corners::hit_test(shape.id, self.corner_editor.hover, model(local), |i| {
+                model(self.corner_point(shape, i))
+            })
         });
         if self.corner_editor.hover != target {
             self.corner_editor.hover = target;
@@ -209,13 +138,7 @@ impl Workspace {
             return;
         }
         self.finish_corner_input(false, cx);
-        self.corner_editor.drag_moved = false;
-        let single = original.independent_corners || event.modifiers.alt;
-        self.corner_editor.drag = Some(Edit {
-            target,
-            original,
-            single,
-        });
+        self.corner_editor.drag = Some(Edit::new(target, original, event.modifiers.alt));
         self.begin(
             GestureKind::CornerRadius,
             event.position,
@@ -230,31 +153,13 @@ impl Workspace {
         delta: Point<f32>,
         cx: &mut Context<Self>,
     ) {
-        let Some(edit) = self.corner_editor.drag.as_ref() else {
+        let Some(edit) = self.corner_editor.drag.as_mut() else {
             return;
         };
-        self.corner_editor.drag_moved |= delta.x.hypot(delta.y) * self.view.zoom >= 3.;
         let Some(shape) = self.shapes.iter_mut().find(|s| s.id == edit.target.id) else {
             return;
         };
-        let delta = crate::scene::rotation::vector(delta, -edit.original.layer.rotation);
-        let (sx, sy) = SIGNS[edit.target.corner];
-        let movement = (delta.x * sx + delta.y * sy) / 2.;
-        if movement.abs() * self.view.zoom < 2. {
-            *shape = edit.original.clone();
-        } else {
-            let radius = (edit.original.displayed_radii()[edit.target.corner]
-                + movement / ARC_OFFSET)
-                .round()
-                .clamp(0., radius_limit(&edit.original));
-            apply(
-                shape,
-                &edit.original,
-                edit.target.corner,
-                edit.single || self.snapping.bypass,
-                radius,
-            );
-        }
+        edit.drag(shape, model(delta), self.view.zoom, self.snapping.bypass);
         self.sync_fields(cx);
     }
 
@@ -267,7 +172,7 @@ impl Workspace {
             .corner_editor
             .drag
             .as_ref()
-            .filter(|_| !self.corner_editor.drag_moved)
+            .filter(|edit| edit.is_click())
             .map(|edit| (edit.target, edit.single));
         self.finish_corner_radius(true, cx);
         if let Some((target, single)) = click {
@@ -312,12 +217,7 @@ impl Workspace {
         self.corner_editor
             .input
             .update(cx, |input, cx| input.set_value(value, cx));
-        let single = original.independent_corners || alt;
-        self.corner_editor.edit = Some(Edit {
-            target,
-            original,
-            single,
-        });
+        self.corner_editor.edit = Some(Edit::new(target, original, alt));
         self.corner_editor.invalid = false;
         self.corner_editor.input.focus_handle(cx).focus(window, cx);
         cx.notify();
@@ -331,8 +231,8 @@ impl Workspace {
         let Some(edit) = self.corner_editor.edit.as_ref() else {
             return true;
         };
-        let unchanged = self.corner_editor.input.read(cx).value().as_ref()
-            == edit.original.displayed_radii()[edit.target.corner].to_string();
+        let unchanged =
+            self.corner_editor.input.read(cx).value().as_ref() == edit.value().to_string();
         if !commit
             || unchanged
             || self.selected_shape != Some(edit.target.id)
@@ -343,15 +243,7 @@ impl Workspace {
             cx.notify();
             return true;
         }
-        let value = self
-            .corner_editor
-            .input
-            .read(cx)
-            .value()
-            .trim()
-            .parse::<f32>()
-            .ok()
-            .filter(|v| v.is_finite() && *v >= 0. && *v <= radius_limit(&edit.original));
+        let value = edit.parse(self.corner_editor.input.read(cx).value().as_ref());
         let Some(value) = value else {
             self.corner_editor.invalid = true;
             cx.notify();
@@ -361,13 +253,7 @@ impl Workspace {
         self.corner_editor.invalid = false;
         if let Some(index) = self.shapes.iter().position(|s| s.id == edit.target.id) {
             let before = self.shapes[index].clone();
-            apply(
-                &mut self.shapes[index],
-                &edit.original,
-                edit.target.corner,
-                edit.single,
-                value,
-            );
+            edit.apply(&mut self.shapes[index], value, false);
             if self.shapes[index] != before {
                 self.history.borrow_mut().record(
                     vec![Change::Shape {

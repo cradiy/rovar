@@ -378,6 +378,47 @@ impl<A> Shape<A> {
 }
 
 impl<A> Shape<A> {
+    /// Reflect the shape about the selection bounds, retaining parent-local coordinates.
+    pub fn flip(&mut self, mut rect: Rect, bounds: Rect, origin: Point, horizontal: bool) {
+        if horizontal {
+            rect.x = bounds.x * 2. + bounds.width - rect.x - rect.width;
+        } else {
+            rect.y = bounds.y * 2. + bounds.height - rect.y - rect.height;
+        }
+        rect.x -= origin.x;
+        rect.y -= origin.y;
+        self.rect = rect;
+        self.layer.rotation = crate::geometry::normalize(-self.layer.rotation);
+        if self.kind.is_polygon() {
+            self.mirrored[usize::from(!horizontal)] ^= true;
+        }
+        let mirror = |p: Point| {
+            use crate::geometry::point;
+            if horizontal {
+                point(1. - p.x, p.y)
+            } else {
+                point(p.x, 1. - p.y)
+            }
+        };
+        self.points.0 = Arc::new(self.points.0.iter().copied().map(mirror).collect());
+        self.nodes.0 = Arc::new(self.nodes.0.iter().map(|n| n.map(mirror)).collect());
+        if let Some(c) = self.corners {
+            self.corners = Some(if horizontal {
+                [c[1], c[0], c[3], c[2]]
+            } else {
+                [c[3], c[2], c[1], c[0]]
+            });
+        }
+        for gradient in [&mut self.gradient, &mut self.stroke.gradient] {
+            gradient.angle = (if horizontal {
+                -gradient.angle
+            } else {
+                180. - gradient.angle
+            })
+            .rem_euclid(360.);
+        }
+    }
+
     pub fn polygon_points(&self) -> Vec<Point> {
         crate::path::polygon_points(
             self.vertices,

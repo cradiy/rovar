@@ -4,6 +4,7 @@ use crate::editor::tests::{click, draw};
 use crate::scene::bezier::{Node, Nodes};
 use gpui::{TestAppContext, VisualTestContext};
 use std::collections::BTreeSet;
+use std::sync::Arc;
 
 #[gpui::test]
 fn grouped_flip_reflects_geometry_handles_corners_and_paint_with_undo(cx: &mut TestAppContext) {

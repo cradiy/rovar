@@ -1,7 +1,6 @@
 use super::*;
 use crate::i18n::t;
 use crate::ui::theme::Color;
-use std::sync::Arc;
 
 pub(super) use rovar_core::geometry::set_dimension;
 impl Workspace {
@@ -32,47 +31,16 @@ impl Workspace {
             .iter()
             .filter_map(|id| self.world_rect(*id).map(|r| (*id, r)))
             .collect();
-        for (id, mut rect) in positions {
+        for (id, rect) in positions {
             let board = self.shapes.iter().find(|s| s.id == id).unwrap().board;
             let origin = self.parent_origin(board);
-            if horizontal {
-                rect.x = bounds.x * 2. + bounds.width - rect.x - rect.width;
-            } else {
-                rect.y = bounds.y * 2. + bounds.height - rect.y - rect.height;
-            }
-            rect.x -= origin.x;
-            rect.y -= origin.y;
             let shape = self.shapes.iter_mut().find(|s| s.id == id).unwrap();
-            shape.rect = rect;
-            shape.layer.rotation = crate::scene::rotation::normalize(-shape.layer.rotation);
-            if shape.kind.is_polygon() {
-                shape.mirrored[usize::from(!horizontal)] ^= true;
-            }
-            let mirror = |p: rovar_core::geometry::Point| {
-                use rovar_core::geometry::point;
-                if horizontal {
-                    point(1. - p.x, p.y)
-                } else {
-                    point(p.x, 1. - p.y)
-                }
-            };
-            shape.points.0 = Arc::new(shape.points.0.iter().copied().map(mirror).collect());
-            shape.nodes.0 = Arc::new(shape.nodes.0.iter().map(|n| n.map(mirror)).collect());
-            if let Some(c) = shape.corners {
-                shape.corners = Some(if horizontal {
-                    [c[1], c[0], c[3], c[2]]
-                } else {
-                    [c[3], c[2], c[1], c[0]]
-                });
-            }
-            for gradient in [&mut shape.gradient, &mut shape.stroke.gradient] {
-                gradient.angle = (if horizontal {
-                    -gradient.angle
-                } else {
-                    180. - gradient.angle
-                })
-                .rem_euclid(360.);
-            }
+            shape.flip(
+                rect,
+                bounds,
+                crate::scene::bezier::local(origin),
+                horizontal,
+            );
         }
         if self.batch_changed(&before, cx) {
             self.history.borrow_mut().record(before, None);
