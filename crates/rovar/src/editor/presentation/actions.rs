@@ -13,7 +13,7 @@ impl Workspace {
         }
         let mut page = self.snapshot_page_state(cx);
         let mut changed = false;
-        let mut raised = self.presentation.raised.clone();
+        let mut raised = self.raised.clone();
         let result = (|| -> anyhow::Result<()> {
             for action in &actions {
                 match action {
@@ -60,7 +60,7 @@ impl Workspace {
         if changed {
             self.freeze_playback_visual(window, cx);
             self.apply_component_page(page, window, cx);
-            self.presentation.raised = raised;
+            self.raised = raised;
             self.presentation.playback.as_mut().unwrap().visual = transition::Visual::default();
             self.set_selection(BTreeSet::new(), cx);
         }

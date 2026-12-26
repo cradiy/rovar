@@ -18,9 +18,9 @@ mod inspector;
 mod nodes;
 mod vector_edit;
 pub(super) use drawing::Draft;
-use geometry::Geometry;
-pub(super) use geometry::GeometryKey;
+use geometry::{BuildGeometry, Geometry};
 pub(super) use nodes::NodeAction;
+use rovar_core::path::GeometryKey;
 use std::{
     cell::RefCell,
     collections::{BTreeSet, HashMap},

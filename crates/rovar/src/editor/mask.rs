@@ -1,76 +1,17 @@
 use super::*;
-use crate::{
-    i18n::t,
-    scene::{boolean, mask},
-};
+use crate::{i18n::t, scene::mask};
 use std::collections::BTreeSet;
 mod paint;
 #[cfg(test)]
 mod tests;
 
 impl Workspace {
-    pub(super) fn mask_outline(&self, source: usize) -> Rc<mask::Outline> {
-        self.mask_cache.borrow_mut().get(
-            &self.hierarchy,
-            &self.shapes,
-            &self.boards,
-            &mut self.boolean_cache.borrow_mut(),
-            source,
-        )
-    }
-
     pub(super) fn mask_hit(&self, id: usize, world: Point<f32>) -> bool {
-        let included = self.layer_ids().into_iter().collect();
-        let mut groups = mask::ancestors(&self.hierarchy, id, &included);
-        if mask::source(&self.hierarchy, id).is_some() {
-            groups.push(id);
-        }
-        groups.into_iter().all(|id| {
-            let source = mask::source(&self.hierarchy, id).unwrap();
-            self.mask_outline(source)
-                .contains(crate::scene::bezier::local(world))
-        })
-    }
-    pub(super) fn prune_masks(&mut self) {
-        for (id, group) in &mut self.model.hierarchy.groups {
-            if group
-                .mask
-                .is_some_and(|source| self.model.hierarchy.parents.get(&source) != Some(id))
-            {
-                group.mask = None;
-            }
-        }
-    }
-    pub(super) fn selected_mask(&self) -> Option<usize> {
-        let ids = self.selection_ids();
-        (ids.len() == 1)
-            .then(|| *ids.first().unwrap())
-            .filter(|id| mask::source(&self.hierarchy, *id).is_some())
+        self.model.mask_hit(id, crate::scene::bezier::local(world))
     }
 
     pub(super) fn can_mask(&self) -> bool {
-        let ids = self.selection_ids();
-        !self.preview_read_only()
-            && self.can_group()
-            && ids
-                .iter()
-                .all(|id| self.layer_editable(*id) && !self.boards.iter().any(|b| b.id == *id))
-            && self.mask_candidate().is_some()
-    }
-
-    fn mask_candidate(&self) -> Option<usize> {
-        let ids = self.selection_ids();
-        let parent = self.common_parent(&ids)?;
-        let id = self
-            .ordered_children(parent)
-            .into_iter()
-            .find(|id| ids.contains(id))?;
-        (boolean::is_boolean(&self.hierarchy, id)
-            || self
-                .shapes
-                .iter()
-                .any(|s| s.id == id && boolean::supported(s)))
-        .then_some(id)
+        !self.preview_read_only() && self.model.can_mask()
     }
 
     pub(super) fn create_mask(&mut self, window: &mut Window, cx: &mut Context<Self>) {

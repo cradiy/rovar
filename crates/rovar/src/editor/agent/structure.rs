@@ -70,7 +70,7 @@ pub(super) fn set_path(page: &mut Page, id: usize, path: &p::Path) -> Result<()>
         .iter_mut()
         .find(|s| s.id == id && s.kind == ShapeKind::Bezier)
         .ok_or_else(|| Error::invalid("path requires a bezier node"))?;
-    shape.nodes = bezier::Nodes(std::sync::Arc::new(nodes));
+    shape.nodes = rovar_core::bezier::Nodes(std::sync::Arc::new(nodes));
     shape.closed = path.closed;
     Ok(())
 }

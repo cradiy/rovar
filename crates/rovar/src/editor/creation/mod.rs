@@ -11,9 +11,7 @@ pub(super) struct BoxDraft {
 
 impl Workspace {
     pub(super) fn parent_origin(&self, board: Option<usize>) -> Point<f32> {
-        board
-            .and_then(|id| self.board_by_id(id))
-            .map_or(point(0., 0.), |b| point(b.rect.x, b.rect.y))
+        crate::scene::bezier::ui(self.board_origin(board))
     }
 
     pub(super) fn board_point(&self, board: Option<usize>, position: Point<Pixels>) -> Point<f32> {

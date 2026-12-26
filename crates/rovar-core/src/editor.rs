@@ -1,7 +1,9 @@
 //! Editable state for one open document. A host can attach its native input
 //! handler to each text box or use the shared text buffer directly.
 mod layers;
+mod organization;
 mod page;
+mod scene;
 use crate::{
     boolean,
     document::Page,
@@ -48,6 +50,8 @@ pub struct Editor<A, T = TextBuffer> {
     pub vector_hover: Option<(usize, usize)>,
     pub vector_bend: bool,
     pub vector_segment_t: f32,
+    /// Playback-only stacking overrides, excluded from the document.
+    pub raised: Vec<usize>,
     pub scene_index: RefCell<scene_index::Cache>,
     pub boolean_cache: RefCell<boolean::Cache<A>>,
     pub mask_cache: RefCell<mask::Cache<A>>,
@@ -73,6 +77,7 @@ impl<A: Clone, T> Editor<A, T> {
             vector_hover: None,
             vector_bend: false,
             vector_segment_t: 0.5,
+            raised: Vec::new(),
             scene_index: Default::default(),
             boolean_cache: Default::default(),
             mask_cache: Default::default(),

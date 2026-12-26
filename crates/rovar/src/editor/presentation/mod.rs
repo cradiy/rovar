@@ -39,7 +39,6 @@ pub(super) struct State {
     media: media::State,
     properties: properties::State,
     pub(in crate::editor) scroll: scroll::State,
-    pub(in crate::editor) raised: Vec<usize>,
 }
 
 pub(super) struct Playback {
@@ -77,7 +76,6 @@ impl State {
             media: media::State::new(window, cx),
             properties: properties::State::new(window, cx),
             scroll: scroll::State::default(),
-            raised: Vec::new(),
         }
     }
 }

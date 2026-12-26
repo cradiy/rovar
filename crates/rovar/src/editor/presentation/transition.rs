@@ -193,7 +193,7 @@ impl Workspace {
             scene.enable_preview(false);
             scene.media.videos = videos;
             scene.presentation.scroll = self.presentation.scroll.clone();
-            scene.presentation.raised = self.presentation.raised.clone();
+            scene.raised = self.raised.clone();
             scene
         });
         *visual.0.borrow_mut() = Some(scene);

@@ -100,7 +100,7 @@ impl Workspace {
                             p.overlay = None;
                             this.presentation.scroll = scroll::State::default();
                             this.presentation.scroll.active = true;
-                            this.presentation.raised.clear();
+                            this.raised.clear();
                             this.pause_media(cx);
                             cx.notify();
                         })),

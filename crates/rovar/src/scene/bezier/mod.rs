@@ -1,4 +1,4 @@
-pub(crate) use rovar_core::bezier::{Node, Nodes};
+pub(crate) use rovar_core::bezier::Node;
 pub(crate) use rovar_core::geometry::{Point, point};
 
 pub(crate) fn local(p: gpui::Point<f32>) -> Point {

@@ -1,6 +1,6 @@
 use super::*;
 use crate::i18n::t;
-use crate::scene::rotation::{self as geometry, center, normalize};
+use crate::scene::rotation::{center, normalize};
 
 pub(super) fn handle_cursor(handle: Handle, angle: f32) -> gpui::CursorStyle {
     let angle = (handle.1 as f32).atan2(handle.0 as f32).to_degrees() + angle;
@@ -16,33 +16,6 @@ pub(super) fn handle_cursor(handle: Handle, angle: f32) -> gpui::CursorStyle {
 mod tests;
 
 impl Workspace {
-    pub(super) fn object_rotation(&self, id: usize) -> f32 {
-        self.layer_info(id).map_or(0., |(s, _)| s.rotation)
-    }
-    pub(super) fn world_bounds(&self, id: usize) -> Option<Rect> {
-        self.world_rect(id)
-            .map(|r| geometry::bounds(r, self.object_rotation(id)))
-    }
-
-    pub(super) fn indexed_world_bounds(
-        &self,
-        id: usize,
-        index: &scene_index::Index,
-    ) -> Option<Rect> {
-        self.indexed_world_rect(id, index)
-            .map(|r| geometry::bounds(r, self.object_rotation(id)))
-    }
-
-    pub(super) fn indexed_world_rect(&self, id: usize, index: &scene_index::Index) -> Option<Rect> {
-        if self.hierarchy.groups.contains_key(&id)
-            && !self.hierarchy.layouts.contains_key(&id)
-            && crate::scene::mask::source(&self.hierarchy, id).is_none()
-            && !crate::scene::boolean::is_boolean(&self.hierarchy, id)
-        {
-            return index.groups.get(&id).copied();
-        }
-        self.world_rect(id)
-    }
     pub(super) fn move_rotation(
         &mut self,
         id: usize,

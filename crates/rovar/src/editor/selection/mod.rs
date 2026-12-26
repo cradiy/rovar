@@ -50,27 +50,6 @@ impl Workspace {
         self.set_selection(ids, cx);
     }
 
-    pub(super) fn object_rect(&self, id: usize) -> Option<(Option<usize>, Rect)> {
-        if let Some(group) = self.hierarchy.groups.get(&id)
-            && let Some(layout) = self.hierarchy.layouts.get(&id)
-        {
-            return Some((group.board, layout.frame));
-        }
-        self.object_info(id).map(|(board, rect, _)| (board, rect))
-    }
-
-    pub(super) fn world_rect(&self, id: usize) -> Option<Rect> {
-        if self.hierarchy.groups.contains_key(&id) {
-            return self.group_bounds(id);
-        }
-        self.object_rect(id).map(|(parent, mut rect)| {
-            let origin = self.parent_origin(parent);
-            rect.x += origin.x;
-            rect.y += origin.y;
-            rect
-        })
-    }
-
     pub(super) fn set_object_rect(&mut self, id: usize, parent: Option<usize>, rect: Rect) {
         self.set_object_geometry(id, parent, rect);
         self.refresh_constraints(id);

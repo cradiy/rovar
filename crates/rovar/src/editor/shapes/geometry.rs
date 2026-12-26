@@ -1,171 +1,45 @@
-use crate::scene::shape::{PathPoints, Shape, ShapeKind};
 use gpui::{
     FillOptions, FillRule, LineCap, LineJoin, Path, PathBuilder, PathStyle, Pixels, StrokeOptions,
     point, px,
 };
+use rovar_core::{
+    geometry::Point,
+    path::{Command, GeometryKey},
+    shape::ShapeKind,
+};
 
-/// Screen-space geometry only: moving, changing colors or toggling fill reuses it.
-#[derive(Clone, Debug, PartialEq)]
-pub(in crate::editor) struct GeometryKey {
-    pub kind: ShapeKind,
-    pub width: f32,
-    pub height: f32,
-    pub radii: [f32; 4],
-    pub stroke_width: f32,
-    pub stroke_layers: Vec<(f32, f32)>,
-    pub outset: f32,
-    pub points: PathPoints,
-    pub nodes: crate::scene::bezier::Nodes,
-    pub closed: bool,
-    pub zoom: f32,
-    pub contours: Option<crate::scene::boolean::Contours>,
-}
-
-impl GeometryKey {
-    pub fn outset(shape: &Shape, zoom: f32) -> f32 {
-        std::iter::once(&shape.stroke)
-            .chain(&shape.stroke_layers)
-            .map(|stroke| Self::stroke_outset(shape.kind, stroke, zoom))
-            .fold(0., f32::max)
-    }
-
-    fn stroke_outset(kind: ShapeKind, stroke: &crate::scene::shape::Stroke, zoom: f32) -> f32 {
-        if kind == ShapeKind::Arrow {
-            (stroke.width * 4.).max(12.) * zoom + 6.
-        } else if kind.is_path() || kind.is_polygon() {
-            (stroke.width * zoom / 2.).max(6.)
-        } else {
-            stroke.outset() * zoom
+fn record(path: &mut PathBuilder) -> impl FnMut(Command) + '_ {
+    let pixel = |p: Point| point(px(p.x), px(p.y));
+    move |op| match op {
+        Command::Move(p) => {
+            path.move_to(pixel(p));
         }
-    }
-
-    pub fn new(shape: &Shape, zoom: f32) -> Self {
-        Self {
-            kind: if shape.kind.is_polygon() {
-                ShapeKind::Bezier
-            } else {
-                shape.kind
-            },
-            width: shape.rect.width * zoom,
-            height: shape.rect.height * zoom,
-            radii: shape.displayed_radii().map(|r| r * zoom),
-            stroke_width: if shape.stroke.enabled {
-                shape.stroke.width * zoom
-            } else {
-                0.
-            },
-            outset: Self::stroke_outset(shape.kind, &shape.stroke, zoom),
-            stroke_layers: shape
-                .stroke_layers
-                .iter()
-                .map(|s| {
-                    (
-                        if s.enabled { s.width * zoom } else { 0. },
-                        Self::stroke_outset(shape.kind, s, zoom),
-                    )
-                })
-                .collect(),
-            points: shape.points.clone(),
-            nodes: if shape.kind.is_polygon() {
-                crate::scene::bezier::Nodes(std::sync::Arc::new(
-                    shape
-                        .polygon_points()
-                        .into_iter()
-                        .map(crate::scene::bezier::Node::corner)
-                        .collect(),
-                ))
-            } else {
-                shape.nodes.clone()
-            },
-            closed: shape.editable_closed(),
-            zoom,
-            contours: None,
+        Command::Line(p) => {
+            path.line_to(pixel(p));
         }
-    }
-
-    fn contour(&self, builder: &mut PathBuilder, offset: f32) {
-        let x = self.outset - offset;
-        let y = x;
-        let w = self.width + offset * 2.;
-        let h = self.height + offset * 2.;
-        if w <= 0. || h <= 0. {
-            return;
+        Command::Arc { radii, end } => {
+            path.arc_to(pixel(radii), px(0.), false, true, pixel(end));
         }
-        if self.kind == ShapeKind::Ellipse {
-            builder.move_to(point(px(x + w), px(y + h / 2.)));
-            builder.arc_to(
-                point(px(w / 2.), px(h / 2.)),
-                px(0.),
-                false,
-                true,
-                point(px(x), px(y + h / 2.)),
-            );
-            builder.arc_to(
-                point(px(w / 2.), px(h / 2.)),
-                px(0.),
-                false,
-                true,
-                point(px(x + w), px(y + h / 2.)),
-            );
-        } else {
-            let [tl, tr, br, bl] = self.radii.map(|r| {
-                if r == 0. {
-                    0.
-                } else {
-                    (r + offset).max(0.).min(w / 2.).min(h / 2.)
-                }
-            });
-            builder.move_to(point(px(x + tl), px(y)));
-            builder.line_to(point(px(x + w - tr), px(y)));
-            arc(builder, tr, x + w, y + tr);
-            builder.line_to(point(px(x + w), px(y + h - br)));
-            arc(builder, br, x + w - br, y + h);
-            builder.line_to(point(px(x + bl), px(y + h)));
-            arc(builder, bl, x, y + h - bl);
-            builder.line_to(point(px(x), px(y + tl)));
-            arc(builder, tl, x + tl, y);
+        Command::Cubic {
+            control1,
+            control2,
+            end,
+        } => {
+            path.cubic_bezier_to(pixel(end), pixel(control1), pixel(control2));
         }
-        builder.close();
-    }
-
-    fn bezier_contour(&self, path: &mut PathBuilder) {
-        let to_pixel = |p: rovar_core::geometry::Point| {
-            point(
-                px(self.outset + p.x * self.width),
-                px(self.outset + p.y * self.height),
-            )
-        };
-        if let Some(contours) = &self.contours {
-            for contour in contours.iter() {
-                if let Some(first) = contour.first() {
-                    path.move_to(to_pixel(*first));
-                    for p in &contour[1..] {
-                        path.line_to(to_pixel(*p));
-                    }
-                    path.close();
-                }
-            }
-            return;
-        }
-        let Some(first) = self.nodes.0.first() else {
-            return;
-        };
-        path.move_to(to_pixel(first.anchor));
-        let segments = self.nodes.0.len().saturating_sub(1)
-            + usize::from(self.closed && self.nodes.0.len() > 1);
-        for i in 0..segments {
-            let a = self.nodes.0[i];
-            let b = self.nodes.0[(i + 1) % self.nodes.0.len()];
-            path.cubic_bezier_to(
-                to_pixel(b.anchor),
-                to_pixel(a.outgoing),
-                to_pixel(b.incoming),
-            );
-        }
-        if self.closed {
+        Command::Close => {
             path.close();
         }
     }
+}
+
+pub(super) trait BuildGeometry {
+    fn build(self) -> Geometry;
+    fn build_single(self) -> Geometry;
+    fn bezier_geometry(self) -> Geometry;
+}
+
+impl BuildGeometry for GeometryKey {
     fn bezier_geometry(self) -> Geometry {
         let mut tolerance = 0.1;
         // Retry with coarser tessellation if exceptionally complex curves exceed u16 indices.
@@ -176,7 +50,7 @@ impl GeometryKey {
                     .with_tolerance(tolerance),
             ));
             if self.closed && (self.contours.is_some() || self.nodes.0.len() >= 2) {
-                self.bezier_contour(&mut fill);
+                self.bezier_contour(record(&mut fill));
             }
             let mut stroke =
                 PathBuilder::stroke(px(self.stroke_width)).with_style(PathStyle::Stroke(
@@ -187,7 +61,7 @@ impl GeometryKey {
                         .with_tolerance(tolerance),
                 ));
             if self.stroke_width > 0. && (self.contours.is_some() || self.nodes.0.len() >= 2) {
-                self.bezier_contour(&mut stroke);
+                self.bezier_contour(record(&mut stroke));
             }
             match (fill.build(), stroke.build()) {
                 (Ok(fill), Ok(stroke)) => break (fill, stroke),
@@ -208,7 +82,7 @@ impl GeometryKey {
             layers: Vec::new(),
         }
     }
-    pub fn build(self) -> Geometry {
+    fn build(self) -> Geometry {
         let layers = self
             .stroke_layers
             .iter()
@@ -247,38 +121,7 @@ impl GeometryKey {
                             .with_line_cap(LineCap::Round)
                             .with_line_join(LineJoin::Round),
                     ));
-                for (index, p) in self.points.0.iter().enumerate() {
-                    let p = point(
-                        px(self.outset + p.x * self.width),
-                        px(self.outset + p.y * self.height),
-                    );
-                    if index == 0 {
-                        path.move_to(p);
-                    } else {
-                        path.line_to(p);
-                    }
-                }
-                if self.kind == ShapeKind::Arrow {
-                    let a = point(
-                        self.points.0[0].x * self.width / self.zoom,
-                        self.points.0[0].y * self.height / self.zoom,
-                    );
-                    let b = point(
-                        self.points.0[1].x * self.width / self.zoom,
-                        self.points.0[1].y * self.height / self.zoom,
-                    );
-                    let [left, right] =
-                        crate::scene::shape::arrow_wings(a, b, self.stroke_width / self.zoom);
-                    let pixel = |p: gpui::Point<f32>| {
-                        point(
-                            px(self.outset + p.x * self.zoom),
-                            px(self.outset + p.y * self.zoom),
-                        )
-                    };
-                    path.move_to(pixel(left));
-                    path.line_to(pixel(b));
-                    path.line_to(pixel(right));
-                }
+                self.open_path(record(&mut path));
                 path.build().expect("bounded open path")
             });
             return Geometry {
@@ -289,7 +132,7 @@ impl GeometryKey {
             };
         }
         let mut fill = PathBuilder::fill();
-        self.contour(&mut fill, 0.);
+        self.contour(0., record(&mut fill));
         let fill = fill.build().expect("bounded shape contour");
         let stroke = (self.stroke_width > 0.).then(|| {
             // Two contours with even-odd fill leave a real transparent hole.
@@ -297,8 +140,8 @@ impl GeometryKey {
             let mut ring = PathBuilder::fill().with_style(PathStyle::Fill(
                 FillOptions::default().with_fill_rule(FillRule::EvenOdd),
             ));
-            self.contour(&mut ring, self.outset);
-            self.contour(&mut ring, self.outset - self.stroke_width);
+            self.contour(self.outset, record(&mut ring));
+            self.contour(self.outset - self.stroke_width, record(&mut ring));
             ring.build().expect("bounded shape stroke contours")
         });
         Geometry {
@@ -317,18 +160,9 @@ pub(in crate::editor) struct Geometry {
     pub layers: Vec<Geometry>,
 }
 
-fn arc(builder: &mut PathBuilder, radius: f32, x: f32, y: f32) {
-    let end = point(px(x), px(y));
-    if radius > 0. {
-        builder.arc_to(point(px(radius), px(radius)), px(0.), false, true, end);
-    } else {
-        builder.line_to(end);
-    }
-}
-
 #[cfg(test)]
 mod tests {
-    use super::GeometryKey;
+    use super::{BuildGeometry, GeometryKey};
     use crate::{
         scene::artboard::Rect,
         scene::shape::{Shape, ShapeExt, ShapeKind, StrokeAlign},

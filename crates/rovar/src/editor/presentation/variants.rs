@@ -96,9 +96,9 @@ impl Workspace {
                     self.apply_component_page(page, window, cx);
                     if let Some(visible) = visibility {
                         // Revealed containers form a playback-only stack above sibling controls.
-                        self.presentation.raised.retain(|id| id != target);
+                        self.raised.retain(|id| id != target);
                         if visible {
-                            self.presentation.raised.push(*target);
+                            self.raised.push(*target);
                         }
                     }
                     self.presentation.playback.as_mut().unwrap().visual =
@@ -278,7 +278,7 @@ impl Workspace {
                     let page = self.snapshot_page_state(cx);
                     let p = self.presentation.playback.as_ref().unwrap();
                     let restore = Some(HoverSnapshot {
-                        raised: self.presentation.raised.clone(),
+                        raised: self.raised.clone(),
                         media: action.steps().iter().filter_map(|a| match a { Action::Media { target, .. } => Some(*target), _ => None })
                             .collect::<BTreeSet<_>>().into_iter().map(|target| (target, self.media_snapshot(target, cx))).collect(),
                         media_only: action.steps().iter().all(|a| matches!(a, Action::Media { .. })),
@@ -346,7 +346,7 @@ impl Workspace {
         for (target, state) in snapshot.media {
             self.restore_media(target, state, window, cx);
         }
-        self.presentation.raised = snapshot.raised;
+        self.raised = snapshot.raised;
         self.restore_playback_visual(snapshot.visual);
         let p = self.presentation.playback.as_mut().unwrap();
         p.current = snapshot.current;

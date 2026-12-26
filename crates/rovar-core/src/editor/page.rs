@@ -31,6 +31,7 @@ impl<A: Clone, T> Editor<A, T> {
         self.selected_text = None;
         self.selected_shape = None;
         self.multi_selection.clear();
+        self.raised.clear();
         self.vector_edit = None;
         self.selected_node = None;
         self.vector_hover = None;

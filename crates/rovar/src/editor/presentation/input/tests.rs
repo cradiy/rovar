@@ -94,12 +94,12 @@ fn revealed_containers_cover_sibling_hotspots_without_reordering_the_document(
                     p.playback_hit(point(60., 85.), Trigger::Click),
                     Some((option, Action::Back))
                 );
-                p.presentation.raised.clear();
+                p.raised.clear();
                 assert_eq!(
                     p.playback_hit(point(60., 85.), Trigger::Click),
                     Some((trigger, toggle.clone()))
                 );
-                p.presentation.raised.push(popup);
+                p.raised.push(popup);
                 assert_eq!(
                     p.playback_hit(point(60., 85.), Trigger::Click),
                     Some((option, Action::Back))
@@ -127,7 +127,7 @@ fn revealed_containers_cover_sibling_hotspots_without_reordering_the_document(
                     Some((option, Action::Back))
                 );
                 p.leave_playback_hover(window, cx);
-                assert!(p.presentation.raised.is_empty());
+                assert!(p.raised.is_empty());
                 assert_eq!(
                     p.playback_hit(point(60., 85.), Trigger::Click),
                     Some((trigger, toggle))

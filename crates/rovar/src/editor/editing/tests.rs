@@ -1,8 +1,8 @@
 use super::*;
 use crate::editor::layout::tests::fixture;
 use crate::editor::tests::{click, draw};
-use crate::scene::bezier::{Node, Nodes};
 use gpui::{TestAppContext, VisualTestContext};
+use rovar_core::bezier::{Node, Nodes};
 use std::collections::BTreeSet;
 use std::sync::Arc;
 

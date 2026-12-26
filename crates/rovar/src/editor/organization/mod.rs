@@ -1,6 +1,6 @@
 use super::*;
 use crate::scene::layer::{LayerGroup, LayerState};
-use std::collections::{BTreeSet, HashMap};
+use std::collections::BTreeSet;
 mod controls;
 
 #[derive(Default)]
@@ -11,94 +11,6 @@ pub(super) struct LayerDrag {
 }
 
 impl Workspace {
-    pub(super) fn layer_parent(&self, id: usize) -> Option<usize> {
-        self.hierarchy.parents.get(&id).copied().or_else(|| {
-            self.hierarchy
-                .groups
-                .get(&id)
-                .and_then(|g| g.board)
-                .or_else(|| self.object_rect(id).and_then(|(board, _)| board))
-        })
-    }
-
-    pub(super) fn ancestors(&self, id: usize) -> Vec<usize> {
-        let mut result = Vec::new();
-        let mut parent = self.layer_parent(id);
-        while let Some(id) = parent {
-            if result.contains(&id) {
-                break;
-            }
-            result.push(id);
-            parent = self.layer_parent(id);
-        }
-        result
-    }
-
-    pub(super) fn layer_ids(&self) -> Vec<usize> {
-        self.boards
-            .iter()
-            .map(|b| b.id)
-            .chain(self.texts.iter().map(|t| t.id))
-            .chain(self.shapes.iter().map(|s| s.id))
-            .chain(self.hierarchy.groups.keys().copied())
-            .collect()
-    }
-
-    pub(super) fn hierarchy_children(&self) -> HashMap<Option<usize>, Vec<usize>> {
-        let mut children = self.hierarchy_children_unordered();
-        rovar_core::scene_index::sort_children(&mut children, &self.hierarchy.order);
-        children
-    }
-
-    fn hierarchy_children_unordered(&self) -> HashMap<Option<usize>, Vec<usize>> {
-        self.hierarchy.children(
-            self.boards
-                .iter()
-                .map(|b| (b.id, None))
-                .chain(self.shapes.iter().map(|s| (s.id, s.board)))
-                .chain(self.texts.iter().map(|t| (t.id, t.board))),
-        )
-    }
-
-    pub(super) fn ordered_children(&self, parent: Option<usize>) -> Vec<usize> {
-        self.hierarchy_children()
-            .remove(&parent)
-            .unwrap_or_default()
-    }
-
-    pub(super) fn paint_order(&self) -> Vec<usize> {
-        self.canvas_layer_order()
-            .into_iter()
-            .filter(|id| {
-                !self.hierarchy.groups.contains_key(id)
-                    || crate::scene::boolean::is_boolean(&self.hierarchy, *id)
-                    || crate::scene::mask::source(&self.hierarchy, *id).is_some()
-                    || self.hierarchy.groups[id].layer.composited()
-            })
-            .collect()
-    }
-
-    pub(super) fn canvas_layer_order(&self) -> Vec<usize> {
-        let hidden = self
-            .boards
-            .iter()
-            .map(|b| (b.id, b.layer.hidden))
-            .chain(self.shapes.iter().map(|s| (s.id, s.layer.hidden)))
-            .chain(self.texts.iter().map(|t| (t.id, t.layer.hidden)))
-            .chain(
-                self.hierarchy
-                    .groups
-                    .iter()
-                    .map(|(id, g)| (*id, g.layer.hidden)),
-            )
-            .collect();
-        rovar_core::scene_index::visible_layers(
-            self.hierarchy_children(),
-            &self.presentation.raised,
-            &hidden,
-        )
-    }
-
     // Place the group's hit area below its children, at the group's own layer depth.
     pub(super) fn group_element(
         &self,
@@ -158,133 +70,6 @@ impl Workspace {
                 )
                 .into_any_element(),
         )
-    }
-
-    pub(super) fn descendants(&self, roots: &BTreeSet<usize>) -> BTreeSet<usize> {
-        let children = self.hierarchy_children_unordered();
-        let mut visited = rovar_core::layer::descendants(&children, roots.iter().copied());
-        for id in roots {
-            if !self.hierarchy.groups.contains_key(id) && self.object_info(*id).is_none() {
-                visited.remove(id);
-            }
-        }
-        visited
-    }
-
-    /// Group appearance edits reach vector leaves, without changing the selection.
-    pub(super) fn appearance_targets(&self) -> BTreeSet<usize> {
-        let mut targets = self.selection_ids();
-        let mut groups = Vec::new();
-        targets.retain(|id| {
-            if !self.layer_editable(*id) {
-                return false;
-            }
-            if self.hierarchy.groups.contains_key(id) {
-                groups.push(*id);
-                false
-            } else {
-                !self
-                    .shapes
-                    .iter()
-                    .any(|s| s.id == *id && s.kind.is_playable())
-            }
-        });
-        if groups.is_empty() {
-            return targets;
-        }
-        let mut ids = BTreeSet::new();
-        {
-            let children = self.hierarchy_children_unordered();
-            while let Some(group) = groups.pop() {
-                if !self.hierarchy.groups[&group].layer.editable()
-                    || crate::scene::boolean::is_boolean(&self.hierarchy, group)
-                {
-                    continue;
-                }
-                let mask = crate::scene::mask::source(&self.hierarchy, group);
-                for &id in children.get(&Some(group)).into_iter().flatten() {
-                    if Some(id) == mask {
-                        continue;
-                    }
-                    if self.hierarchy.groups.contains_key(&id) {
-                        groups.push(id);
-                    } else {
-                        ids.insert(id);
-                    }
-                }
-            }
-        }
-        for shape in &self.shapes {
-            if ids.contains(&shape.id) && shape.layer.editable() && !shape.kind.is_asset() {
-                targets.insert(shape.id);
-            }
-        }
-        targets
-    }
-
-    /// Expand groups, but not boards: moving a board already moves its contents.
-    pub(super) fn operation_ids(&self) -> BTreeSet<usize> {
-        let all = self.descendants(&self.selection_ids());
-        all.iter()
-            .copied()
-            .filter(|id| {
-                (!self.hierarchy.groups.contains_key(id) || self.hierarchy.layouts.contains_key(id))
-                    && !self.ancestors(*id).iter().any(|p| {
-                        all.contains(p)
-                            && (self.boards.iter().any(|b| b.id == *p)
-                                || self.hierarchy.layouts.contains_key(p))
-                    })
-            })
-            .collect()
-    }
-
-    pub(super) fn group_bounds(&self, id: usize) -> Option<Rect> {
-        if let Some(source) = crate::scene::mask::source(&self.hierarchy, id)
-            && let Some(bounds) = self.mask_outline(source).bounds()
-        {
-            return Some(bounds);
-        }
-        if crate::scene::boolean::is_boolean(&self.hierarchy, id)
-            && let Some(g) = self.boolean_geometry(id).filter(|g| !g.contours.is_empty())
-        {
-            let mut rect = g.shape.rect;
-            let origin = self.parent_origin(g.shape.board);
-            rect.x += origin.x;
-            rect.y += origin.y;
-            return Some(rect);
-        }
-        if let Some(layout) = self.hierarchy.layouts.get(&id) {
-            let mut rect = layout.frame;
-            let origin = self.parent_origin(self.hierarchy.groups.get(&id)?.board);
-            rect.x += origin.x;
-            rect.y += origin.y;
-            return Some(rect);
-        }
-        self.scene_index().groups.get(&id).copied()
-    }
-
-    pub(super) fn group_target(&self, id: usize) -> usize {
-        self.ancestors(id)
-            .into_iter()
-            .rfind(|p| self.hierarchy.groups.contains_key(p))
-            .unwrap_or(id)
-    }
-
-    pub(super) fn snapshot_hierarchy(&self) -> Change {
-        Change::Hierarchy {
-            value: self.hierarchy.clone(),
-            selection: self.selection_ids(),
-        }
-    }
-
-    pub(super) fn common_parent(&self, ids: &BTreeSet<usize>) -> Option<Option<usize>> {
-        self.hierarchy
-            .common_parent(ids, |id| self.object_rect(id).and_then(|(board, _)| board))
-    }
-
-    pub(super) fn can_group(&self) -> bool {
-        let ids = self.selection_ids();
-        ids.len() > 1 && self.common_parent(&ids).is_some()
     }
 
     pub(super) fn group_selection(&mut self, cx: &mut Context<Self>) {
@@ -371,15 +156,6 @@ impl Workspace {
         cx.notify();
     }
 
-    pub(super) fn set_sibling_order(&mut self, ids: &[usize]) {
-        self.hierarchy.order = rovar_core::layer::order::replace_siblings(
-            self.layer_ids(),
-            &self.hierarchy.order,
-            ids,
-        );
-        self.prune_masks();
-    }
-
     pub(super) fn shift_layers(&mut self, forward: bool, edge: bool, cx: &mut Context<Self>) {
         let selected = self.selection_ids();
         let Some(parent) = self.common_parent(&selected) else {
@@ -430,12 +206,7 @@ impl Workspace {
     }
 
     pub(super) fn prune_hierarchy(&mut self) {
-        let children = self.hierarchy_children_unordered();
-        self.hierarchy.prune_empty_groups(children);
-        let ids: BTreeSet<_> = self.layer_ids().into_iter().collect();
-        self.hierarchy.retain_layers(&ids);
-        self.prune_masks();
-        self.boolean_cache.borrow_mut().retain(&self.hierarchy);
+        let ids = self.model.prune_hierarchy();
         self.shape_paths
             .borrow_mut()
             .retain(|id, _| ids.contains(id));

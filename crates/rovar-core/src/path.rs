@@ -1,8 +1,10 @@
+mod draw;
 use crate::{
     bezier::Node,
     geometry::{Point, Rect, point},
     shape::ShapeKind,
 };
+pub use draw::{Command, GeometryKey};
 use std::sync::Arc;
 
 /// Immutable normalized points shared by rendering and history snapshots.

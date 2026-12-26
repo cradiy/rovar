@@ -1,7 +1,6 @@
 use crate::i18n::t;
 use crate::scene::artboard::{FillMode, Rect};
-use crate::scene::bezier;
-use gpui::{Background, Point};
+use gpui::Background;
 
 pub(crate) use rovar_core::shape::{ShapeKind, StrokeAlign};
 pub(crate) fn label(kind: ShapeKind) -> &'static str {
@@ -23,12 +22,6 @@ pub(crate) fn label(kind: ShapeKind) -> &'static str {
 
 use super::paint::PaintBackground;
 pub(crate) use rovar_core::paint::Stroke;
-
-pub(crate) use rovar_core::path::PathPoints;
-
-pub(crate) fn arrow_wings(a: Point<f32>, b: Point<f32>, width: f32) -> [Point<f32>; 2] {
-    rovar_core::path::arrow_wings(bezier::local(a), bezier::local(b), width).map(bezier::ui)
-}
 
 pub(crate) type Shape = rovar_core::shape::Shape<std::sync::Arc<crate::asset::FileAsset>>;
 

@@ -1,4 +1,5 @@
 use super::*;
+use crate::scene::boolean;
 use crate::{
     document::{Page, export::Format},
     editor::tests::{click, draw, open},

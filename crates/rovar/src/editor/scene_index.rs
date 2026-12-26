@@ -1,76 +1,9 @@
-use super::*;
 pub(super) use rovar_core::scene_index::Index;
-use rovar_core::scene_index::{Kind, Node};
-use std::rc::Rc;
-
-impl Workspace {
-    // Compare geometry directly: previews can change it before history is committed.
-    // Pan, zoom, selection and paint changes reuse the index without rebuilding maps.
-    pub(super) fn scene_index(&self) -> Rc<Index> {
-        self.scene_index.borrow_mut().resolve(
-            || self.geometry_nodes(),
-            &self.hierarchy.order,
-            &self.hierarchy.parents,
-            &self.presentation.raised,
-        )
-    }
-
-    fn geometry_nodes(&self) -> impl Iterator<Item = Node> + '_ {
-        self.boards
-            .iter()
-            .map(|b| (Kind::Board, b.id, None, Some(b.rect), b.layer, 0.))
-            .chain(self.shapes.iter().map(|s| {
-                (
-                    Kind::Shape,
-                    s.id,
-                    s.board,
-                    Some(s.rect),
-                    s.layer,
-                    shapes::GeometryKey::outset(s, 1.),
-                )
-            }))
-            .chain(
-                self.texts
-                    .iter()
-                    .map(|t| (Kind::Text, t.id, t.board, Some(t.rect), t.layer, 0.)),
-            )
-            .chain(self.hierarchy.groups.iter().map(|(id, g)| {
-                (
-                    Kind::Group,
-                    *id,
-                    g.board,
-                    self.hierarchy.layouts.get(id).map(|layout| layout.frame),
-                    g.layer,
-                    0.,
-                )
-            }))
-            .map(|(kind, id, board, rect, layer, outset)| Node {
-                kind,
-                id,
-                board,
-                rect,
-                rotation: layer.rotation,
-                hidden: layer.hidden,
-                outset: outset
-                    + self
-                        .hierarchy
-                        .effects
-                        .get(&id)
-                        .map_or(0., |effects| crate::scene::effects::padding(effects)),
-                unbounded: kind == Kind::Group
-                    && (self.hierarchy.layouts.contains_key(&id)
-                        || self
-                            .hierarchy
-                            .groups
-                            .get(&id)
-                            .is_some_and(|g| g.boolean.is_some())),
-            })
-    }
-}
 
 #[cfg(test)]
 mod tests {
-    use super::*;
+    use super::super::*;
+    use std::rc::Rc;
 
     #[gpui::test]
     fn viewport_queries_keep_order_and_refresh_stroke_and_effect_extents(

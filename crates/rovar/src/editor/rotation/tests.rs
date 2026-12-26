@@ -1,5 +1,6 @@
 use super::*;
 use crate::editor::tests::{click, draw, open};
+use crate::scene::rotation as geometry;
 use gpui::{EntityInputHandler, Modifiers, TestAppContext, VisualTestContext, WindowHandle};
 use std::collections::BTreeSet;
 
