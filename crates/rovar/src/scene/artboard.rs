@@ -144,39 +144,7 @@ impl Viewport {
     }
 }
 
-#[derive(Clone, Copy, Debug)]
-pub struct Handle(pub i8, pub i8);
-
-impl Handle {
-    pub const ALL: [Self; 8] = [
-        Self(-1, -1),
-        Self(0, -1),
-        Self(1, -1),
-        Self(1, 0),
-        Self(1, 1),
-        Self(0, 1),
-        Self(-1, 1),
-        Self(-1, 0),
-    ];
-
-    pub fn resize(self, start: Rect, delta: Point<f32>, limits: (Point<f32>, Point<f32>)) -> Rect {
-        let (min, max) = limits;
-        let mut result = start;
-        if self.0 != 0 {
-            result.width = (start.width + delta.x * self.0 as f32).clamp(min.x, max.x);
-            if self.0 < 0 {
-                result.x = start.x + start.width - result.width;
-            }
-        }
-        if self.1 != 0 {
-            result.height = (start.height + delta.y * self.1 as f32).clamp(min.y, max.y);
-            if self.1 < 0 {
-                result.y = start.y + start.height - result.height;
-            }
-        }
-        result
-    }
-}
+pub use rovar_core::selection::resize::Handle;
 
 #[cfg(test)]
 mod tests {
@@ -251,35 +219,6 @@ mod tests {
         assert!(gradient.remove_stop(inserted));
         assert!(!gradient.remove_stop(0));
         assert_eq!(gradient.stops().len(), 2);
-    }
-
-    #[test]
-    fn resize_crossing_opposite_edge_clamps_without_moving_that_edge() {
-        let start = Rect {
-            x: -20.,
-            y: 30.,
-            width: 200.,
-            height: 100.,
-        };
-        let limits = (point(MIN_SIZE, MIN_SIZE), point(MAX_SIZE, MAX_SIZE));
-        let result = Handle(-1, -1).resize(start, point(500., 400.), limits);
-        assert_eq!(
-            result,
-            Rect {
-                x: 179.,
-                y: 129.,
-                width: 1.,
-                height: 1.
-            }
-        );
-        let right = Handle(1, 0).resize(start, point(80., 999.), limits);
-        assert_eq!(
-            right,
-            Rect {
-                width: 280.,
-                ..start
-            }
-        );
     }
 
     #[test]

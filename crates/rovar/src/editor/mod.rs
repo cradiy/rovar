@@ -90,7 +90,6 @@ pub(crate) struct Workspace {
     duplicate: Option<selection::Duplicate>,
     selection_resize: Option<selection::Resize>,
     marquee: Option<selection::Marquee>,
-    marquee_additive: bool,
     batch_before: Vec<Change>,
     batch_values: Vec<(usize, f32)>,
     boards: Vec<Artboard>,

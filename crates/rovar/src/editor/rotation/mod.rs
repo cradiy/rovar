@@ -56,19 +56,15 @@ impl Workspace {
             return;
         };
         let pivot = self.bounds.get().origin + self.view.screen(center(rect)).map(px);
-        let a = (start - pivot).map(f32::from);
-        let b = (position - pivot).map(f32::from);
-        if b.x.hypot(b.y) < 2. {
+        use crate::scene::bezier::local;
+        let Some(angle) = rovar_core::selection::rotation(
+            original,
+            local(pivot.map(f32::from)),
+            local(start.map(f32::from)),
+            local(position.map(f32::from)),
+            shift,
+        ) else {
             return;
-        }
-        let angle = original + normalize((b.y.atan2(b.x) - a.y.atan2(a.x)).to_degrees());
-        let moved = (position - start).map(f32::from);
-        let angle = if moved.x.hypot(moved.y) < 3. {
-            original
-        } else if shift {
-            normalize((angle / 15.).round() * 15.)
-        } else {
-            normalize(angle)
         };
         if let Some(layer) = self.layer_state_mut(id) {
             layer.rotation = angle;

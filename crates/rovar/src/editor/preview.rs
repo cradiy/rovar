@@ -1,4 +1,3 @@
-use super::selection::Marquee;
 use super::*;
 use std::collections::BTreeSet;
 
@@ -82,15 +81,12 @@ impl Workspace {
             let hit = self.canvas_layer_order().into_iter().rev().find(|id| {
                 self.layer_editable(*id)
                     && self.world_rect(*id).is_some_and(|rect| {
-                        let p = crate::scene::rotation::around(
-                            position,
-                            crate::scene::rotation::center(rect),
-                            -self.object_rotation(*id),
-                        );
-                        p.x >= rect.x
-                            && p.y >= rect.y
-                            && p.x <= rect.x + rect.width
-                            && p.y <= rect.y + rect.height
+                        rovar_core::selection::hit(
+                            rect,
+                            self.object_rotation(*id),
+                            crate::scene::bezier::local(position),
+                            0.,
+                        )
                     })
             });
             if let Some(id) = hit {
@@ -109,16 +105,7 @@ impl Workspace {
                     self.set_selection(BTreeSet::from([id]), cx);
                 }
             } else {
-                let initial = self.selection_ids();
-                self.marquee = Some(Marquee {
-                    start: position,
-                    rect: creation::drag_rect(position, position, false),
-                    initial,
-                });
-                self.marquee_additive = event.modifiers.shift;
-                if !event.modifiers.shift {
-                    self.select(None, cx);
-                }
+                self.begin_marquee(position, event.modifiers.shift, cx);
             }
         }
         cx.stop_propagation();

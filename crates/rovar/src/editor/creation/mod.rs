@@ -14,31 +14,6 @@ pub(super) struct BoxDraft {
     pub rect: Rect,
 }
 
-pub(super) fn drag_rect(start: Point<f32>, end: Point<f32>, square: bool) -> Rect {
-    let mut delta = end - start;
-    if square {
-        let side = delta.x.abs().max(delta.y.abs());
-        delta = point(
-            if delta.x < 0. { -side } else { side },
-            if delta.y < 0. { -side } else { side },
-        );
-    }
-    delta.x = delta.x.clamp(
-        -crate::scene::artboard::MAX_SIZE,
-        crate::scene::artboard::MAX_SIZE,
-    );
-    delta.y = delta.y.clamp(
-        -crate::scene::artboard::MAX_SIZE,
-        crate::scene::artboard::MAX_SIZE,
-    );
-    Rect {
-        x: start.x + delta.x.min(0.),
-        y: start.y + delta.y.min(0.),
-        width: delta.x.abs(),
-        height: delta.y.abs(),
-    }
-}
-
 impl Workspace {
     pub(super) fn activate_drawing(
         &mut self,

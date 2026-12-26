@@ -13,12 +13,7 @@ pub(super) struct Duplicate {
     pub source_origin: Point<f32>,
 }
 
-#[derive(Clone)]
-pub(super) struct Marquee {
-    pub(super) start: Point<f32>,
-    pub rect: Rect,
-    pub initial: BTreeSet<usize>,
-}
+pub(super) use rovar_core::selection::Marquee;
 
 impl Workspace {
     pub(super) fn selection_ids(&self) -> BTreeSet<usize> {
@@ -41,10 +36,12 @@ impl Workspace {
         }
     }
 
-    pub(super) fn set_selection(&mut self, mut ids: BTreeSet<usize>, cx: &mut Context<Self>) {
-        ids.retain(|id| self.layer_editable(*id));
-        let parents = ids.clone();
-        ids.retain(|id| !self.ancestors(*id).iter().any(|p| parents.contains(p)));
+    pub(super) fn set_selection(&mut self, ids: BTreeSet<usize>, cx: &mut Context<Self>) {
+        let ids = rovar_core::selection::roots(
+            ids,
+            |id| self.layer_editable(id),
+            |id| self.ancestors(id),
+        );
         if ids == self.selection_ids() {
             return;
         }
@@ -276,45 +273,37 @@ impl Workspace {
         {
             return true;
         }
-        if event.modifiers.control || event.modifiers.platform {
-            self.focus.focus(window, cx);
-            if event.modifiers.shift {
-                self.toggle_selection(id, cx);
-                cx.stop_propagation();
-            } else {
-                self.set_selection(BTreeSet::from([id]), cx);
-                self.batch_before = self.before_geometry();
-                self.begin(
-                    GestureKind::SelectionMove,
-                    event.position,
-                    event.button,
-                    window,
-                    cx,
-                );
-            }
-            return true;
-        }
-        if event.click_count >= 2
-            && !event.modifiers.shift
-            && (!self.is_selected(id) || self.multi_selection.len() > 1)
-            && self.group_target(id) != id
+        use rovar_core::selection::{PointerAction::*, pointer_action};
+        let direct = event.modifiers.control || event.modifiers.platform;
+        let action = pointer_action(
+            id,
+            self.is_selected(id),
+            &self.multi_selection,
+            direct,
+            event.modifiers.shift,
+            event.click_count >= 2,
+            || self.group_target(id),
+        );
+        if direct
+            || matches!(action, SelectChild)
+            || matches!(action, Toggle(target) if target == id)
         {
             self.focus.focus(window, cx);
-            self.set_selection(BTreeSet::from([id]), cx);
-            cx.stop_propagation();
-            return true;
         }
-        let target = if event.click_count < 2 && !self.is_selected(id) {
-            self.group_target(id)
-        } else {
-            id
-        };
-        if target != id {
-            if event.modifiers.shift {
+        match action {
+            Pass => return false,
+            SelectChild => {
+                self.set_selection(BTreeSet::from([id]), cx);
+                cx.stop_propagation();
+            }
+            Toggle(target) => {
                 self.toggle_selection(target, cx);
                 cx.stop_propagation();
-            } else {
-                self.set_selection(BTreeSet::from([target]), cx);
+            }
+            SelectAndMove(_) | MoveSelection => {
+                if let SelectAndMove(target) = action {
+                    self.set_selection(BTreeSet::from([target]), cx);
+                }
                 self.batch_before = self.before_geometry();
                 self.begin(
                     GestureKind::SelectionMove,
@@ -324,26 +313,24 @@ impl Workspace {
                     cx,
                 );
             }
-            return true;
         }
-        if event.modifiers.shift {
-            self.focus.focus(window, cx);
-            self.toggle_selection(id, cx);
-            cx.stop_propagation();
-            return true;
+        true
+    }
+
+    pub(super) fn begin_marquee(
+        &mut self,
+        start: Point<f32>,
+        additive: bool,
+        cx: &mut Context<Self>,
+    ) {
+        self.marquee = Some(Marquee::new(
+            crate::scene::bezier::local(start),
+            self.selection_ids(),
+            additive,
+        ));
+        if !additive {
+            self.select(None, cx);
         }
-        if self.multi_selection.contains(&id) && event.click_count < 2 {
-            self.batch_before = self.before_geometry();
-            self.begin(
-                GestureKind::SelectionMove,
-                event.position,
-                event.button,
-                window,
-                cx,
-            );
-            return true;
-        }
-        false
     }
 
     pub(super) fn start_marquee(
@@ -352,17 +339,11 @@ impl Workspace {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let initial = self.selection_ids();
-        let start = self.board_point(None, event.position);
-        self.marquee = Some(Marquee {
-            start,
-            rect: creation::drag_rect(start, start, false),
-            initial,
-        });
-        self.marquee_additive = event.modifiers.shift;
-        if !event.modifiers.shift {
-            self.select(None, cx);
-        }
+        self.begin_marquee(
+            self.board_point(None, event.position),
+            event.modifiers.shift,
+            cx,
+        );
         self.begin(
             GestureKind::Marquee,
             event.position,
@@ -374,46 +355,32 @@ impl Workspace {
 
     pub(super) fn move_marquee(&mut self, position: Point<Pixels>, cx: &mut Context<Self>) {
         let end = self.board_point(None, position);
-        let Some(marquee) = &mut self.marquee else {
+        let Some(mut marquee) = self.marquee.take() else {
             return;
         };
-        marquee.rect = creation::drag_rect(marquee.start, end, false);
-        let rect = marquee.rect;
-        if rect.width * self.view.zoom < 3. && rect.height * self.view.zoom < 3. {
-            return;
-        }
-        let mut ids = if self.marquee_additive {
-            marquee.initial.clone()
-        } else {
-            BTreeSet::new()
-        };
-        for board in &self.boards {
-            let r = board.rect;
-            // A frame must be enclosed; dragging inside it selects its children.
-            if self.layer_editable(board.id)
-                && r.x >= rect.x
-                && r.y >= rect.y
-                && r.x + r.width <= rect.x + rect.width
-                && r.y + r.height <= rect.y + rect.height
-            {
-                ids.insert(self.group_target(board.id));
-            }
-        }
-        for id in self
+        let boards = self
+            .boards
+            .iter()
+            .filter(|b| self.layer_editable(b.id))
+            .map(|b| (b.id, b.rect));
+        let objects = self
             .shapes
             .iter()
             .map(|s| s.id)
             .chain(self.texts.iter().map(|t| t.id))
-        {
-            if self.layer_editable(id)
-                && self.world_rect(id).is_some_and(|r| {
-                    crate::scene::rotation::intersects(r, self.object_rotation(id), rect)
-                })
-            {
-                ids.insert(self.group_target(id));
-            }
+            .filter(|id| self.layer_editable(*id))
+            .filter_map(|id| Some((id, self.world_rect(id)?, self.object_rotation(id))));
+        let ids = marquee.update(
+            crate::scene::bezier::local(end),
+            self.view.zoom,
+            boards,
+            objects,
+            |id| self.group_target(id),
+        );
+        self.marquee = Some(marquee);
+        if let Some(ids) = ids {
+            self.set_selection(ids, cx);
         }
-        self.set_selection(ids, cx);
     }
 
     pub(super) fn move_selection(&mut self, delta: Point<f32>) {
@@ -436,15 +403,15 @@ impl Workspace {
                 }
             }
         }
-        for change in self.batch_before.clone() {
-            let (id, parent, mut rect) = match change {
+        for index in 0..self.batch_before.len() {
+            let (id, parent, mut rect) = match &self.batch_before[index] {
                 Change::Board {
                     id, value: Some(b), ..
-                } => (id, None, b.rect),
+                } => (*id, None, b.rect),
                 Change::Shape {
                     id, value: Some(s), ..
-                } => (id, s.board, s.rect),
-                Change::TextRect { id, board, value } => (id, board, value),
+                } => (*id, s.board, s.rect),
+                Change::TextRect { id, board, value } => (*id, *board, *value),
                 _ => continue,
             };
             rect.x = (rect.x + delta.x).clamp(-1_000_000., 1_000_000.);

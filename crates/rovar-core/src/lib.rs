@@ -17,5 +17,6 @@ pub mod path;
 pub mod presentation;
 pub mod property;
 pub mod scene_index;
+pub mod selection;
 pub mod shape;
 pub mod text;

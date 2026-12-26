@@ -16,19 +16,12 @@ impl Workspace {
             .rev()
             .filter(|id| {
                 self.indexed_world_rect(*id, &index).is_some_and(|rect| {
-                    let p = crate::scene::rotation::around(
-                        world,
-                        crate::scene::rotation::center(rect),
-                        -self.object_rotation(*id),
-                    );
-                    // Match the canvas' rectangular selection areas. Thin paths
-                    // still need a usable, zoom-independent pointer target.
-                    let slop_x = ((6. / self.view.zoom - rect.width) / 2.).max(0.);
-                    let slop_y = ((6. / self.view.zoom - rect.height) / 2.).max(0.);
-                    p.x >= rect.x - slop_x
-                        && p.x <= rect.x + rect.width + slop_x
-                        && p.y >= rect.y - slop_y
-                        && p.y <= rect.y + rect.height + slop_y
+                    rovar_core::selection::hit(
+                        rect,
+                        self.object_rotation(*id),
+                        crate::scene::bezier::local(world),
+                        6. / self.view.zoom,
+                    )
                 })
             })
             .filter(|id| self.mask_hit(*id, world))

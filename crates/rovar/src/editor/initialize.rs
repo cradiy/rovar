@@ -83,7 +83,6 @@ impl Workspace {
             duplicate: None,
             selection_resize: None,
             marquee: None,
-            marquee_additive: false,
             batch_before: Vec::new(),
             batch_values: Vec::new(),
             scene,
