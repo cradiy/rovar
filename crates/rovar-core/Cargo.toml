@@ -19,6 +19,7 @@ taffy = { version = "0.10.1", default-features = false, features = [
   "detailed_layout_info",
   "block_layout",
 ] }
+unicode-linebreak = "0.1"
 unicode-segmentation = "1.12"
 uuid = { version = "1", features = ["serde"] }
 web-time = "1"

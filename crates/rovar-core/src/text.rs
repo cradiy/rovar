@@ -1,4 +1,5 @@
 mod buffer;
+pub mod layout;
 pub use buffer::{EditOutcome, Snapshot, TextBuffer, TextFormat};
 mod style;
 use std::ops::Range;

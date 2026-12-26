@@ -51,7 +51,6 @@ web-time = "1"
 time = { version = "0.3", features = ["formatting"] }
 uic = { git = "https://github.com/cradiy/gpui-fusion.git", rev = "38dc856387eeb9e7540cb92351da95d0dd541081" }
 unicode-segmentation = "1.12"
-unicode-linebreak = "0.1"
 
 [target.'cfg(any(unix, windows))'.dependencies]
 semver = "1"
