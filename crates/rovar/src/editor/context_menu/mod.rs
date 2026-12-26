@@ -554,6 +554,7 @@ impl Workspace {
                         .child(t("path-nodes"))
                 },
                 |mut menu| {
+                    let path = self.selected_editable_path();
                     for (action, key, label, glyph) in [
                         (
                             NodeAction::Insert,
@@ -596,7 +597,7 @@ impl Workspace {
                             glyph,
                             "",
                             Command::Node(action),
-                            self.node_action_enabled(action),
+                            path.as_ref().is_some_and(|p| p.enabled(action)),
                         ));
                     }
                     menu

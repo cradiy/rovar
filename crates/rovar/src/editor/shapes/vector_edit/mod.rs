@@ -2,7 +2,7 @@ use super::*;
 use crate::i18n::t;
 use crate::scene::bezier;
 use crate::ui::theme::Color;
-use std::sync::Arc;
+use rovar_core::drawing::nodes::{handle_shape, segment_at};
 #[cfg(test)]
 mod tests;
 
@@ -57,22 +57,8 @@ impl Workspace {
             let shape = self
                 .selected_shape()
                 .filter(|s| s.id == id && self.layer_editable(id))?;
-            let p = crate::scene::rotation::around(
-                self.board_point(shape.board, position),
-                crate::scene::rotation::center(shape.rect),
-                -shape.layer.rotation,
-            );
-            let nodes = shape.editable_nodes();
-            // Existing anchors and handles take precedence over inserting a new node.
-            if nodes
-                .iter()
-                .flat_map(|n| [n.anchor, n.incoming, n.outgoing])
-                .any(|n| (n.x - p.x).hypot(n.y - p.y) * self.view.zoom < 10.)
-            {
-                return None;
-            }
-            let (index, _) =
-                bezier::nearest_segment(&nodes, shape.editable_closed(), p, 8. / self.view.zoom)?;
+            let p = bezier::local(self.board_point(shape.board, position));
+            let (index, _) = segment_at(shape, p, self.view.zoom, true)?;
             Some((id, index))
         })();
         if self.vector_hover != hover {
@@ -158,17 +144,8 @@ impl Workspace {
             self.insert_bezier_at(event.position, cx);
         } else {
             let shape = self.selected_shape().unwrap();
-            let p = crate::scene::rotation::around(
-                self.board_point(shape.board, event.position),
-                crate::scene::rotation::center(shape.rect),
-                -shape.layer.rotation,
-            );
-            let segment = bezier::nearest_segment(
-                &shape.editable_nodes(),
-                shape.editable_closed(),
-                p,
-                8. / self.view.zoom,
-            );
+            let p = bezier::local(self.board_point(shape.board, event.position));
+            let segment = segment_at(shape, p, self.view.zoom, false);
             self.selected_node = None;
             if let Some((index, t)) = segment {
                 self.vector_segment_t = t.clamp(0.05, 0.95);
@@ -191,25 +168,7 @@ impl Workspace {
     }
 
     pub(super) fn vector_handle_shape(&self, shape: &Shape) -> Shape {
-        let mut handles = shape.clone();
-        handles.nodes = bezier::Nodes(Arc::new(
-            shape
-                .editable_nodes()
-                .iter()
-                .map(|n| {
-                    n.map(|p| {
-                        bezier::point(
-                            (p.x - shape.rect.x) / shape.rect.width.max(1.),
-                            (p.y - shape.rect.y) / shape.rect.height.max(1.),
-                        )
-                    })
-                })
-                .collect(),
-        ));
-        handles.closed = shape.editable_closed();
-        handles.rect.width = shape.rect.width.max(1.);
-        handles.rect.height = shape.rect.height.max(1.);
-        handles
+        handle_shape(shape)
     }
 
     pub(in crate::editor) fn vector_toolbar(

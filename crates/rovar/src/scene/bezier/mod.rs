@@ -1,4 +1,4 @@
-pub(crate) use rovar_core::bezier::{Node, Nodes, smooth_node, split_segment};
+pub(crate) use rovar_core::bezier::{Node, Nodes};
 pub(crate) use rovar_core::geometry::{Point, point};
 
 pub(crate) fn local(p: gpui::Point<f32>) -> Point {
@@ -6,13 +6,4 @@ pub(crate) fn local(p: gpui::Point<f32>) -> Point {
 }
 pub(crate) fn ui(p: Point) -> gpui::Point<f32> {
     gpui::point(p.x, p.y)
-}
-
-pub(crate) fn nearest_segment(
-    nodes: &[Node],
-    closed: bool,
-    p: gpui::Point<f32>,
-    tolerance: f32,
-) -> Option<(usize, f32)> {
-    rovar_core::bezier::nearest_segment(nodes, closed, local(p), tolerance)
 }

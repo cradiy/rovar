@@ -1,5 +1,6 @@
 use super::*;
 use crate::editor::tests::{click, draw, open};
+use crate::scene::bezier::Node;
 use gpui::{TestAppContext, VisualTestContext, WindowHandle};
 use rovar_core::geometry::{Point as ModelPoint, point as model_point};
 use std::collections::BTreeSet;

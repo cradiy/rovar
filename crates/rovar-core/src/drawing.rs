@@ -1,4 +1,5 @@
 mod curve;
+pub mod nodes;
 use crate::{
     bezier::distance_to_segment,
     geometry::{Point, around, center},
