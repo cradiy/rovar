@@ -1,12 +1,9 @@
 use super::*;
-pub(super) use crate::scene::bezier::distance_to_segment as segment_distance;
-use crate::scene::shape::StrokeAlign;
+use crate::scene::bezier::{local, ui};
 use crate::ui::theme::Color;
 
-pub(in crate::editor) struct Draft {
-    pub shape: Shape,
-    points: Vec<Point<f32>>,
-}
+pub(in crate::editor) type Draft =
+    rovar_core::drawing::Draft<std::sync::Arc<crate::asset::FileAsset>>;
 
 impl Workspace {
     pub(in crate::editor) fn start_drawing(
@@ -51,7 +48,7 @@ impl Workspace {
         }
         let board = self.board_at(self.board_point(None, position));
         let p = self.board_point(board, position);
-        let mut shape = Shape::new(
+        let shape = Shape::new(
             0,
             board,
             kind,
@@ -62,37 +59,12 @@ impl Workspace {
                 height: 0.,
             },
         );
-        if kind.is_path() {
-            shape.fill_enabled = false;
-            shape.stroke.enabled = true;
-            shape.stroke.align = StrokeAlign::Center;
-            shape.stroke.width = if kind.is_line() { 2. } else { 3. };
-            if let Some(previous) = self.selected_shape().filter(|s| s.kind == kind) {
-                shape.stroke = previous.stroke.clone();
-                shape.stroke.enabled = true;
-            }
-            shape.set_path([p, p].into_iter().map(crate::scene::bezier::local));
-        }
-        if kind.is_polygon() {
-            shape.stroke.align = StrokeAlign::Center;
-        }
-        self.draft = Some(Draft {
-            shape,
-            points: vec![p],
-        });
+        self.draft = Some(Draft::new(shape, local(p), self.selected_shape()));
         self.begin(GestureKind::Draw, position, MouseButton::Left, window, cx);
         if kind != ShapeKind::Pen {
             let origin = self.parent_origin(board);
             let p = self.snap_point(p + origin, [true, true], None) - origin;
-            let draft = self.draft.as_mut().unwrap();
-            draft.points[0] = p;
-            draft.shape.rect.x = p.x;
-            draft.shape.rect.y = p.y;
-            if kind.is_line() {
-                draft
-                    .shape
-                    .set_path([p, p].into_iter().map(crate::scene::bezier::local));
-            }
+            self.draft.as_mut().unwrap().set_start(local(p));
         }
     }
     pub(in crate::editor) fn move_drawing(&mut self, position: Point<Pixels>, shift: bool) {
@@ -115,7 +87,7 @@ impl Workspace {
         };
         let board = draft.shape.board;
         let kind = draft.shape.kind;
-        let start = draft.points[0];
+        let start = ui(draft.start());
         let origin = self.parent_origin(board);
         let mut p = if moved || kind == ShapeKind::Pen {
             self.board_point(board, position)
@@ -135,45 +107,13 @@ impl Workspace {
             if moved {
                 p = self.snap_point(p + origin, [true, true], shift.then_some(p - start)) - origin;
             }
-            self.draft
-                .as_mut()
-                .unwrap()
-                .shape
-                .set_path([start, p].into_iter().map(crate::scene::bezier::local));
+            self.draft.as_mut().unwrap().set_line_end(local(p));
             return;
         }
-        let draft = self.draft.as_mut().unwrap();
-        let last = *draft.points.last().unwrap();
-        if distance(last, p) * self.view.zoom < 0.75 {
-            return;
-        }
-        // Discard only redundant middle samples, preserving reversals and corners.
-        if draft.points.len() >= 2 {
-            let a = draft.points[draft.points.len() - 2];
-            let ab = last - a;
-            let bc = p - last;
-            if ab.x * bc.x + ab.y * bc.y >= 0.
-                && segment_distance(last, a, p) * self.view.zoom < 0.35
-            {
-                draft.points.pop();
-            }
-        }
-        draft.points.push(p);
-        // Bound tessellation cost for exceptionally long uninterrupted strokes.
-        if draft.points.len() > 4096 {
-            let last = *draft.points.last().unwrap();
-            draft.points = draft.points.iter().step_by(2).copied().collect();
-            if draft.points.last() != Some(&last) {
-                draft.points.push(last);
-            }
-        }
-        draft.shape.set_path(
-            draft
-                .points
-                .iter()
-                .copied()
-                .map(crate::scene::bezier::local),
-        );
+        self.draft
+            .as_mut()
+            .unwrap()
+            .sample(local(p), self.view.zoom);
     }
     pub(in crate::editor) fn finish_drawing(
         &mut self,
@@ -197,18 +137,7 @@ impl Workspace {
         let Some(mut draft) = self.draft.take() else {
             return;
         };
-        let shape = &draft.shape;
-        let length = if !shape.kind.is_path() {
-            shape.rect.width.min(shape.rect.height)
-        } else if shape.kind.is_line() {
-            distance(
-                crate::scene::bezier::ui(shape.path_point(0)),
-                crate::scene::bezier::ui(shape.path_point(1)),
-            )
-        } else {
-            draft.points.windows(2).map(|p| distance(p[0], p[1])).sum()
-        };
-        if length * self.view.zoom < 2. {
+        if !draft.large_enough(self.view.zoom) {
             cx.notify();
             return;
         }
@@ -260,11 +189,8 @@ impl Workspace {
         }
         p = self.snap_point(p + origin, [true, true], shift.then_some(p - anchor)) - origin;
         if let Some(shape) = self.shapes.iter_mut().find(|s| s.id == id) {
-            let pivot = crate::scene::rotation::center(before.rect);
-            p = crate::scene::rotation::around(p, pivot, -before.layer.rotation);
             *shape = before;
-            shape.set_endpoint(end, crate::scene::bezier::local(p));
-            shape.preserve_rotation_pivot(crate::scene::bezier::local(pivot));
+            rovar_core::drawing::move_endpoint(shape, end, local(p));
         }
         self.sync_fields(cx);
     }
@@ -335,11 +261,7 @@ impl Workspace {
     }
 }
 
-fn distance(a: Point<f32>, b: Point<f32>) -> f32 {
-    (a.x - b.x).hypot(a.y - b.y)
-}
 pub(super) fn snap_line(origin: Point<f32>, p: Point<f32>) -> Point<f32> {
-    use crate::scene::bezier::{local, ui};
     ui(rovar_core::geometry::snap_line(local(origin), local(p)))
 }
 

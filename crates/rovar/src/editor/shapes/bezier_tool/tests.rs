@@ -47,7 +47,7 @@ fn bezier_creation_and_independent_handles_remain_editable_outside_curve_bounds(
     window
         .update(&mut visual.cx, |this, _, _| {
             assert!(this.shapes.is_empty());
-            assert_eq!(this.bezier_draft.as_ref().unwrap().nodes.len(), 2);
+            assert_eq!(this.bezier_draft.as_ref().unwrap().nodes().len(), 2);
             assert_eq!(this.history.borrow().undo_len(), 1);
         })
         .unwrap();
@@ -230,7 +230,7 @@ fn draft_node_history_and_escape_leave_document_history_and_freehand_available(
     draw(&mut visual);
     window
         .update(&mut visual.cx, |this, _, _| {
-            assert_eq!(this.bezier_draft.as_ref().unwrap().nodes.len(), 1);
+            assert_eq!(this.bezier_draft.as_ref().unwrap().nodes().len(), 1);
             assert_eq!(this.history.borrow().undo_len(), 1);
         })
         .unwrap();
@@ -238,7 +238,7 @@ fn draft_node_history_and_escape_leave_document_history_and_freehand_available(
     draw(&mut visual);
     window
         .update(&mut visual.cx, |this, _, _| {
-            assert_eq!(this.bezier_draft.as_ref().unwrap().nodes.len(), 2)
+            assert_eq!(this.bezier_draft.as_ref().unwrap().nodes().len(), 2)
         })
         .unwrap();
     visual.simulate_keystrokes("backspace backspace");
@@ -376,7 +376,7 @@ fn hover_previews_next_curve_without_committing_and_tracks_closure_zoom_and_undo
                 .screen(point(board.rect.x + end.x, board.rect.y + end.y));
             let p = this.bounds.get().origin + point(px(p.x), px(p.y));
             assert_eq!(p, cursor);
-            assert_eq!(this.bezier_draft.as_ref().unwrap().nodes.len(), 2);
+            assert_eq!(this.bezier_draft.as_ref().unwrap().nodes().len(), 2);
             assert_eq!(this.history.borrow().undo_len(), 1);
         })
         .unwrap();

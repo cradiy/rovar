@@ -1,24 +1,11 @@
 use super::*;
+use crate::scene::bezier::Node;
 use crate::scene::bezier::{self, local, ui};
 use crate::ui::theme::Color;
-use crate::{scene::bezier::Node, scene::shape::StrokeAlign};
+use rovar_core::drawing::PathDrag;
 
-pub(in crate::editor) struct BezierDraft {
-    pub shape: Shape,
-    nodes: Vec<Node>,
-    redo: Vec<Node>,
-    hover: Option<Point<Pixels>>,
-}
-
-impl BezierDraft {
-    pub(in crate::editor) fn can_replay(&self, redo: bool) -> bool {
-        if redo {
-            !self.redo.is_empty()
-        } else {
-            !self.nodes.is_empty()
-        }
-    }
-}
+pub(in crate::editor) type BezierDraft =
+    rovar_core::drawing::BezierDraft<std::sync::Arc<crate::asset::FileAsset>>;
 
 impl Workspace {
     pub(in crate::editor) fn update_bezier_hover(
@@ -26,7 +13,11 @@ impl Workspace {
         position: Point<Pixels>,
         cx: &mut Context<Self>,
     ) {
-        let hover = self.bounds.get().contains(&position).then_some(position);
+        let hover = self
+            .bounds
+            .get()
+            .contains(&position)
+            .then_some(interaction::pointer(position));
         if let Some(draft) = &mut self.bezier_draft
             && draft.hover != hover
         {
@@ -41,21 +32,14 @@ impl Workspace {
             return None;
         }
         let draft = self.bezier_draft.as_ref()?;
-        let cursor = draft.hover?;
+        let cursor = ui(draft.hover?).map(px);
         if !self.bounds.get().contains(&cursor) {
             return None;
         }
-        let last = *draft.nodes.last()?;
-        let p = self.board_point(draft.shape.board, cursor);
-        let first = draft.nodes[0];
-        let end = if draft.nodes.len() >= 2
-            && (first.anchor.x - p.x).hypot(first.anchor.y - p.y) * self.view.zoom <= 8.
-        {
-            first
-        } else {
-            Node::corner(local(p))
-        };
-        Some([last, end])
+        draft.preview(
+            local(self.board_point(draft.shape.board, cursor)),
+            self.view.zoom,
+        )
     }
 
     pub(in crate::editor) fn bezier_hover_preview(&self) -> Option<AnyElement> {
@@ -107,21 +91,13 @@ impl Workspace {
             .unwrap_or_else(|| self.board_at(self.board_point(None, position)));
         let p = local(self.board_point(board, position));
         if let Some(draft) = &mut self.bezier_draft {
-            if draft.nodes.len() >= 2
-                && (draft.nodes[0].anchor.x - p.x).hypot(draft.nodes[0].anchor.y - p.y)
-                    * self.view.zoom
-                    <= 8.
-            {
-                draft.shape.set_bezier(&draft.nodes, true);
+            if draft.place(p, self.view.zoom) {
                 self.finish_bezier(cx);
                 cx.stop_propagation();
                 return;
             }
-            draft.nodes.push(Node::corner(p));
-            draft.redo.clear();
-            draft.shape.set_bezier(&draft.nodes, false);
         } else {
-            let mut shape = Shape::new(
+            let shape = Shape::new(
                 0,
                 board,
                 ShapeKind::Bezier,
@@ -132,19 +108,8 @@ impl Workspace {
                     height: 1.,
                 },
             );
-            shape.fill_enabled = false;
-            shape.stroke.enabled = true;
-            shape.stroke.width = 2.;
-            shape.stroke.align = StrokeAlign::Center;
-            let nodes = vec![Node::corner(p)];
-            shape.set_bezier(&nodes, false);
             self.select(board, cx);
-            self.bezier_draft = Some(BezierDraft {
-                shape,
-                nodes,
-                redo: Vec::new(),
-                hover: Some(position),
-            });
+            self.bezier_draft = Some(BezierDraft::new(shape, p, interaction::pointer(position)));
         }
         self.begin(
             GestureKind::BezierPlace,
@@ -158,25 +123,13 @@ impl Workspace {
         let Some(board) = self.bezier_draft.as_ref().map(|d| d.shape.board) else {
             return;
         };
-        let mut p = local(self.board_point(board, position));
+        let p = local(self.board_point(board, position));
         let draft = self.bezier_draft.as_mut().unwrap();
-        let Some(node) = draft.nodes.last_mut() else {
-            return;
-        };
-        if shift {
-            p = rovar_core::geometry::snap_line(node.anchor, p);
-        }
-        if (p.x - node.anchor.x).hypot(p.y - node.anchor.y) * self.view.zoom < 2. {
-            p = node.anchor;
-        }
-        node.outgoing = p;
-        node.incoming = node.anchor + (node.anchor - p);
-        draft.shape.set_bezier(&draft.nodes, false);
+        draft.drag_handle(p, shift, self.view.zoom);
     }
     pub(in crate::editor) fn cancel_bezier_place(&mut self) {
         if let Some(draft) = &mut self.bezier_draft {
-            draft.nodes.pop();
-            draft.shape.set_bezier(&draft.nodes, false);
+            draft.cancel_place();
         }
     }
     pub(in crate::editor) fn discard_bezier(&mut self) {
@@ -189,7 +142,7 @@ impl Workspace {
         };
         self.shape_paths.borrow_mut().remove(&0);
         self.tools.drawing = None;
-        if draft.nodes.len() < 2 {
+        if draft.nodes().len() < 2 {
             cx.notify();
             return;
         }
@@ -221,19 +174,7 @@ impl Workspace {
             self.finish_gesture(window, cx);
         }
         if let Some(draft) = &mut self.bezier_draft {
-            if redo {
-                if let Some(node) = draft.redo.pop() {
-                    draft.nodes.push(node);
-                }
-            } else if let Some(node) = draft.nodes.pop() {
-                draft.redo.push(node);
-            }
-            if draft.nodes.is_empty() {
-                draft.shape.nodes = Default::default();
-                draft.shape.points = Default::default();
-            } else {
-                draft.shape.set_bezier(&draft.nodes, false);
-            }
+            draft.replay(redo);
             cx.notify();
         }
     }
@@ -262,35 +203,18 @@ impl Workspace {
             }
             return;
         }
-        let pivot = crate::scene::rotation::center(before.rect);
-        let p = crate::scene::rotation::around(
-            self.board_point(before.board, position),
-            pivot,
-            -before.layer.rotation,
-        );
-        let mut nodes = before.editable_nodes();
-        if part >= 3 {
-            let start = crate::scene::rotation::around(
-                self.board_point(
-                    before.board,
-                    crate::scene::bezier::ui(self.gesture.unwrap().start).map(px),
-                ),
-                pivot,
-                -before.layer.rotation,
-            );
-            rovar_core::bezier::move_segment(
-                &mut nodes,
-                index,
-                local(p - start),
-                shift,
-                (part != 3).then_some(self.vector_segment_t),
-            );
+        let drag = if part >= 3 {
+            let cursor = ui(self.gesture.unwrap().start).map(px);
+            PathDrag::Segment {
+                start: local(self.board_point(before.board, cursor)),
+                t: (part != 3).then_some(self.vector_segment_t),
+            }
         } else {
-            nodes[index].move_handle(part, local(p), shift);
-        }
+            PathDrag::Handle(part)
+        };
+        let p = local(self.board_point(before.board, position));
         if let Some(shape) = self.shapes.iter_mut().find(|s| s.id == id) {
-            shape.apply_vector_nodes(&nodes, before.editable_closed());
-            shape.preserve_rotation_pivot(crate::scene::bezier::local(pivot));
+            rovar_core::drawing::edit_path(shape, before, index, drag, p, shift);
         }
         self.sync_fields(cx);
     }
