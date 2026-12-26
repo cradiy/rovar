@@ -151,7 +151,10 @@ impl Studio {
                     crate::render::raster::prepare_preview().await;
                     document::save(&output, &bytes, &assets, &expected, &text_system)?;
                     Ok::<_, anyhow::Error>(
-                        document::cache_document_preview(&output, &previews, &text_system)
+                        document::open_reader(&output)
+                            .and_then(|reader| {
+                                document::cache_document_preview(&reader, &previews, &text_system)
+                            })
                             .ok()
                             .flatten(),
                     )
@@ -386,11 +389,13 @@ impl Studio {
             let loaded = cx
                 .background_executor()
                 .spawn(async move {
-                    let (loaded, path) = if internal {
-                        (document::load(&path)?, path)
+                    let path = if internal {
+                        path
                     } else {
                         document::import(&path, &documents, &text_system)?
                     };
+                    let reader = document::open_reader(&path)?;
+                    let loaded = document::load_snapshot(&reader)?;
                     let json = loaded.json.clone();
                     let needs_upgrade = loaded.needs_upgrade;
                     let document = loaded.into_document()?;
@@ -398,7 +403,7 @@ impl Studio {
                         document,
                         json,
                         needs_upgrade,
-                        document::cache_document_preview(&path, &previews, &text_system)
+                        document::cache_document_preview(&reader, &previews, &text_system)
                             .ok()
                             .flatten(),
                         path,
@@ -619,7 +624,7 @@ pub(super) fn recover_documents(
             if path.extension().is_none_or(|ext| ext != "rovar") {
                 return None;
             }
-            let reader = rovar_format::Reader::open(&path).ok()?;
+            let reader = document::open_reader(&path).ok()?;
             let id = document::read_id(&reader).ok()?;
             if path.file_stem()?.to_str()? != id {
                 return None;
@@ -638,7 +643,7 @@ pub(super) fn recover_documents(
                 .ok()?
                 .as_secs();
             let preview =
-                document::cache_document_preview(&path, &directory.join("previews"), text_system)
+                document::cache_document_preview(&reader, &directory.join("previews"), text_system)
                     .ok()
                     .flatten();
             Some(Recent {

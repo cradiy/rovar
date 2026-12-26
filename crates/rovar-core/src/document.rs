@@ -1,7 +1,8 @@
 mod archive;
-pub use archive::{Loaded, decode_hash};
+pub use archive::Loaded;
 pub mod identity;
 mod validation;
+mod write;
 use crate::{geometry::Rect, layer::LayerState, text::StyledText};
 use anyhow::{Context, Result, ensure};
 use rovar_format::Reader;

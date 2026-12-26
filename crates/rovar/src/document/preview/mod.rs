@@ -5,16 +5,15 @@ use crate::render::svg::{self, Output, Scene};
 mod tests;
 
 pub(crate) fn cache(
-    path: &Path,
+    snapshot: &rovar_format::Reader,
     directory: &Path,
     text_system: &Arc<gpui::TextSystem>,
 ) -> Result<Option<String>> {
-    let Some(original) = super::cache_preview(path, directory)? else {
+    if snapshot.entry("preview").is_none() {
         return Ok(None);
-    };
-    let reader = rovar_format::Reader::open(path)?;
+    }
     let mut digest = Sha256::new();
-    for (key, block) in reader.entries() {
+    for (key, block) in snapshot.entries() {
         digest.update(key.len().to_le_bytes());
         digest.update(key.as_bytes());
         digest.update(block.hash);
@@ -24,8 +23,10 @@ pub(crate) fn cache(
     if rovar_storage::exists(&output) {
         return Ok(Some(name));
     }
+    let Some((original, bytes)) = super::cache_preview(snapshot, directory)? else {
+        return Ok(None);
+    };
     let result = (|| -> Result<Vec<u8>> {
-        let bytes = rovar_storage::fs::read(directory.join(&original))?;
         let mut reader =
             image::ImageReader::new(std::io::Cursor::new(&bytes)).with_guessed_format()?;
         let mut limits = image::Limits::default();
@@ -38,7 +39,7 @@ pub(crate) fn cache(
         }
         // Legacy previews baked in a dark canvas. Render the document again;
         // removing matching pixels would also erase artwork of the same color.
-        let loaded = super::load(path)?;
+        let loaded = super::load_snapshot(snapshot)?;
         let document = Document::decode(&loaded.json)?;
         let sources = loaded
             .assets

@@ -255,8 +255,9 @@ fn embedded_assets_survive_source_removal_and_deduplicate(cx: &mut gpui::TestApp
         &text_system,
     )
     .unwrap();
-    let loaded = load(&path).unwrap();
-    let preview = cache_preview(&path, &directory.path().join("previews"))
+    let snapshot = open_reader(&path).unwrap();
+    let loaded = load_snapshot(&snapshot).unwrap();
+    let (preview, _) = cache_preview(&snapshot, &directory.path().join("previews"))
         .unwrap()
         .unwrap();
     let pixels = image::open(directory.path().join("previews").join(preview))
@@ -276,8 +277,7 @@ fn embedded_assets_survive_source_removal_and_deduplicate(cx: &mut gpui::TestApp
         ),
         (3, 2)
     );
-    let (import_result, imported_path) =
-        import(&path, &directory.path().join("documents"), &text_system).unwrap();
+    let imported_path = import(&path, &directory.path().join("documents"), &text_system).unwrap();
     let imported = load(&imported_path).unwrap();
     assert_ne!(Document::decode(&imported.json).unwrap().id, document.id);
     assert_eq!(
@@ -299,7 +299,7 @@ fn embedded_assets_survive_source_removal_and_deduplicate(cx: &mut gpui::TestApp
     // Opening only reads structure; damage is detected when this media is requested.
     let damaged = load(&path).unwrap();
     assert!(damaged.assets[&asset.hash].ensure_decoded().is_err());
-    import_result.assets[&asset.hash].ensure_decoded().unwrap();
+    imported.assets[&asset.hash].ensure_decoded().unwrap();
     assert_eq!(load(&imported_path).unwrap().assets.len(), 1);
 }
 

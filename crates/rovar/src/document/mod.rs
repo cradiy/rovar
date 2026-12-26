@@ -2,7 +2,6 @@ use crate::scene::artboard::Rect;
 #[cfg(test)]
 use crate::scene::{layer::Hierarchy, shape::Shape};
 use anyhow::{Context, Result, ensure};
-use serde::Serialize;
 use sha2::{Digest, Sha256};
 use std::{
     collections::{BTreeMap, BTreeSet},
@@ -21,7 +20,8 @@ mod tests;
 pub(crate) mod identity;
 pub(crate) mod merge;
 mod storage;
-pub(crate) use storage::{cache_preview, load, read_id, save, save_as};
+use storage::cache_preview;
+pub(crate) use storage::{load, load_snapshot, open_reader, read_id, save, save_as};
 
 pub(crate) use rovar_core::document::Text;
 
@@ -38,7 +38,7 @@ pub(crate) fn import(
     source: &Path,
     directory: &Path,
     text_system: &Arc<gpui::TextSystem>,
-) -> Result<(Loaded, PathBuf)> {
+) -> Result<PathBuf> {
     let mut loaded = load(source)?;
     let mut document = Document::decode(&loaded.json)?;
     document.id = uuid::Uuid::new_v4().to_string();
@@ -51,5 +51,5 @@ pub(crate) fn import(
     rovar_storage::fs::create_dir_all(directory)?;
     let path = directory.join(format!("{}.rovar", document.id));
     save_as(&path, &loaded.json, &assets, text_system)?;
-    Ok((load(&path)?, path))
+    Ok(path)
 }

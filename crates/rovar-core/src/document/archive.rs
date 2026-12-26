@@ -198,7 +198,7 @@ impl<A: Clone> Document<A> {
     }
 }
 
-pub fn decode_hash(value: &str) -> Result<[u8; 32]> {
+pub(super) fn decode_hash(value: &str) -> Result<[u8; 32]> {
     ensure!(value.len() == 64 && value.is_ascii(), "Invalid media hash");
     let mut digest = [0; 32];
     for (i, byte) in digest.iter_mut().enumerate() {

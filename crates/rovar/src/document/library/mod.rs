@@ -1,7 +1,7 @@
 use crate::document::{self, AssetSource};
 use anyhow::{Context as _, Result, ensure};
 use gpui::{App, AppContext, Context, Entity, Global, WeakEntity};
-use rovar_format::{Reader, Writer};
+use rovar_format::Writer;
 use serde::{Deserialize, Serialize};
 use std::{
     collections::HashMap,
@@ -328,7 +328,7 @@ fn catalog(directory: &Path, synchronize: bool) -> Result<Vec<Entry>> {
                     stamp: Fingerprint::stamp(&path)?,
                 });
             }
-            let reader = Reader::open(&path)?;
+            let reader = document::open_reader(&path)?;
             let metadata: Metadata = serde_json::from_slice(&reader.read("component", 4096)?)?;
             valid_name(&metadata.name)?;
             entry.name = metadata.name;
@@ -339,7 +339,7 @@ fn catalog(directory: &Path, synchronize: bool) -> Result<Vec<Entry>> {
             entry.size = metadata.size;
             let previews = directory.join("previews");
             entry.preview =
-                document::cache_preview(&path, &previews)?.map(|name| previews.join(name));
+                document::cache_preview(&reader, &previews)?.map(|(name, _)| previews.join(name));
             if let Some(fingerprint) = &mut entry.fingerprint {
                 let bytes = rovar_storage::fs::read(&path)?;
                 fingerprint.hash = crate::remote::digest(&bytes, &entry.name, false);
