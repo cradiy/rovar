@@ -6379,6 +6379,7 @@ dependencies = [
  "schemars",
  "serde",
  "serde_json",
+ "sha2 0.11.0",
  "taffy 0.10.1",
  "unicode-linebreak",
  "unicode-segmentation",

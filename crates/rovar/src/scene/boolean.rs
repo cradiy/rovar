@@ -46,16 +46,7 @@ enum Input {
 #[derive(Default)]
 pub(crate) struct Cache(HashMap<usize, (Input, Geometry)>);
 
-pub(crate) fn supported(shape: &Shape) -> bool {
-    matches!(
-        shape.kind,
-        ShapeKind::Rectangle | ShapeKind::Ellipse | ShapeKind::Polygon | ShapeKind::Star
-    ) || (shape.kind == ShapeKind::Bezier && shape.closed && shape.nodes.0.len() >= 2)
-}
-
-pub(crate) fn is_boolean(h: &Hierarchy, id: usize) -> bool {
-    h.groups.get(&id).is_some_and(|g| g.boolean.is_some())
-}
+pub(crate) use rovar_core::shape::{is_boolean, supports_boolean as supported};
 
 /// Suppress operands only when their composed ancestor is also being exported/painted.
 pub(crate) fn consumed(h: &Hierarchy, id: usize, included: &BTreeSet<usize>) -> bool {

@@ -3,6 +3,15 @@ use crate::editor::tests::{click, draw, open};
 use crate::scene::presentation::{OverlayPosition, OverlaySettings};
 use gpui::{TestAppContext, VisualTestContext};
 
+fn solid_paint(value: &str) -> Box<crate::scene::presentation::paint::Paint> {
+    crate::scene::presentation::paint::Paint::new(
+        crate::scene::presentation::property::color(value).unwrap(),
+        crate::scene::artboard::FillMode::Solid,
+        Default::default(),
+        Default::default(),
+    )
+}
+
 #[gpui::test]
 fn media_loading_follows_presented_frames_and_scroll(cx: &mut TestAppContext) {
     use crate::{asset::FileAsset, scene::presentation::ScrollAxis};
@@ -445,7 +454,7 @@ fn property_paint_reuses_inspector_and_preserves_canvas_color(cx: &mut TestAppCo
                 button,
                 Some(Action::SetProperty {
                     target: button,
-                    property: Property::Fill("#FF000080".into()),
+                    property: Property::Fill(solid_paint("#FF000080")),
                 }),
                 window,
                 cx,
@@ -484,7 +493,7 @@ fn property_paint_reuses_inspector_and_preserves_canvas_color(cx: &mut TestAppCo
                 w.hierarchy.interactions[&button].get(Trigger::Click),
                 Some(Action::SetProperty {
                     target: button,
-                    property: Property::Fill("#0000FF80".into()),
+                    property: Property::Fill(solid_paint("#0000FF80")),
                 })
             );
             assert_eq!(
@@ -502,7 +511,7 @@ fn property_paint_reuses_inspector_and_preserves_canvas_color(cx: &mut TestAppCo
                 w.hierarchy.interactions[&button].get(Trigger::Click),
                 Some(Action::SetProperty {
                     target: button,
-                    property: Property::Fill("#FF000080".into()),
+                    property: Property::Fill(solid_paint("#FF000080")),
                 })
             );
         })

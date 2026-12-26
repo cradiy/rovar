@@ -1,0 +1,71 @@
+use super::{Effect, MAX_RADIUS};
+use crate::paint::Rgba;
+#[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
+#[cfg_attr(any(unix, windows), derive(schemars::JsonSchema))]
+pub struct Glow {
+    pub enabled: bool,
+    #[cfg_attr(any(unix, windows), schemars(with = "[f32; 4]"))]
+    pub color: Rgba,
+    pub radius: f32,
+    pub edge_width: f32,
+    pub intensity: f32,
+    pub threshold: f32,
+}
+
+impl Default for Glow {
+    fn default() -> Self {
+        Self {
+            enabled: true,
+            color: crate::paint::rgb(0x76deff),
+            radius: 18.,
+            edge_width: 1.5,
+            intensity: 1.3,
+            threshold: 0.5,
+        }
+    }
+}
+
+impl Glow {
+    pub fn visible(&self) -> bool {
+        self.enabled && self.radius > 0. && self.intensity > 0. && self.color.a > 0.
+    }
+
+    pub fn validate(&self) -> anyhow::Result<()> {
+        anyhow::ensure!(
+            (0. ..=MAX_RADIUS).contains(&self.radius)
+                && (0. ..=self.radius).contains(&self.edge_width)
+                && (0. ..=4.).contains(&self.intensity)
+                && (0.001..=0.999).contains(&self.threshold)
+                && [self.color.r, self.color.g, self.color.b, self.color.a]
+                    .into_iter()
+                    .all(|v| (0. ..=1.).contains(&v)),
+            "Invalid contour glow"
+        );
+        Ok(())
+    }
+
+    /// Contour-light falloff, evaluated in document units for export.
+    pub fn alpha(&self, distance: f32, pixel_size: f32) -> f32 {
+        if !self.visible() || distance >= self.radius {
+            return 0.;
+        }
+        let smooth = |a: f32, b: f32, v: f32| {
+            let t = ((v - a) / (b - a)).clamp(0., 1.);
+            t * t * (3. - 2. * t)
+        };
+        let core = 1. - smooth(0., self.edge_width.max(pixel_size * 0.5), distance);
+        let spread = distance / self.radius;
+        let halo = (-4. * spread * spread).exp() * (1. - smooth(0.7, 1., spread));
+        (1. - (-self.intensity * (core * 1.8 + halo * 0.45)).exp()) * self.color.a
+    }
+}
+
+pub fn padding(effects: &[Effect]) -> f32 {
+    effects
+        .iter()
+        .filter_map(|e| match e {
+            Effect::Glow(g) if g.visible() => Some(g.radius),
+            _ => None,
+        })
+        .fold(0., f32::max)
+}

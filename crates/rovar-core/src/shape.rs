@@ -387,3 +387,14 @@ impl<A> Shape<A> {
         )
     }
 }
+
+pub fn supports_boolean<A>(shape: &Shape<A>) -> bool {
+    matches!(
+        shape.kind,
+        ShapeKind::Rectangle | ShapeKind::Ellipse | ShapeKind::Polygon | ShapeKind::Star
+    ) || (shape.kind == ShapeKind::Bezier && shape.closed && shape.nodes.0.len() >= 2)
+}
+
+pub fn is_boolean<A>(h: &crate::layer::Hierarchy<A>, id: usize) -> bool {
+    h.groups.get(&id).is_some_and(|g| g.boolean.is_some())
+}

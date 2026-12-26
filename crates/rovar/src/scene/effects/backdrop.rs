@@ -1,8 +1,5 @@
 use super::Effect;
-use crate::scene::{
-    artboard::Rect,
-    shape::{Shape, ShapeKind},
-};
+use crate::scene::artboard::Rect;
 use gpui::{
     Bounds, EffectShader, EffectUniforms, Pixels, Point, SubtreeBloomPass, SubtreeEffectPass,
 };
@@ -10,13 +7,7 @@ use gpui::{
 #[cfg(all(test, not(target_family = "wasm")))]
 mod gpu_tests;
 
-pub(crate) fn supports_shape(shape: &Shape) -> bool {
-    matches!(
-        shape.kind,
-        ShapeKind::Rectangle | ShapeKind::Ellipse | ShapeKind::Image
-    )
-}
-
+pub(crate) use rovar_core::effects::supports_backdrop as supports_shape;
 pub(crate) fn radius(effects: &[Effect]) -> f32 {
     effects
         .iter()

@@ -360,9 +360,13 @@ impl Workspace {
             .child(self.playback_toolbar(cx))
             .child(
                 div()
-                    .on_paint_before_children(move |bounds, _, _, cx| {
-                        if stage.replace(bounds) != bounds {
-                            let _ = weak.update(cx, |_, cx| cx.notify());
+                    .on_paint_before_children(move |bounds, _, window, _| {
+                        if stage.replace(bounds).size != bounds.size {
+                            // Layout used the previous stage size. Invalidate after this paint.
+                            let weak = weak.clone();
+                            window.on_next_frame(move |_, cx| {
+                                let _ = weak.update(cx, |_, cx| cx.notify());
+                            });
                         }
                     })
                     .id("playback-stage")

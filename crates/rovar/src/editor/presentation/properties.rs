@@ -36,7 +36,7 @@ impl State {
 }
 
 pub(super) fn label(property: &Property) -> &'static str {
-    use Property::*;
+    use rovar_core::presentation::property::Property::*;
     t(match property {
         Visible(_) => "prototype-property-visible",
         Opacity(_) => "prototype-property-opacity",
@@ -80,7 +80,7 @@ fn value(property: &Property) -> String {
 
 fn choices(property: &Property) -> Vec<(Property, &'static str)> {
     use crate::scene::presentation::property::Boolean::{Set, Toggle};
-    use Property::*;
+    use rovar_core::presentation::property::Property::*;
     match property {
         Visible(_) => vec![
             (Visible(Set(true)), t("prototype-show")),
@@ -107,7 +107,7 @@ fn choices(property: &Property) -> Vec<(Property, &'static str)> {
 }
 
 fn category(property: &Property) -> (u8, &'static str) {
-    use Property::*;
+    use rovar_core::presentation::property::Property::*;
     match property {
         X(_) | Y(_) | Width(_) | Height(_) | Rotation(_) => (1, "prototype-geometry"),
         Content(_) | FontFamily(_) | FontSize(_) | FontWeight(_) | LineHeight(_)

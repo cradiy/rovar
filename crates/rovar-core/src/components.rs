@@ -122,10 +122,9 @@ pub fn merge_assets(current: &mut Vec<AssetUse>, old: &[AssetUse], next: &[Asset
     }
 }
 
-pub fn validate_sets<P>(
+pub fn validate_sets<A>(
     sets: &crate::document::Sets,
-    definitions: &BTreeMap<String, Definition<P>>,
-    node_kind: impl Fn(&P, usize) -> u8,
+    definitions: &BTreeMap<String, Definition<crate::document::Page<A>>>,
 ) -> anyhow::Result<()> {
     let mut members = BTreeSet::new();
     let valid_name = |name: &str| !name.trim().is_empty() && name.chars().count() <= 200;
@@ -153,4 +152,35 @@ pub fn validate_sets<P>(
         }
     }
     Ok(())
+}
+
+pub fn ids<A>(page: &crate::document::Page<A>) -> BTreeSet<usize> {
+    page.boards
+        .iter()
+        .map(|x| x.id)
+        .chain(page.shapes.iter().map(|x| x.id))
+        .chain(page.texts.iter().map(|x| x.id))
+        .chain(page.hierarchy.groups.keys().copied())
+        .collect()
+}
+pub fn subtree<A>(page: &crate::document::Page<A>, root: usize) -> BTreeSet<usize> {
+    let children = page.hierarchy.children(
+        page.boards
+            .iter()
+            .map(|b| (b.id, None))
+            .chain(page.shapes.iter().map(|s| (s.id, s.board)))
+            .chain(page.texts.iter().map(|t| (t.id, t.board))),
+    );
+    crate::layer::descendants(&children, [root])
+}
+pub fn node_kind<A>(page: &crate::document::Page<A>, id: usize) -> u8 {
+    if page.boards.iter().any(|n| n.id == id) {
+        0
+    } else if page.shapes.iter().any(|n| n.id == id) {
+        1
+    } else if page.texts.iter().any(|n| n.id == id) {
+        2
+    } else {
+        3
+    }
 }

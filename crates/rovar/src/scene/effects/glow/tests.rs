@@ -96,7 +96,7 @@ fn gpu_contour_glow_matches_export_at_multiple_scales() {
             scene: std::rc::Rc::new(source),
             second_scene: None,
             scene3d: None,
-            intermediate_effects: vec![glow.pass(scale as f32)].into(),
+            intermediate_effects: vec![pass(&glow, scale as f32)].into(),
         }));
         scene.finish();
         let actual = renderer.render_rgba(&scene).unwrap();

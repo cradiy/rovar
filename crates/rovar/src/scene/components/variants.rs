@@ -2,21 +2,7 @@ use super::*;
 
 pub(crate) use rovar_core::document::{ComponentSet, Sets};
 
-pub(crate) fn validate(sets: &Sets, definitions: &Definitions) -> anyhow::Result<()> {
-    rovar_core::components::validate_sets(sets, definitions, node_kind)
-}
-
-pub(crate) fn node_kind(page: &Page, id: usize) -> u8 {
-    if page.boards.iter().any(|n| n.id == id) {
-        0
-    } else if page.shapes.iter().any(|n| n.id == id) {
-        1
-    } else if page.texts.iter().any(|n| n.id == id) {
-        2
-    } else {
-        3
-    }
-}
+pub(crate) use rovar_core::components::node_kind;
 
 // A semantic path pairs equally named siblings by occurrence and node type.
 fn paths(page: &Page, root: usize) -> BTreeMap<Vec<(u8, String, usize)>, usize> {

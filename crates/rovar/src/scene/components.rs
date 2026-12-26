@@ -38,29 +38,9 @@ pub(crate) fn sources(page: &Page) -> Vec<crate::document::AssetSource> {
 pub(crate) use rovar_core::components::Binding;
 pub(crate) type Definition = rovar_core::components::Definition<Page>;
 
-pub(crate) fn ids(page: &Page) -> BTreeSet<usize> {
-    page.boards
-        .iter()
-        .map(|x| x.id)
-        .chain(page.shapes.iter().map(|x| x.id))
-        .chain(page.texts.iter().map(|x| x.id))
-        .chain(page.hierarchy.groups.keys().copied())
-        .collect()
-}
+pub(crate) use rovar_core::components::{ids, subtree};
 pub(crate) fn parent(page: &Page, id: usize) -> Option<usize> {
-    page.hierarchy
-        .parents
-        .get(&id)
-        .copied()
-        .or_else(|| board(page, id))
-}
-fn board(page: &Page, id: usize) -> Option<usize> {
-    page.shapes
-        .iter()
-        .find(|x| x.id == id)
-        .and_then(|x| x.board)
-        .or_else(|| page.texts.iter().find(|x| x.id == id).and_then(|x| x.board))
-        .or_else(|| page.hierarchy.groups.get(&id).and_then(|x| x.board))
+    page.parent(id)
 }
 fn origin(page: &Page, id: Option<usize>) -> [f32; 2] {
     id.and_then(|id| page.boards.iter().find(|b| b.id == id))
@@ -100,7 +80,7 @@ pub(crate) fn bounds(page: &Page, id: usize) -> Option<Rect> {
         .or_else(|| page.texts.iter().find(|x| x.id == id).map(|x| x.rect))
         .or_else(|| page.hierarchy.layouts.get(&id).map(|x| x.frame));
     if let Some(mut rect) = rect {
-        let offset = origin(page, board(page, id));
+        let offset = origin(page, page.board(id));
         rect.x += offset[0];
         rect.y += offset[1];
         return Some(rect);
@@ -127,16 +107,6 @@ pub(crate) fn bounds(page: &Page, id: usize) -> Option<Rect> {
             height: 0.,
         })
     })
-}
-pub(crate) fn subtree(page: &Page, root: usize) -> BTreeSet<usize> {
-    let children = page.hierarchy.children(
-        page.boards
-            .iter()
-            .map(|b| (b.id, None))
-            .chain(page.shapes.iter().map(|s| (s.id, s.board)))
-            .chain(page.texts.iter().map(|t| (t.id, t.board))),
-    );
-    rovar_core::layer::descendants(&children, [root])
 }
 pub(crate) fn extract(page: &Page, root: usize) -> anyhow::Result<Page> {
     let bounds = bounds(page, root).ok_or_else(|| anyhow::anyhow!("Missing component root"))?;
@@ -397,7 +367,7 @@ pub(crate) fn synchronize(pages: &mut [Page], definitions: &mut Definitions) -> 
             let Some(rect) = bounds(page, root) else {
                 continue;
             };
-            let external = board(page, root);
+            let external = page.board(root);
             let o = origin(page, external);
             let offset = [rect.x - o[0], rect.y - o[1]];
             let root_uid = page.node_ids()[&root];

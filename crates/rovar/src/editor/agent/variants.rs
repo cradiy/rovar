@@ -206,7 +206,8 @@ impl Edit<'_> {
             }
             _ => return Err(Error::invalid("Expected a component operation")),
         }
-        native::validate(self.sets, self.definitions).map_err(|e| Error::invalid(e.to_string()))
+        rovar_core::components::validate_sets(self.sets, self.definitions)
+            .map_err(|e| Error::invalid(e.to_string()))
     }
 }
 

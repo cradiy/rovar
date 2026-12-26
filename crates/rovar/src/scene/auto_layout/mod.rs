@@ -4,28 +4,6 @@ use std::collections::BTreeMap;
 #[cfg(test)]
 mod tests;
 
-pub(crate) fn validate(page: &Page, ids: &std::collections::BTreeSet<usize>) -> anyhow::Result<()> {
-    for (id, layout) in &page.hierarchy.layouts {
-        anyhow::ensure!(
-            !crate::scene::boolean::is_boolean(&page.hierarchy, *id),
-            "Boolean groups cannot be auto layout containers"
-        );
-        layout.validate()?;
-        anyhow::ensure!(
-            page.hierarchy.groups.contains_key(id) || page.boards.iter().any(|b| b.id == *id),
-            "Layout requires a container"
-        );
-    }
-    anyhow::ensure!(
-        page.hierarchy.sizing.keys().all(|id| ids.contains(id)),
-        "Missing layout item"
-    );
-    for sizing in page.hierarchy.sizing.values() {
-        sizing.validate()?;
-    }
-    Ok(())
-}
-
 /// Layout uses the same text shaping and layout engine as the live editor.
 pub(crate) fn resolve(
     page: &mut Page,

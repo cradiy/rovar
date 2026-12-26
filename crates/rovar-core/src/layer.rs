@@ -76,20 +76,20 @@ pub struct LayerGroup {
 }
 
 /// Group membership is independent of the board coordinate system.
-#[derive(Clone, Default, PartialEq, serde::Serialize, serde::Deserialize)]
-#[serde(bound(deserialize = "I: serde::Deserialize<'de>, E: serde::de::DeserializeOwned"))]
-pub struct Hierarchy<I, E> {
+#[derive(Clone, PartialEq, serde::Serialize, serde::Deserialize)]
+#[serde(bound(serialize = "", deserialize = ""))]
+pub struct Hierarchy<A> {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub start: Option<usize>,
     #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
-    pub interactions: std::collections::BTreeMap<usize, I>,
+    pub interactions: std::collections::BTreeMap<usize, crate::presentation::Interaction<A>>,
     #[serde(
         default,
         alias = "shadows",
         deserialize_with = "deserialize_list",
         skip_serializing_if = "std::collections::BTreeMap::is_empty"
     )]
-    pub effects: std::collections::BTreeMap<usize, Vec<E>>,
+    pub effects: std::collections::BTreeMap<usize, Vec<crate::effects::Effect>>,
     #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
     pub exports: std::collections::BTreeMap<usize, Vec<crate::export::Preset>>,
     #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
@@ -104,9 +104,22 @@ pub struct Hierarchy<I, E> {
     /// Bottom to top; newly created objects not in this list sort above it.
     pub order: Vec<usize>,
 }
-
-pub trait InteractionTargets: Sized {
-    fn retain_targets(&self, ids: &BTreeSet<usize>) -> Option<Self>;
+impl<A> Default for Hierarchy<A> {
+    fn default() -> Self {
+        Self {
+            start: Default::default(),
+            interactions: Default::default(),
+            effects: Default::default(),
+            exports: Default::default(),
+            components: Default::default(),
+            layouts: Default::default(),
+            sizing: Default::default(),
+            groups: Default::default(),
+            parents: Default::default(),
+            names: Default::default(),
+            order: Default::default(),
+        }
+    }
 }
 
 pub type Children = HashMap<Option<usize>, Vec<usize>>;
@@ -123,7 +136,7 @@ pub fn descendants(children: &Children, roots: impl IntoIterator<Item = usize>) 
     visited
 }
 
-impl<I, E> Hierarchy<I, E> {
+impl<A> Hierarchy<A> {
     /// Objects supply their board; explicit group membership takes precedence.
     pub fn children(&self, objects: impl IntoIterator<Item = (usize, Option<usize>)>) -> Children {
         let mut children = Children::new();
@@ -217,7 +230,7 @@ impl<I, E> Hierarchy<I, E> {
     }
 }
 
-impl<I: InteractionTargets, E> Hierarchy<I, E> {
+impl<A: Clone> Hierarchy<A> {
     pub fn retain_layers(&mut self, ids: &BTreeSet<usize>) {
         self.groups.retain(|id, _| ids.contains(id));
         self.parents
@@ -235,7 +248,8 @@ impl<I: InteractionTargets, E> Hierarchy<I, E> {
     pub fn retain_interactions(&mut self, ids: &BTreeSet<usize>) {
         self.start = self.start.filter(|id| ids.contains(id));
         self.interactions.retain(|id, interaction| {
-            if let Some(value) = interaction.retain_targets(ids) {
+            if let Some(value) = interaction.remap(|target| ids.contains(&target).then_some(target))
+            {
                 *interaction = value;
                 ids.contains(id)
             } else {

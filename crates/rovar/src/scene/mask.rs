@@ -230,25 +230,3 @@ pub(crate) fn clip_bounds(
     }
     Some(rect)
 }
-
-pub(crate) fn validate(h: &Hierarchy, shapes: &[Shape]) -> anyhow::Result<()> {
-    for (id, g) in &h.groups {
-        if let Some(mask) = g.mask {
-            anyhow::ensure!(
-                g.boolean.is_none() && !h.layouts.contains_key(id),
-                "Mask groups cannot be Boolean or auto layout containers"
-            );
-            anyhow::ensure!(
-                h.parents.get(&mask) == Some(id),
-                "Mask must be a direct child of its group"
-            );
-            anyhow::ensure!(
-                boolean::is_boolean(h, mask)
-                    || shapes.iter().any(|s| s.id == mask
-                        && (boolean::supported(s) || s.kind == super::shape::ShapeKind::Bezier)),
-                "Mask requires a closed vector shape"
-            );
-        }
-    }
-    Ok(())
-}

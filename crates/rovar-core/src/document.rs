@@ -1,8 +1,10 @@
+pub mod identity;
+mod validation;
 use crate::{geometry::Rect, layer::LayerState, text::StyledText};
 use anyhow::{Context, Result, ensure};
 use rovar_format::Reader;
 use serde::{Deserialize, Serialize};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 #[derive(Clone, PartialEq, Serialize, Deserialize)]
 pub struct Text {
@@ -127,4 +129,192 @@ pub fn objects<T: serde::de::DeserializeOwned>(
             )?)
         })
         .collect()
+}
+
+#[derive(Clone, PartialEq, Serialize, Deserialize)]
+#[serde(bound(serialize = "", deserialize = ""))]
+pub struct Page<A> {
+    pub id: String,
+    pub name: String,
+    pub boards: Vec<crate::shape::Artboard<A>>,
+    pub shapes: Vec<crate::shape::Shape<A>>,
+    pub texts: Vec<Text>,
+    pub hierarchy: crate::layer::Hierarchy<A>,
+    pub next_id: usize,
+    pub assets: Vec<AssetUse>,
+}
+
+impl<A: Clone> Page<A> {
+    pub fn extra_fills(&self) -> impl Iterator<Item = &crate::paint::Fill<A>> {
+        self.boards
+            .iter()
+            .flat_map(|b| &b.fill_layers)
+            .chain(self.shapes.iter().flat_map(|s| &s.fill_layers))
+    }
+    pub fn action_images(&self) -> impl Iterator<Item = &A> {
+        self.hierarchy
+            .interactions
+            .values()
+            .flat_map(|i| [i.click.as_ref(), i.hover.as_ref()].into_iter().flatten())
+            .flat_map(|action| action.steps())
+            .filter_map(|action| {
+                if let crate::presentation::Action::SetProperty { property, .. } = action {
+                    property.paint()?.image.asset.as_ref()
+                } else {
+                    None
+                }
+            })
+    }
+    pub fn empty(name: String) -> Self {
+        Self {
+            id: uuid::Uuid::new_v4().to_string(),
+            name,
+            boards: Vec::new(),
+            shapes: Vec::new(),
+            texts: Vec::new(),
+            hierarchy: Default::default(),
+            next_id: 1,
+            assets: Vec::new(),
+        }
+    }
+    pub fn parent(&self, id: usize) -> Option<usize> {
+        self.hierarchy
+            .parents
+            .get(&id)
+            .copied()
+            .or_else(|| self.board(id))
+    }
+    pub fn board(&self, id: usize) -> Option<usize> {
+        self.shapes
+            .iter()
+            .find(|x| x.id == id)
+            .and_then(|x| x.board)
+            .or_else(|| self.texts.iter().find(|x| x.id == id).and_then(|x| x.board))
+            .or_else(|| self.hierarchy.groups.get(&id).and_then(|x| x.board))
+    }
+}
+
+#[derive(Clone, Serialize, Deserialize)]
+#[serde(bound(serialize = "", deserialize = ""))]
+pub struct Document<A> {
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub colors: crate::paint::Palette,
+    pub id: String,
+    pub pages: Vec<Page<A>>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub components: BTreeMap<String, crate::components::Definition<Page<A>>>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub component_sets: Sets,
+}
+
+impl<A: Clone> Document<A> {
+    pub fn single(page: Page<A>) -> Self {
+        Self {
+            colors: Default::default(),
+            id: uuid::Uuid::new_v4().to_string(),
+            pages: vec![page],
+            components: Default::default(),
+            component_sets: Default::default(),
+        }
+    }
+    pub fn decode(json: &[u8]) -> Result<Self> {
+        let mut document: Self = serde_json::from_slice(json)?;
+        document.upgrade_node_ids();
+        document.validate()?;
+        Ok(document)
+    }
+    pub fn validate(&self) -> Result<()> {
+        crate::components::validate_sets(&self.component_sets, &self.components)?;
+        for (id, style) in &self.colors {
+            ensure!(uuid::Uuid::parse_str(id).is_ok(), "Invalid color style ID");
+            style.validate()?;
+        }
+        ensure!(
+            uuid::Uuid::parse_str(&self.id).is_ok(),
+            "Invalid document ID"
+        );
+        ensure!(
+            !self.pages.is_empty(),
+            "A document must contain at least one page"
+        );
+        let mut ids = BTreeSet::new();
+        for page in &self.pages {
+            ensure!(ids.insert(&page.id), "Duplicate page ID");
+            page.validate()?;
+        }
+        for (id, component) in &self.components {
+            ensure!(uuid::Uuid::parse_str(id).is_ok(), "Invalid component ID");
+            ensure!(
+                !component.name.trim().is_empty() && component.name.chars().count() <= 200,
+                "Invalid component name"
+            );
+            component.page.validate()?;
+            ensure!(
+                component.page.hierarchy.components.is_empty(),
+                "Nested component definitions are not supported"
+            );
+            ensure!(
+                crate::components::ids(&component.page).contains(&component.root)
+                    && crate::components::subtree(&component.page, component.root)
+                        == crate::components::ids(&component.page),
+                "Invalid component root"
+            );
+        }
+        let mut masters = BTreeSet::new();
+        for page in &self.pages {
+            for (root, binding) in &page.hierarchy.components {
+                let definition = self
+                    .components
+                    .get(&binding.component)
+                    .ok_or_else(|| anyhow::anyhow!("Missing component definition"))?;
+                ensure!(
+                    !binding.master || masters.insert(&binding.component),
+                    "Duplicate main component"
+                );
+                ensure!(
+                    binding.nodes.get(&definition.root) == Some(root),
+                    "Invalid component root mapping"
+                );
+                let mut parent = page.parent(*root);
+                while let Some(id) = parent {
+                    ensure!(
+                        !page.hierarchy.components.contains_key(&id),
+                        "Nested components are not supported"
+                    );
+                    parent = page.parent(id);
+                }
+            }
+        }
+        Ok(())
+    }
+    pub fn first_page(&self) -> &Page<A> {
+        self.pages.first().expect("validated nonempty document")
+    }
+    pub fn asset_hashes(&self) -> impl Iterator<Item = &str> {
+        self.pages
+            .iter()
+            .chain(self.components.values().map(|c| &c.page))
+            .flat_map(|page| {
+                page.assets
+                    .iter()
+                    .map(|asset| asset.hash.as_str())
+                    .chain(page.extra_fills().filter_map(|f| f.image_hash.as_deref()))
+                    .chain(page.hierarchy.interactions.values().flat_map(|i| {
+                        [i.click.as_ref(), i.hover.as_ref()]
+                            .into_iter()
+                            .flatten()
+                            .flat_map(|action| action.steps())
+                            .filter_map(|action| {
+                                if let crate::presentation::Action::SetProperty {
+                                    property, ..
+                                } = action
+                                {
+                                    property.paint()?.image_hash.as_deref()
+                                } else {
+                                    None
+                                }
+                            })
+                    }))
+            })
+    }
 }
