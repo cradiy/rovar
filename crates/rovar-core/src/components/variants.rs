@@ -1,6 +1,6 @@
 use super::{
     ids,
-    instance::{Bounds, Definitions, sync_instance},
+    instance::{Definitions, sync_instance},
     node_kind, place,
 };
 use crate::{
@@ -66,13 +66,12 @@ fn paths<A: Clone>(page: &Page<A>, root: usize) -> BTreeMap<Vec<(u8, String, usi
     result
 }
 
-pub fn switch<A: Clone + ImageAsset>(
+pub fn switch<A: Clone + ImageAsset + PartialEq>(
     page: &mut Page<A>,
     root: usize,
     target: &str,
     definitions: &Definitions<A>,
     sets: &Sets,
-    bounds: Bounds<A>,
 ) -> anyhow::Result<()> {
     let link = page
         .hierarchy
@@ -139,6 +138,6 @@ pub fn switch<A: Clone + ImageAsset>(
     binding.nodes = nodes;
     binding.baseline = serde_json::to_value(baseline)?;
     let baseline = serde_json::to_value(&definition.page)?;
-    sync_instance(page, root, definition, &baseline, bounds)?;
+    sync_instance(page, root, definition, &baseline)?;
     page.validate()
 }

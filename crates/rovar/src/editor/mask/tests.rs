@@ -5,6 +5,7 @@ use crate::{
 };
 use gpui::EntityInputHandler;
 use gpui::{TestAppContext, VisualTestContext};
+use rovar_core::geometry::point as world_point;
 
 fn rect(x: f32, y: f32, width: f32, height: f32) -> Rect {
     Rect {
@@ -39,7 +40,7 @@ fn mask_outline_cache_tracks_curve_edits_undo_and_board_movement(cx: &mut TestAp
             this.set_selection(BTreeSet::new(), cx);
             assert!(this.content_elements(window, cx).is_empty());
             this.view.pan = point(200., 300.);
-            assert!(original.contains(point(85., 15.)));
+            assert!(original.contains(world_point(85., 15.)));
             this.set_selection(BTreeSet::from([1]), cx);
             let mut nodes = this.shapes[0].editable_nodes();
             this.edit_shape(|shape| shape.apply_vector_nodes(&nodes, true));
@@ -47,16 +48,16 @@ fn mask_outline_cache_tracks_curve_edits_undo_and_board_movement(cx: &mut TestAp
             nodes[0].outgoing.x -= 10.;
             this.edit_shape(|shape| shape.apply_vector_nodes(&nodes, true));
             assert_eq!(this.shapes[0].rect, bounds);
-            assert!(!this.mask_outline(1).contains(point(85., 15.)));
+            assert!(!this.mask_outline(1).contains(world_point(85., 15.)));
             this.undo_redo(false, window, cx);
-            assert!(this.mask_outline(1).contains(point(85., 15.)));
+            assert!(this.mask_outline(1).contains(world_point(85., 15.)));
             this.add_artboard(rect(200., 300., 400., 400.), cx);
             this.shapes[0].board = this.boards.last().map(|b| b.id);
-            assert!(this.mask_outline(1).contains(point(285., 315.)));
+            assert!(this.mask_outline(1).contains(world_point(285., 315.)));
             this.boards.last_mut().unwrap().rect.x += 100.;
             let moved = this.mask_outline(1);
-            assert!(!moved.contains(point(285., 315.)));
-            assert!(moved.contains(point(385., 315.)));
+            assert!(!moved.contains(world_point(285., 315.)));
+            assert!(moved.contains(world_point(385., 315.)));
             this.hierarchy.groups.clear();
             this.mask_cache.borrow_mut().outlines(
                 &this.hierarchy,

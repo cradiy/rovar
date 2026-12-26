@@ -27,7 +27,8 @@ impl Workspace {
         }
         groups.into_iter().all(|id| {
             let source = mask::source(&self.hierarchy, id).unwrap();
-            self.mask_outline(source).contains(world)
+            self.mask_outline(source)
+                .contains(crate::scene::bezier::local(world))
         })
     }
     pub(super) fn prune_masks(&mut self) {

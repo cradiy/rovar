@@ -1,5 +1,6 @@
 use super::*;
-use crate::scene::{mask, rotation};
+use crate::scene::{bezier::local, mask};
+use rovar_core::geometry::{around, center, point};
 
 pub(super) struct Hover {
     // Capture the original hit region so changing variant geometry or actions
@@ -34,6 +35,7 @@ impl Hover {
         let world = self
             .view
             .world((position - self.bounds.origin).map(f32::from));
+        let world = local(world);
         self.bounds.contains(&position)
             && self.region.contains(world)
             && self.masks.iter().all(|mask| mask.contains(world))
@@ -218,9 +220,9 @@ impl Workspace {
                                 point(rect.x, rect.y + rect.height),
                             ]
                             .map(|p| {
-                                rotation::around(
+                                around(
                                     p,
-                                    rotation::center(rect),
+                                    center(rect),
                                     self.object_rotation(source),
                                 )
                             })
@@ -228,7 +230,7 @@ impl Workspace {
                         );
                     }
                     let included = self.layer_ids().into_iter().collect();
-                    let offset = self.playback_scroll_offset(source);
+                    let offset = local(self.playback_scroll_offset(source));
                     for contour in &mut region.0 {
                         for p in contour {
                             *p -= offset;
@@ -249,7 +251,7 @@ impl Workspace {
                                 &mut self.boolean_cache.borrow_mut(),
                                 source,
                             );
-                            let offset = self.playback_scroll_offset(source);
+                            let offset = local(self.playback_scroll_offset(source));
                             for contour in &mut outline.0 {
                                 for p in contour {
                                     *p -= offset;
@@ -265,10 +267,10 @@ impl Workspace {
                                 .and_then(|n| n.clip)
                                 .map(|clip| {
                                     mask::Outline(vec![vec![
-                                        clip.origin,
-                                        clip.top_right(),
-                                        clip.bottom_right(),
-                                        clip.bottom_left(),
+                                        local(clip.origin),
+                                        local(clip.top_right()),
+                                        local(clip.bottom_right()),
+                                        local(clip.bottom_left()),
                                     ]])
                                 }),
                         )

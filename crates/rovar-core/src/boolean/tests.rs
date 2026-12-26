@@ -1,6 +1,15 @@
 use super::*;
-use crate::scene::layer::LayerGroup;
-use crate::scene::shape::ShapeExt;
+use crate::layer::LayerGroup;
+fn rectangle(id: usize, rect: Rect) -> Shape<()> {
+    Shape::named(
+        uuid::Uuid::new_v4(),
+        format!("Rectangle {id}"),
+        id,
+        None,
+        ShapeKind::Rectangle,
+        rect,
+    )
+}
 
 pub(crate) fn rect(x: f32, y: f32, width: f32, height: f32) -> Rect {
     Rect {
@@ -11,7 +20,7 @@ pub(crate) fn rect(x: f32, y: f32, width: f32, height: f32) -> Rect {
     }
 }
 
-fn setup(operation: Operation) -> (Hierarchy, Vec<Shape>) {
+fn setup(operation: Operation) -> (Hierarchy<()>, Vec<Shape<()>>) {
     let mut h = Hierarchy::default();
     h.groups.insert(
         3,
@@ -29,13 +38,13 @@ fn setup(operation: Operation) -> (Hierarchy, Vec<Shape>) {
     (
         h,
         vec![
-            Shape::new(1, None, ShapeKind::Rectangle, rect(0., 0., 100., 100.)),
-            Shape::new(2, None, ShapeKind::Rectangle, rect(50., 0., 100., 100.)),
+            rectangle(1, rect(0., 0., 100., 100.)),
+            rectangle(2, rect(50., 0., 100., 100.)),
         ],
     )
 }
 
-fn area(geometry: &Geometry) -> f32 {
+fn area(geometry: &Geometry<()>) -> f32 {
     geometry
         .contours
         .iter()
@@ -115,11 +124,6 @@ fn rounded_curves_rotation_and_nested_groups_remain_composable() {
     h.groups.insert(5, outer);
     h.parents.extend([(3, 5), (4, 5)]);
     h.order = vec![5, 3, 1, 2, 4];
-    shapes.push(Shape::new(
-        4,
-        None,
-        ShapeKind::Rectangle,
-        rect(25., -25., 50., 100.),
-    ));
+    shapes.push(rectangle(4, rect(25., -25., 50., 100.)));
     assert!(cache.get(&h, &shapes, 5).unwrap().contours.is_empty());
 }

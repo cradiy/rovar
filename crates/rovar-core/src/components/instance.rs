@@ -4,9 +4,6 @@ use std::collections::{BTreeMap, BTreeSet};
 
 pub type Definitions<A> = BTreeMap<String, Definition<Page<A>>>;
 
-/// The host resolves masks and boolean geometry in canvas coordinates.
-pub type Bounds<A> = fn(&Page<A>, usize) -> Option<Rect>;
-
 impl<A: Clone> Definition<Page<A>> {
     pub fn master_binding(&self, component: String) -> anyhow::Result<Binding> {
         Ok(Binding {
@@ -42,11 +39,70 @@ fn origin<A>(page: &Page<A>, id: Option<usize>) -> [f32; 2] {
         .map_or([0., 0.], |b| [b.rect.x, b.rect.y])
 }
 
-pub fn extract<A: Clone>(
-    page: &Page<A>,
-    root: usize,
-    bounds: Bounds<A>,
-) -> anyhow::Result<Page<A>> {
+pub fn bounds<A: Clone + PartialEq>(page: &Page<A>, id: usize) -> Option<Rect> {
+    if let Some(source) = crate::mask::source(&page.hierarchy, id) {
+        return crate::mask::outline(
+            &page.hierarchy,
+            &page.shapes,
+            &page.boards,
+            &mut Default::default(),
+            source,
+        )
+        .bounds();
+    }
+    if crate::boolean::is_boolean(&page.hierarchy, id)
+        && let Some(g) = crate::boolean::Cache::default()
+            .get(&page.hierarchy, &page.shapes, id)
+            .filter(|g| !g.contours.is_empty())
+    {
+        let offset = origin(page, g.shape.board);
+        return Some(Rect {
+            x: g.shape.rect.x + offset[0],
+            y: g.shape.rect.y + offset[1],
+            ..g.shape.rect
+        });
+    }
+    if let Some(b) = page.boards.iter().find(|b| b.id == id) {
+        return Some(b.rect);
+    }
+    let rect = page
+        .shapes
+        .iter()
+        .find(|x| x.id == id)
+        .map(|x| x.rect)
+        .or_else(|| page.texts.iter().find(|x| x.id == id).map(|x| x.rect))
+        .or_else(|| page.hierarchy.layouts.get(&id).map(|x| x.frame));
+    if let Some(mut rect) = rect {
+        let offset = origin(page, page.board(id));
+        rect.x += offset[0];
+        rect.y += offset[1];
+        return Some(rect);
+    }
+    let children = ids(page)
+        .into_iter()
+        .filter(|child| page.parent(*child) == Some(id))
+        .filter_map(|child| bounds(page, child))
+        .reduce(|a, b| {
+            let x = a.x.min(b.x);
+            let y = a.y.min(b.y);
+            Rect {
+                x,
+                y,
+                width: (a.x + a.width).max(b.x + b.width) - x,
+                height: (a.y + a.height).max(b.y + b.height) - y,
+            }
+        });
+    children.or_else(|| {
+        page.hierarchy.groups.contains_key(&id).then_some(Rect {
+            x: 0.,
+            y: 0.,
+            width: 0.,
+            height: 0.,
+        })
+    })
+}
+
+pub fn extract<A: Clone + PartialEq>(page: &Page<A>, root: usize) -> anyhow::Result<Page<A>> {
     let bounds = bounds(page, root).ok_or_else(|| anyhow::anyhow!("Missing component root"))?;
     let included = subtree(page, root);
     let mut out = page.clone();
@@ -229,11 +285,10 @@ fn template_mapping<A>(
     (reverse, next)
 }
 
-pub fn reset_instance<A: Clone + ImageAsset>(
+pub fn reset_instance<A: Clone + ImageAsset + PartialEq>(
     page: &mut Page<A>,
     root: usize,
     definitions: &mut Definitions<A>,
-    bounds: Bounds<A>,
 ) -> anyhow::Result<()> {
     let link = page
         .hierarchy
@@ -244,7 +299,7 @@ pub fn reset_instance<A: Clone + ImageAsset>(
     let definition = definitions
         .get(&link.component)
         .ok_or_else(|| anyhow::anyhow!("Missing component definition"))?;
-    let current = extract(page, root, bounds)?;
+    let current = extract(page, root)?;
     let (reverse, _) = template_mapping(&current, link, definition.page.next_id);
     let template = place(&current, &reverse, [0., 0.], None);
     let binding = page.hierarchy.components.get_mut(&root).unwrap();
@@ -252,13 +307,12 @@ pub fn reset_instance<A: Clone + ImageAsset>(
         .nodes
         .extend(reverse.into_iter().map(|(a, b)| (b, a)));
     binding.baseline = serde_json::to_value(template)?;
-    synchronize(std::slice::from_mut(page), definitions, bounds)
+    synchronize(std::slice::from_mut(page), definitions)
 }
 
-pub fn synchronize<A: Clone + ImageAsset>(
+pub fn synchronize<A: Clone + ImageAsset + PartialEq>(
     pages: &mut [Page<A>],
     definitions: &mut Definitions<A>,
-    bounds: Bounds<A>,
 ) -> anyhow::Result<()> {
     // Refresh document masters before updating instances on any page.
     for page in pages.iter_mut() {
@@ -276,7 +330,7 @@ pub fn synchronize<A: Clone + ImageAsset>(
             let Some(definition) = definitions.get_mut(&link.component) else {
                 continue;
             };
-            let template = extract(page, root, bounds)?;
+            let template = extract(page, root)?;
             let (inverse, next) = template_mapping(&template, link, definition.page.next_id);
             definition.page = place(&template, &inverse, [0., 0.], None);
             definition.page.next_id = next.max(definition.page.next_id);
@@ -309,18 +363,17 @@ pub fn synchronize<A: Clone + ImageAsset>(
                 }
             };
 
-            sync_instance(page, root, definition, baseline, bounds)?;
+            sync_instance(page, root, definition, baseline)?;
         }
     }
     Ok(())
 }
 
-pub(super) fn sync_instance<A: Clone + ImageAsset>(
+pub(super) fn sync_instance<A: Clone + ImageAsset + PartialEq>(
     page: &mut Page<A>,
     root: usize,
     definition: &Definition<Page<A>>,
     baseline: &serde_json::Value,
-    bounds: Bounds<A>,
 ) -> anyhow::Result<()> {
     let link = &page.hierarchy.components[&root];
     if *baseline == link.baseline {

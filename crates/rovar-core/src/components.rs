@@ -1,7 +1,7 @@
 mod instance;
 pub mod variants;
 use crate::document::AssetUse;
-pub use instance::{Definitions, extract, place, reset_instance, synchronize};
+pub use instance::{Definitions, bounds, extract, place, reset_instance, synchronize};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
 #[derive(Clone, PartialEq, Serialize, Deserialize)]

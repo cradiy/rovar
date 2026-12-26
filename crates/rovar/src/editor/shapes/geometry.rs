@@ -129,7 +129,7 @@ impl GeometryKey {
     }
 
     fn bezier_contour(&self, path: &mut PathBuilder) {
-        let to_pixel = |p: gpui::Point<f32>| {
+        let to_pixel = |p: rovar_core::geometry::Point| {
             point(
                 px(self.outset + p.x * self.width),
                 px(self.outset + p.y * self.height),
@@ -150,7 +150,6 @@ impl GeometryKey {
         let Some(first) = self.nodes.0.first() else {
             return;
         };
-        let to_pixel = |p| to_pixel(crate::scene::bezier::ui(p));
         path.move_to(to_pixel(first.anchor));
         let segments = self.nodes.0.len().saturating_sub(1)
             + usize::from(self.closed && self.nodes.0.len() > 1);

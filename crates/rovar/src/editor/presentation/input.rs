@@ -121,7 +121,9 @@ impl Workspace {
             if !masks.into_iter().all(|group| {
                 let source = crate::scene::mask::source(&self.hierarchy, group).unwrap();
                 self.mask_outline(source)
-                    .contains(world + self.playback_scroll_offset(source))
+                    .contains(crate::scene::bezier::local(
+                        world + self.playback_scroll_offset(source),
+                    ))
             }) {
                 return false;
             }
@@ -138,7 +140,7 @@ impl Workspace {
                     &mut self.boolean_cache.borrow_mut(),
                     *id,
                 )
-                .contains(local)
+                .contains(crate::scene::bezier::local(local))
             } else {
                 true
             }
