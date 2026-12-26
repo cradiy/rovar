@@ -143,19 +143,9 @@ impl Workspace {
         self.finish_bezier(cx);
         self.tools.drawing = None;
         self.seal_text_edits(cx);
-        let id = self.next_id;
-        self.next_id += 1;
-        let text = self.make_text(id, board, rect, window, cx);
-        text.editor.read(cx).focus.clone().focus(window, cx);
-        self.texts.push(text);
-        self.history.borrow_mut().record(
-            vec![Change::TextBox {
-                id,
-                index: self.texts.len() - 1,
-                value: None,
-            }],
-            None,
-        );
+        let binding = Self::bind_text(self.next_id, self.history.clone(), window, cx);
+        binding.read(cx).focus.clone().focus(window, cx);
+        let id = self.model.add_text(board, rect, binding);
         self.select_text(id, cx);
         self.texts
             .last()

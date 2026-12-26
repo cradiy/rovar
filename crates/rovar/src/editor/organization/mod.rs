@@ -213,40 +213,5 @@ impl Workspace {
     }
 }
 
-impl Workspace {
-    pub(super) fn reparent_group(&mut self, id: usize) {
-        if self.hierarchy.parents.contains_key(&id) {
-            return;
-        }
-        let descendants = self.descendants(&BTreeSet::from([id]));
-        // Frames inside a group keep their independent coordinate systems.
-        if descendants
-            .iter()
-            .any(|id| self.boards.iter().any(|b| b.id == *id))
-        {
-            return;
-        }
-        let Some(rect) = self.group_bounds(id) else {
-            return;
-        };
-        let board = self.board_at(point(rect.x + rect.width / 2., rect.y + rect.height / 2.));
-        let board = board.filter(|board| self.component_parent_allowed(id, Some(*board)));
-        let origin = self.parent_origin(board);
-        let positions: Vec<_> = descendants
-            .iter()
-            .filter(|id| !self.hierarchy.groups.contains_key(id))
-            .filter_map(|id| self.world_rect(*id).map(|r| (*id, r)))
-            .collect();
-        for (id, mut rect) in positions {
-            rect.x -= origin.x;
-            rect.y -= origin.y;
-            self.set_object_geometry(id, board, rect);
-        }
-        self.model
-            .hierarchy
-            .rebase_groups(&self.model.boards, &descendants, board);
-    }
-}
-
 #[cfg(test)]
 mod tests;

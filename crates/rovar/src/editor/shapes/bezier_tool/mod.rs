@@ -146,22 +146,9 @@ impl Workspace {
             cx.notify();
             return;
         }
-        let id = self.next_id;
-        self.next_id += 1;
-        draft.shape.id = id;
-        draft.shape.name = crate::i18n::message("pen-name", &[("id", id.to_string())]);
-        (draft.shape.board, draft.shape.rect) =
-            self.parent_for_rect(draft.shape.board, draft.shape.rect);
-        self.shapes.push(draft.shape);
+        draft.shape.name = crate::i18n::message("pen-name", &[("id", self.next_id.to_string())]);
         self.history.borrow_mut().break_group();
-        self.history.borrow_mut().record(
-            vec![Change::Shape {
-                id,
-                index: self.shapes.len() - 1,
-                value: None,
-            }],
-            None,
-        );
+        let id = self.model.add_shape(draft.shape);
         self.select_shape(id, cx);
     }
     pub(in crate::editor) fn bezier_history(

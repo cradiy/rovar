@@ -55,28 +55,6 @@ pub(super) struct State {
 }
 
 impl Workspace {
-    pub(super) fn component_parent_allowed(&self, id: usize, parent: Option<usize>) -> bool {
-        if !self
-            .descendants(&BTreeSet::from([id]))
-            .iter()
-            .any(|id| self.hierarchy.components.contains_key(id))
-        {
-            return true;
-        }
-        parent.is_none_or(|p| {
-            !self.hierarchy.components.contains_key(&p)
-                && !self
-                    .ancestors(p)
-                    .iter()
-                    .any(|p| self.hierarchy.components.contains_key(p))
-        })
-    }
-    pub(super) fn avoid_component_nesting(&mut self, root: usize) {
-        if !self.component_parent_allowed(root, self.layer_parent(root)) {
-            self.hierarchy.parents.remove(&root);
-            self.restore_copy_parent(root, None);
-        }
-    }
     fn component_pages(&self, cx: &gpui::App) -> Vec<Page> {
         self.pages.with_live_page(self.snapshot_page(cx))
     }

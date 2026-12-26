@@ -29,42 +29,6 @@ use std::{
 pub(super) type ShapePaths = Rc<RefCell<HashMap<usize, Rc<Geometry>>>>;
 
 impl Workspace {
-    pub(super) fn edit_shape<R>(&mut self, change: impl FnOnce(&mut Shape) -> R) -> Option<R> {
-        let index = self
-            .shapes
-            .iter()
-            .position(|s| Some(s.id) == self.selected_shape)?;
-        let before = self.shapes[index].clone();
-        let result = change(&mut self.shapes[index]);
-        let shape = &mut self.shapes[index];
-        if (shape.color != before.color
-            || shape.fill_mode != before.fill_mode
-            || shape.gradient != before.gradient)
-            && shape.color_style == before.color_style
-        {
-            shape.color_style = None;
-        }
-        if (shape.stroke.color != before.stroke.color
-            || shape.stroke.fill_mode != before.stroke.fill_mode
-            || shape.stroke.gradient != before.stroke.gradient)
-            && shape.stroke.color_style == before.stroke.color_style
-        {
-            shape.stroke.color_style = None;
-        }
-        if before != self.shapes[index] {
-            let mut changes: Vec<_> = self
-                .fix_layout_size(before.id, before.rect, self.shapes[index].rect)
-                .into_iter()
-                .collect();
-            changes.push(Change::Shape {
-                id: before.id,
-                index,
-                value: Some(Box::new(before)),
-            });
-            self.history.borrow_mut().record(changes, None);
-        }
-        Some(result)
-    }
     pub(super) fn select_shape(&mut self, id: usize, cx: &mut Context<Self>) {
         if !self.layer_editable(id) {
             return;

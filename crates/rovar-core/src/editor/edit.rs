@@ -1,0 +1,214 @@
+use super::*;
+use crate::paint::FillMode;
+impl<A: Clone + PartialEq, T> Editor<A, T> {
+    pub fn edit_board<R>(
+        &mut self,
+        group: Option<Group>,
+        edit: impl FnOnce(&mut Artboard<A>) -> R,
+    ) -> Option<R> {
+        let index = self
+            .boards
+            .iter()
+            .position(|b| Some(b.id) == self.selected)?;
+        let before = self.boards[index].clone();
+        let result = edit(&mut self.boards[index]);
+        let board = &mut self.boards[index];
+        if (board.color != before.color
+            || board.fill_mode != before.fill_mode
+            || board.gradient != before.gradient)
+            && board.color_style == before.color_style
+        {
+            board.color_style = None;
+        }
+        if self.boards[index] != before {
+            let mut changes: Vec<_> = self
+                .fix_layout_size(before.id, before.rect, self.boards[index].rect)
+                .into_iter()
+                .collect();
+            changes.push(Change::Board {
+                id: before.id,
+                index,
+                value: Some(before),
+            });
+            self.history.borrow_mut().record(changes, group);
+        }
+        Some(result)
+    }
+
+    pub fn edit_shape<R>(&mut self, change: impl FnOnce(&mut Shape<A>) -> R) -> Option<R> {
+        let index = self
+            .shapes
+            .iter()
+            .position(|s| Some(s.id) == self.selected_shape)?;
+        let before = self.shapes[index].clone();
+        let result = change(&mut self.shapes[index]);
+        let shape = &mut self.shapes[index];
+        if (shape.color != before.color
+            || shape.fill_mode != before.fill_mode
+            || shape.gradient != before.gradient)
+            && shape.color_style == before.color_style
+        {
+            shape.color_style = None;
+        }
+        if (shape.stroke.color != before.stroke.color
+            || shape.stroke.fill_mode != before.stroke.fill_mode
+            || shape.stroke.gradient != before.stroke.gradient)
+            && shape.stroke.color_style == before.stroke.color_style
+        {
+            shape.stroke.color_style = None;
+        }
+        if before != self.shapes[index] {
+            let mut changes: Vec<_> = self
+                .fix_layout_size(before.id, before.rect, self.shapes[index].rect)
+                .into_iter()
+                .collect();
+            changes.push(Change::Shape {
+                id: before.id,
+                index,
+                value: Some(Box::new(before)),
+            });
+            self.history.borrow_mut().record(changes, None);
+        }
+        Some(result)
+    }
+
+    pub fn add_artboard(&mut self, rect: Rect, name: String) -> usize {
+        let id = self.next_id;
+        self.next_id += 1;
+        self.boards.push(Artboard {
+            fill_enabled: true,
+            fill_opacity: 1.,
+            fill_hidden: false,
+            fill_layers: Vec::new(),
+            uid: uuid::Uuid::new_v4(),
+            color_style: None,
+            id,
+            layer: Default::default(),
+            name,
+            image_fill: Default::default(),
+            rect,
+            color: crate::paint::rgb(0xffffff),
+            fill_mode: FillMode::Solid,
+            gradient: Default::default(),
+        });
+        self.history.borrow_mut().record(
+            vec![Change::Board {
+                id,
+                index: self.boards.len() - 1,
+                value: None,
+            }],
+            None,
+        );
+
+        id
+    }
+    pub fn add_text(&mut self, board: Option<usize>, rect: Rect, editor: T) -> usize {
+        let id = self.next_id;
+        self.next_id += 1;
+        self.texts.push(TextBox {
+            uid: uuid::Uuid::new_v4(),
+            id,
+            board,
+            rect,
+            editor,
+            layer: LayerState::default(),
+        });
+        self.history.borrow_mut().record(
+            vec![Change::TextBox {
+                id,
+                index: self.texts.len() - 1,
+                value: None,
+            }],
+            None,
+        );
+
+        id
+    }
+    /// Commit a drawn shape and resolve its parent from the final bounds.
+    pub fn add_shape(&mut self, mut shape: Shape<A>) -> usize {
+        let id = self.next_id;
+        self.next_id += 1;
+        shape.id = id;
+        (shape.board, shape.rect) = self.parent_for_rect(shape.board, shape.rect);
+        self.shapes.push(shape);
+        self.history.borrow_mut().record(
+            vec![Change::Shape {
+                id,
+                index: self.shapes.len() - 1,
+                value: None,
+            }],
+            None,
+        );
+
+        id
+    }
+}
+impl<A: Clone + PartialEq, T> Editor<A, T> {
+    pub fn restore_batch(
+        &mut self,
+        changes: &[Change<A>],
+        mut restore: impl FnMut(&mut T, crate::text::Snapshot),
+    ) {
+        for change in changes {
+            match change {
+                Change::Hierarchy { value, .. } => self.hierarchy = value.clone(),
+                Change::Board {
+                    id,
+                    value: Some(before),
+                    ..
+                } => {
+                    if let Some(b) = self.boards.iter_mut().find(|b| b.id == *id) {
+                        *b = before.clone();
+                    }
+                }
+                Change::Shape {
+                    id,
+                    value: Some(before),
+                    ..
+                } => {
+                    if let Some(s) = self.shapes.iter_mut().find(|s| s.id == *id) {
+                        *s = *before.clone();
+                    }
+                }
+                Change::TextRect { id, board, value } => {
+                    self.set_object_geometry(*id, *board, *value)
+                }
+                Change::Text { id, value } => {
+                    if let Some(t) = self.texts.iter_mut().find(|t| t.id == *id) {
+                        restore(&mut t.editor, value.clone());
+                    }
+                }
+                _ => unreachable!("batch edits only change existing objects"),
+            }
+        }
+    }
+
+    pub fn batch_changed(
+        &self,
+        changes: &[Change<A>],
+        snapshot: impl Fn(&T) -> crate::text::Snapshot,
+    ) -> bool {
+        changes.iter().any(|change| match change {
+            Change::Hierarchy { value, .. } => self.hierarchy != *value,
+            Change::Board {
+                id,
+                value: Some(before),
+                ..
+            } => self.boards.iter().find(|b| b.id == *id) != Some(before),
+            Change::Shape {
+                id,
+                value: Some(before),
+                ..
+            } => self.shapes.iter().find(|s| s.id == *id) != Some(before),
+            Change::TextRect { id, board, value } => {
+                self.object_rect(*id) != Some((*board, *value))
+            }
+            Change::Text { id, value } => self
+                .texts
+                .iter()
+                .find(|t| t.id == *id)
+                .is_some_and(|t| snapshot(&t.editor) != *value),
+            _ => false,
+        })
+    }
+}

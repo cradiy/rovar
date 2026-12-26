@@ -141,21 +141,12 @@ impl Workspace {
             cx.notify();
             return;
         }
-        let id = self.next_id;
-        self.next_id += 1;
-        draft.shape.id = id;
-        draft.shape.name = format!("{} {id}", crate::scene::shape::label(draft.shape.kind));
-        (draft.shape.board, draft.shape.rect) =
-            self.parent_for_rect(draft.shape.board, draft.shape.rect);
-        self.shapes.push(draft.shape);
-        self.history.borrow_mut().record(
-            vec![Change::Shape {
-                id,
-                index: self.shapes.len() - 1,
-                value: None,
-            }],
-            None,
+        draft.shape.name = format!(
+            "{} {}",
+            crate::scene::shape::label(draft.shape.kind),
+            self.next_id
         );
+        let id = self.model.add_shape(draft.shape);
         self.tools.drawing = None;
         self.select_shape(id, cx);
     }

@@ -27,31 +27,7 @@ impl Workspace {
     }
 
     pub(super) fn board_at(&self, p: Point<f32>) -> Option<usize> {
-        self.paint_order().into_iter().rev().find(|id| {
-            self.boards.iter().find(|b| b.id == *id).is_some_and(|b| {
-                self.layer_editable(*id)
-                    && p.x >= b.rect.x
-                    && p.x <= b.rect.x + b.rect.width
-                    && p.y >= b.rect.y
-                    && p.y <= b.rect.y + b.rect.height
-            })
-        })
-    }
-
-    // Resolve ownership at the end of a drag using the object's center. Convert
-    // local coordinates through world space so attaching/detaching never jumps.
-    pub(super) fn parent_for_rect(
-        &self,
-        board: Option<usize>,
-        rect: Rect,
-    ) -> (Option<usize>, Rect) {
-        use crate::scene::bezier::{local, ui};
-        rovar_core::layer::reparent::drop_rect(
-            board,
-            rect,
-            |id| local(self.parent_origin(id)),
-            |p| self.board_at(ui(p)),
-        )
+        self.model.board_at(crate::scene::bezier::local(p))
     }
 
     pub(super) fn reparent_moved(&mut self, gesture: GestureKind, cx: &mut Context<Self>) {

@@ -50,175 +50,18 @@ impl Workspace {
         self.set_selection(ids, cx);
     }
 
-    pub(super) fn set_object_rect(&mut self, id: usize, parent: Option<usize>, rect: Rect) {
-        self.set_object_geometry(id, parent, rect);
-        self.refresh_constraints(id);
-    }
-
-    pub(super) fn set_object_geometry(&mut self, id: usize, parent: Option<usize>, rect: Rect) {
-        if self.hierarchy.groups.contains_key(&id)
-            && let Some(layout) = self.hierarchy.layouts.get(&id)
-        {
-            let delta = point(rect.x - layout.frame.x, rect.y - layout.frame.y);
-            let ids = self.descendants(&std::collections::BTreeSet::from([id]));
-            let moving: Vec<_> = ids
-                .iter()
-                .copied()
-                .filter(|child| {
-                    *child != id
-                        && !self
-                            .ancestors(*child)
-                            .iter()
-                            .any(|p| ids.contains(p) && self.boards.iter().any(|b| b.id == *p))
-                })
-                .collect();
-            for child in moving {
-                if let Some(frame) = self
-                    .model
-                    .hierarchy
-                    .layouts
-                    .get_mut(&child)
-                    .filter(|_| self.model.hierarchy.groups.contains_key(&child))
-                {
-                    frame.frame.x += delta.x;
-                    frame.frame.y += delta.y;
-                } else if let Some((board, mut child_rect)) = self.object_rect(child) {
-                    child_rect.x += delta.x;
-                    child_rect.y += delta.y;
-                    self.set_object_geometry(child, board, child_rect);
-                }
-            }
-            self.hierarchy.layouts.get_mut(&id).unwrap().frame = rect;
-            return;
-        }
-        if let Some(b) = self.boards.iter_mut().find(|b| b.id == id) {
-            b.rect = rect;
-        } else if let Some(s) = self.shapes.iter_mut().find(|s| s.id == id) {
-            s.board = parent;
-            s.rect = rect;
-        } else if let Some(t) = self.texts.iter_mut().find(|t| t.id == id) {
-            t.board = parent;
-            t.rect = rect;
-        }
-    }
-
-    pub(super) fn before_geometry(&self) -> Vec<Change> {
-        let mut ids = self.operation_ids();
-        for id in self.selection_ids().into_iter().filter(|id| {
-            self.hierarchy.layouts.contains_key(id) && self.hierarchy.groups.contains_key(id)
-        }) {
-            ids.extend(
-                self.descendants(&std::collections::BTreeSet::from([id]))
-                    .into_iter()
-                    .filter(|child| {
-                        !self.ancestors(*child).iter().any(|p| {
-                            self.boards.iter().any(|b| b.id == *p)
-                                && self.ancestors(*p).contains(&id)
-                        })
-                    }),
-            );
-        }
-        self.geometry_changes(ids)
-    }
-
-    fn geometry_changes(&self, ids: BTreeSet<usize>) -> Vec<Change> {
-        ids.into_iter()
-            .filter_map(|id| {
-                if let Some((index, b)) = self.boards.iter().enumerate().find(|(_, b)| b.id == id) {
-                    Some(Change::Board {
-                        id,
-                        index,
-                        value: Some(b.clone()),
-                    })
-                } else if let Some((index, s)) =
-                    self.shapes.iter().enumerate().find(|(_, s)| s.id == id)
-                {
-                    Some(Change::Shape {
-                        id,
-                        index,
-                        value: Some(Box::new(s.clone())),
-                    })
-                } else {
-                    self.texts
-                        .iter()
-                        .find(|t| t.id == id)
-                        .map(|t| Change::TextRect {
-                            id,
-                            board: t.board,
-                            value: t.rect,
-                        })
-                }
-            })
-            .chain(
-                (!self.hierarchy.groups.is_empty()
-                    || !self.hierarchy.layouts.is_empty()
-                    || !self.hierarchy.sizing.is_empty())
-                .then(|| self.snapshot_hierarchy()),
-            )
-            .collect()
-    }
-
     pub(super) fn restore_batch(&mut self, changes: &[Change], cx: &mut Context<Self>) {
-        for change in changes {
-            match change {
-                Change::Hierarchy { value, .. } => self.hierarchy = value.clone(),
-                Change::Board {
-                    id,
-                    value: Some(before),
-                    ..
-                } => {
-                    if let Some(b) = self.boards.iter_mut().find(|b| b.id == *id) {
-                        *b = before.clone();
-                    }
-                }
-                Change::Shape {
-                    id,
-                    value: Some(before),
-                    ..
-                } => {
-                    if let Some(s) = self.shapes.iter_mut().find(|s| s.id == *id) {
-                        *s = *before.clone();
-                    }
-                }
-                Change::TextRect { id, board, value } => {
-                    self.set_object_geometry(*id, *board, *value)
-                }
-                Change::Text { id, value } => {
-                    if let Some(t) = self.texts.iter().find(|t| t.id == *id) {
-                        t.editor.update(cx, |editor, cx| {
-                            editor.restore(value.clone());
-                            cx.notify();
-                        });
-                    }
-                }
-                _ => unreachable!("batch edits only change existing objects"),
-            }
-        }
+        self.model.restore_batch(changes, |text, value| {
+            text.update(cx, |editor, cx| {
+                editor.restore(value);
+                cx.notify();
+            });
+        });
     }
 
     pub(super) fn batch_changed(&self, changes: &[Change], cx: &gpui::App) -> bool {
-        changes.iter().any(|change| match change {
-            Change::Hierarchy { value, .. } => self.hierarchy != *value,
-            Change::Board {
-                id,
-                value: Some(before),
-                ..
-            } => self.boards.iter().find(|b| b.id == *id) != Some(before),
-            Change::Shape {
-                id,
-                value: Some(before),
-                ..
-            } => self.shapes.iter().find(|s| s.id == *id) != Some(before),
-            Change::TextRect { id, board, value } => {
-                self.object_rect(*id) != Some((*board, *value))
-            }
-            Change::Text { id, value } => self
-                .texts
-                .iter()
-                .find(|t| t.id == *id)
-                .is_some_and(|t| t.editor.read(cx).snapshot() != *value),
-            _ => false,
-        })
+        self.model
+            .batch_changed(changes, |text| text.read(cx).snapshot())
     }
 
     pub(super) fn selection_pointer(
@@ -345,81 +188,16 @@ impl Workspace {
     }
 
     pub(super) fn move_selection(&mut self, delta: Point<f32>) {
-        let moved = self.descendants(&self.selection_ids());
-        if let Some(Change::Hierarchy { value, .. }) = self
-            .batch_before
-            .iter()
-            .find(|c| matches!(c, Change::Hierarchy { .. }))
-        {
-            for (id, layout) in &value.layouts {
-                if moved.contains(id)
-                    && value
-                        .groups
-                        .get(id)
-                        .is_some_and(|g| g.board.is_none_or(|b| !moved.contains(&b)))
-                {
-                    let frame = &mut self.model.hierarchy.layouts.get_mut(id).unwrap().frame;
-                    frame.x = layout.frame.x + delta.x;
-                    frame.y = layout.frame.y + delta.y;
-                }
-            }
-        }
-        for index in 0..self.batch_before.len() {
-            let (id, parent, mut rect) = match &self.batch_before[index] {
-                Change::Board {
-                    id, value: Some(b), ..
-                } => (*id, None, b.rect),
-                Change::Shape {
-                    id, value: Some(s), ..
-                } => (*id, s.board, s.rect),
-                Change::TextRect { id, board, value } => (*id, *board, *value),
-                _ => continue,
-            };
-            rect.x = (rect.x + delta.x).clamp(-1_000_000., 1_000_000.);
-            rect.y = (rect.y + delta.y).clamp(-1_000_000., 1_000_000.);
-            self.set_object_rect(id, parent, rect);
-        }
+        self.model
+            .move_selection(&self.batch_before, crate::scene::bezier::local(delta));
     }
 
     pub(super) fn finish_selection_move(&mut self, cx: &mut Context<Self>) {
         let before = std::mem::take(&mut self.batch_before);
-        if !self.batch_changed(&before, cx) {
-            return;
+        if self.batch_changed(&before, cx) {
+            self.model.finish_selection_move(before);
+            self.set_selection(self.selection_ids(), cx);
         }
-        for id in self.selection_ids() {
-            if self.is_auto_layout_child(id) {
-                self.finish_layout_item_move(id);
-                continue;
-            }
-            if self.hierarchy.groups.contains_key(&id) {
-                self.reparent_group(id);
-                continue;
-            }
-            if self.hierarchy.parents.contains_key(&id) {
-                continue;
-            }
-            if self.boards.iter().any(|b| b.id == id) {
-                continue;
-            }
-            if let Some((parent, rect)) = self.object_rect(id) {
-                let (parent, rect) = self.parent_for_rect(parent, rect);
-                self.set_object_rect(id, parent, rect);
-                self.avoid_component_nesting(id);
-            }
-        }
-        for id in self.selection_ids() {
-            self.refresh_constraints(id);
-        }
-        self.history.borrow_mut().record(before, None);
-        if self.multi_selection.is_empty() {
-            if let Some(text) = self.selected_text() {
-                self.selected = text.board;
-            } else if let Some(shape) = self.selected_shape() {
-                self.selected = shape.board;
-            }
-        }
-        let ids = self.selection_ids();
-        self.set_selection(ids, cx);
     }
 
     pub(super) fn selection_overlay(&self) -> Div {

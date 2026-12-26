@@ -3,35 +3,6 @@ use crate::scene::auto_layout::{Constraint, Constraints};
 use crate::ui::theme::Color;
 
 impl Workspace {
-    fn constraint_geometry(&self, id: usize) -> Option<(Rect, [f32; 2])> {
-        let parent = self.layer_parent(id)?;
-        if self.is_layout_flow_item(id)
-            || !(self.boards.iter().any(|b| b.id == parent)
-                || self.hierarchy.layouts.contains_key(&parent))
-        {
-            return None;
-        }
-        let bounds = self.world_rect(parent)?;
-        let mut rect = self.world_rect(id)?;
-        rect.x -= bounds.x;
-        rect.y -= bounds.y;
-        Some((rect, [bounds.width.max(1.), bounds.height.max(1.)]))
-    }
-
-    pub(in crate::editor) fn refresh_constraints(&mut self, id: usize) {
-        let geometry = self.constraint_geometry(id);
-        if let Some(sizing) = self.hierarchy.sizing.get_mut(&id)
-            && let Some(constraints) = &mut sizing.constraints
-        {
-            if let Some((rect, parent_size)) = geometry {
-                constraints.rect = rect;
-                constraints.parent_size = parent_size;
-            } else {
-                sizing.constraints = None;
-            }
-        }
-    }
-
     pub(super) fn choose_constraint(
         &mut self,
         id: usize,

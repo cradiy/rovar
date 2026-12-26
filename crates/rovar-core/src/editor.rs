@@ -1,9 +1,12 @@
 //! Editable state for one open document. A host can attach its native input
 //! handler to each text box or use the shared text buffer directly.
+mod edit;
 mod layers;
+mod layout;
 mod organization;
 mod page;
 mod scene;
+mod transform;
 use crate::{
     boolean,
     document::Page,

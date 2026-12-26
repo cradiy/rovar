@@ -1,6 +1,6 @@
 mod replay;
 use super::*;
-use crate::scene::history::{Change, Group, SavedText};
+use crate::scene::history::{Change, SavedText};
 use gpui::EntityInputHandler;
 
 impl Workspace {
@@ -12,40 +12,6 @@ impl Workspace {
             }
         }
         self.history.borrow_mut().break_group();
-    }
-
-    pub(super) fn edit_board<R>(
-        &mut self,
-        group: Option<Group>,
-        edit: impl FnOnce(&mut Artboard) -> R,
-    ) -> Option<R> {
-        let index = self
-            .boards
-            .iter()
-            .position(|b| Some(b.id) == self.selected)?;
-        let before = self.boards[index].clone();
-        let result = edit(&mut self.boards[index]);
-        let board = &mut self.boards[index];
-        if (board.color != before.color
-            || board.fill_mode != before.fill_mode
-            || board.gradient != before.gradient)
-            && board.color_style == before.color_style
-        {
-            board.color_style = None;
-        }
-        if self.boards[index] != before {
-            let mut changes: Vec<_> = self
-                .fix_layout_size(before.id, before.rect, self.boards[index].rect)
-                .into_iter()
-                .collect();
-            changes.push(Change::Board {
-                id: before.id,
-                index,
-                value: Some(before),
-            });
-            self.history.borrow_mut().record(changes, group);
-        }
-        Some(result)
     }
 
     pub(super) fn saved_text(&self, index: usize, cx: &gpui::App) -> SavedText {

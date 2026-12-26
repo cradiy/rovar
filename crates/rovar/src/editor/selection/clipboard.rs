@@ -366,39 +366,6 @@ impl Workspace {
         self.insert_copies(clipboard, offset, false, false, window, cx);
     }
 
-    pub(in crate::editor) fn restore_copy_parent(&mut self, id: usize, parent: Option<usize>) {
-        let Ok(board) = self.hierarchy.container_board(&self.boards, parent) else {
-            return;
-        };
-        let ids = self.descendants(&BTreeSet::from([id]));
-        let positions: Vec<_> = ids
-            .iter()
-            .filter_map(|id| {
-                self.object_rect(*id)
-                    .filter(|(p, _)| p.is_none_or(|p| !ids.contains(&p)))
-                    .and_then(|_| self.world_rect(*id).map(|r| (*id, r)))
-            })
-            .collect();
-        let origin = self.parent_origin(board);
-        for (id, mut rect) in positions {
-            if self.boards.iter().any(|b| b.id == id) {
-                continue;
-            }
-            rect.x -= origin.x;
-            rect.y -= origin.y;
-            self.set_object_rect(id, board, rect);
-        }
-        for child in &ids {
-            if let Some(group) = self.hierarchy.groups.get_mut(child)
-                && group.board.is_none_or(|p| !ids.contains(&p))
-            {
-                group.board = board;
-            }
-        }
-        if let Some(parent) = parent.filter(|p| self.hierarchy.groups.contains_key(p)) {
-            self.hierarchy.parents.insert(id, parent);
-        }
-    }
     fn insert_copies(
         &mut self,
         mut clipboard: ObjectClipboard,
