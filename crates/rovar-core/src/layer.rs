@@ -1,5 +1,6 @@
 use std::collections::{BTreeSet, HashMap};
 pub mod order;
+pub mod reparent;
 
 #[derive(Clone, Copy, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct LayerState {
@@ -137,6 +138,23 @@ pub fn descendants(children: &Children, roots: impl IntoIterator<Item = usize>) 
 }
 
 impl<A> Hierarchy<A> {
+    pub fn common_parent(
+        &self,
+        ids: &BTreeSet<usize>,
+        mut board: impl FnMut(usize) -> Option<usize>,
+    ) -> Option<Option<usize>> {
+        let mut parent = |id: &usize| {
+            self.parents
+                .get(id)
+                .copied()
+                .or_else(|| self.groups.get(id).and_then(|g| g.board))
+                .or_else(|| board(*id))
+        };
+        let mut iter = ids.iter();
+        let first = parent(iter.next()?);
+        iter.all(|id| parent(id) == first).then_some(first)
+    }
+
     /// Objects supply their board; explicit group membership takes precedence.
     pub fn children(&self, objects: impl IntoIterator<Item = (usize, Option<usize>)>) -> Children {
         let mut children = Children::new();

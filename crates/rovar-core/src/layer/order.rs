@@ -1,4 +1,4 @@
-use std::collections::{BTreeSet, HashMap};
+use std::collections::{BTreeSet, HashMap, HashSet};
 
 pub(crate) fn sort_siblings<'a>(lists: impl Iterator<Item = &'a mut Vec<usize>>, order: &[usize]) {
     let rank: HashMap<_, _> = order.iter().enumerate().map(|(i, id)| (*id, i)).collect();
@@ -8,8 +8,9 @@ pub(crate) fn sort_siblings<'a>(lists: impl Iterator<Item = &'a mut Vec<usize>>,
 }
 
 pub fn replace_siblings(mut all: Vec<usize>, order: &[usize], ids: &[usize]) -> Vec<usize> {
+    let siblings: HashSet<_> = ids.iter().copied().collect();
+    all.retain(|id| !siblings.contains(id));
     sort_siblings(std::iter::once(&mut all), order);
-    all.retain(|id| !ids.contains(id));
     all.extend_from_slice(ids);
     all
 }
@@ -56,6 +57,7 @@ pub fn move_to(
     above: bool,
 ) -> Option<Vec<usize>> {
     let original = order.clone();
+    let selected: HashSet<_> = selected.iter().copied().collect();
     let moving: Vec<_> = order
         .iter()
         .copied()
@@ -65,4 +67,22 @@ pub fn move_to(
     let at = order.iter().position(|id| *id == target)? + usize::from(above);
     order.splice(at..at, moving);
     (order != original).then_some(order)
+}
+
+pub(super) fn relocate(order: &mut Vec<usize>, ids: &BTreeSet<usize>, before: Option<usize>) {
+    let mut missing = ids.clone();
+    let mut moving = Vec::with_capacity(ids.len());
+    order.retain(|id| {
+        if missing.remove(id) {
+            moving.push(*id);
+            false
+        } else {
+            true
+        }
+    });
+    moving.extend(missing);
+    let at = before
+        .and_then(|target| order.iter().position(|id| *id == target))
+        .unwrap_or(order.len());
+    order.splice(at..at, moving);
 }

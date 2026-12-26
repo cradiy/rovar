@@ -83,18 +83,21 @@ fn subtree_editable(page: &Page, id: usize) -> Result<BTreeSet<usize>> {
     Ok(ids)
 }
 
-fn target_board(page: &Page, parent: Option<usize>) -> Result<Option<usize>> {
-    let Some(parent) = parent else {
-        return Ok(None);
-    };
-    model::editable(page, parent)?;
-    if page.boards.iter().any(|b| b.id == parent) {
-        return Ok(Some(parent));
+fn reparent_error(error: rovar_core::layer::reparent::ReparentError) -> Error {
+    use rovar_core::layer::reparent::ReparentError::*;
+    match error {
+        MissingLayer => Error::invalid("Node does not exist"),
+        Locked => Error::new("LOCKED", "Node or ancestor is locked"),
+        Cycle => Error::invalid("A subtree cannot be parented to itself or a descendant"),
+        InstanceBoundary => Error::new(
+            "COMPONENT_BOUNDARY",
+            "Detach the instance before moving its members outside the instance",
+        ),
+        NestedComponent => Error::invalid("Nested components are not supported"),
+        InvalidParent => Error::invalid("Parent must be a frame or group"),
+        NestedBoard => Error::invalid("Frames cannot be nested inside frames"),
+        InvalidSibling => Error::invalid("before must be a different sibling at the destination"),
     }
-    if !page.hierarchy.groups.contains_key(&parent) {
-        return Err(Error::invalid("Parent must be a frame or group"));
-    }
-    Ok(model::board(page, parent))
 }
 
 pub(super) fn reparent(
@@ -103,107 +106,7 @@ pub(super) fn reparent(
     parent: Option<usize>,
     before: Option<usize>,
 ) -> Result<()> {
-    let ids = subtree_editable(page, id)?;
-    if parent.is_some_and(|id| ids.contains(&id)) {
-        return Err(Error::invalid(
-            "A subtree cannot be parented to itself or a descendant",
-        ));
-    }
-    let owner = |mut ancestor: Option<usize>| {
-        while let Some(id) = ancestor {
-            if page.hierarchy.components.contains_key(&id) {
-                return Some(id);
-            }
-            ancestor = components::parent(page, id);
-        }
-        None
-    };
-    let old_owner = owner(components::parent(page, id));
-    let new_owner = owner(parent);
-    if old_owner != new_owner && old_owner.is_some_and(|id| !page.hierarchy.components[&id].master)
-    {
-        return Err(Error::new(
-            "COMPONENT_BOUNDARY",
-            "Detach the instance before moving its members outside the instance",
-        ));
-    }
-    if new_owner.is_some()
-        && ids
-            .iter()
-            .any(|id| page.hierarchy.components.contains_key(id))
-    {
-        return Err(Error::invalid("Nested components are not supported"));
-    }
-    let external = target_board(page, parent)?;
-    if external.is_some() && page.boards.iter().any(|b| ids.contains(&b.id)) {
-        return Err(Error::invalid("Frames cannot be nested inside frames"));
-    }
-    if let Some(before) = before {
-        if ids.contains(&before) || components::parent(page, before) != parent {
-            return Err(Error::invalid(
-                "before must be a different sibling at the destination",
-            ));
-        }
-        model::editable(page, before)?;
-    }
-    let old_origin = |board: Option<usize>| {
-        board
-            .and_then(|id| page.boards.iter().find(|b| b.id == id))
-            .map_or(gpui::point(0., 0.), |b| gpui::point(b.rect.x, b.rect.y))
-    };
-    let origins: BTreeMap<_, _> = ids
-        .iter()
-        .map(|id| (*id, old_origin(model::board(page, *id))))
-        .collect();
-    let destination = old_origin(external);
-    for shape in &mut page.shapes {
-        if ids.contains(&shape.id) && shape.board.is_none_or(|id| !ids.contains(&id)) {
-            let delta = origins[&shape.id] - destination;
-            shape.rect.x += delta.x;
-            shape.rect.y += delta.y;
-            shape.board = external;
-        }
-    }
-    for text in &mut page.texts {
-        if ids.contains(&text.id) && text.board.is_none_or(|id| !ids.contains(&id)) {
-            let delta = origins[&text.id] - destination;
-            text.rect.x += delta.x;
-            text.rect.y += delta.y;
-            text.board = external;
-        }
-    }
-    for (child, group) in &mut page.hierarchy.groups {
-        if ids.contains(child) && group.board.is_none_or(|id| !ids.contains(&id)) {
-            if let Some(layout) = page.hierarchy.layouts.get_mut(child) {
-                let delta = origins[child] - destination;
-                layout.frame.x += delta.x;
-                layout.frame.y += delta.y;
-            }
-            group.board = external;
-        }
-    }
-    page.hierarchy.parents.remove(&id);
-    if let Some(parent) = parent.filter(|id| page.hierarchy.groups.contains_key(id)) {
-        page.hierarchy.parents.insert(id, parent);
-    }
-    let mut moved: Vec<_> = page
-        .hierarchy
-        .order
-        .iter()
-        .filter(|id| ids.contains(id))
-        .copied()
-        .collect();
-    for id in &ids {
-        if !moved.contains(id) {
-            moved.push(*id);
-        }
-    }
-    page.hierarchy.order.retain(|id| !ids.contains(id));
-    let index = before
-        .and_then(|id| page.hierarchy.order.iter().position(|v| *v == id))
-        .unwrap_or(page.hierarchy.order.len());
-    page.hierarchy.order.splice(index..index, moved);
-    Ok(())
+    page.reparent(id, parent, before).map_err(reparent_error)
 }
 
 fn mapping(page: &mut Page, ids: BTreeSet<usize>) -> Result<BTreeMap<usize, usize>> {
@@ -406,7 +309,12 @@ pub(super) fn instantiate(
     position: p::Point,
 ) -> Result<usize> {
     let position = point(position)?;
-    target_board(page, parent)?;
+    if let Some(parent) = parent {
+        model::editable(page, parent)?;
+    }
+    page.hierarchy
+        .container_board(&page.boards, parent)
+        .map_err(reparent_error)?;
     let binding = definition
         .placement_binding(component, false, page.next_id)
         .map_err(|e| Error::invalid(e.to_string()))?;

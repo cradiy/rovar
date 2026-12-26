@@ -68,16 +68,15 @@ impl Workspace {
     pub(super) fn parent_for_rect(
         &self,
         board: Option<usize>,
-        mut rect: Rect,
+        rect: Rect,
     ) -> (Option<usize>, Rect) {
-        let origin = self.parent_origin(board);
-        rect.x += origin.x;
-        rect.y += origin.y;
-        let parent = self.board_at(point(rect.x + rect.width / 2., rect.y + rect.height / 2.));
-        let origin = self.parent_origin(parent);
-        rect.x -= origin.x;
-        rect.y -= origin.y;
-        (parent, rect)
+        use crate::scene::bezier::{local, ui};
+        rovar_core::layer::reparent::drop_rect(
+            board,
+            rect,
+            |id| local(self.parent_origin(id)),
+            |p| self.board_at(ui(p)),
+        )
     }
 
     pub(super) fn reparent_moved(&mut self, gesture: GestureKind, cx: &mut Context<Self>) {

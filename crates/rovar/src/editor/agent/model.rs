@@ -22,13 +22,6 @@ pub(super) struct NodeIndex {
 
 impl NodeIndex {
     pub fn new(page: &Page) -> Self {
-        let ranks: HashMap<_, _> = page
-            .hierarchy
-            .order
-            .iter()
-            .enumerate()
-            .map(|(i, id)| (*id, i))
-            .collect();
         let mut index = Self {
             parents: HashMap::new(),
             children: HashMap::new(),
@@ -70,8 +63,8 @@ impl NodeIndex {
                 (kind, page.hierarchy.names.get(&id).cloned().unwrap_or(name)),
             );
         }
+        rovar_core::scene_index::sort_children(&mut index.children, &page.hierarchy.order);
         for children in index.children.values_mut() {
-            children.sort_unstable_by_key(|id| (ranks.get(id).copied().unwrap_or(usize::MAX), *id));
             index
                 .positions
                 .extend(children.iter().enumerate().map(|(i, id)| (*id, i)));
@@ -106,27 +99,8 @@ pub(super) fn lookup(
         })
 }
 
-pub(super) fn layer(page: &Page, id: usize) -> Option<LayerState> {
-    page.boards
-        .iter()
-        .find(|n| n.id == id)
-        .map(|n| n.layer)
-        .or_else(|| page.shapes.iter().find(|n| n.id == id).map(|n| n.layer))
-        .or_else(|| page.texts.iter().find(|n| n.id == id).map(|n| n.layer))
-        .or_else(|| page.hierarchy.groups.get(&id).map(|n| n.layer))
-}
-
 pub(super) fn editable(page: &Page, id: usize) -> Result<()> {
     super::interaction::editable(page, id)
-}
-
-pub(super) fn board(page: &Page, id: usize) -> Option<usize> {
-    page.shapes
-        .iter()
-        .find(|n| n.id == id)
-        .and_then(|n| n.board)
-        .or_else(|| page.texts.iter().find(|n| n.id == id).and_then(|n| n.board))
-        .or_else(|| page.hierarchy.groups.get(&id).and_then(|n| n.board))
 }
 
 pub(super) fn local_rect(page: &Page, board: Option<usize>, mut rect: Rect) -> Rect {
@@ -143,7 +117,7 @@ pub(super) fn node(
     identities: &BTreeMap<usize, uuid::Uuid>,
     index: &NodeIndex,
 ) -> Value {
-    let state = layer(page, id).unwrap();
+    let state = page.layer_state(id).unwrap();
     let (kind, name) = &index.headers[&id];
     let fill = if let Some(n) = page.boards.iter().find(|n| n.id == id) {
         n.fill_enabled.then_some((n.color, n.fill_mode))
@@ -356,7 +330,7 @@ pub(super) fn apply(
                 if page.boards.iter().any(|n| n.id == p) {
                     Some(p)
                 } else {
-                    board(page, p)
+                    page.board(p)
                 }
             });
             let rect = local_rect(page, board, world);
@@ -583,7 +557,7 @@ fn update(page: &mut Page, id: usize, props: p::Properties, creating: bool) -> R
         {
             super::geometry::transform_group(page, id, rect)?;
         }
-        let rect = local_rect(page, board(page, id), rect);
+        let rect = local_rect(page, page.board(id), rect);
         if let Some(n) = page.boards.iter_mut().find(|n| n.id == id) {
             n.rect = rect;
         }
@@ -609,7 +583,7 @@ fn update(page: &mut Page, id: usize, props: p::Properties, creating: bool) -> R
         }
         .unwrap_or(local_rect(
             page,
-            board(page, id),
+            page.board(id),
             frame.ok_or_else(|| Error::invalid("Layout requires rect"))?,
         ));
         validate_rect(frame)?;

@@ -115,7 +115,7 @@ fn fills(page: &Page, id: usize) -> Option<Vec<Fill>> {
 }
 
 pub(super) fn describe(page: &Page, id: usize, properties: &mut Value) {
-    properties["blend"] = json!(model::layer(page, id).unwrap().blend);
+    properties["blend"] = json!(page.layer_state(id).unwrap().blend);
     properties["effects"] = json!(page.hierarchy.effects.get(&id).cloned().unwrap_or_default());
     if let Some(fills) = fills(page, id) {
         properties["fills"] = json!(fills.iter().map(fill_dto).collect::<Vec<_>>());

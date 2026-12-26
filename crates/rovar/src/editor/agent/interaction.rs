@@ -8,12 +8,8 @@ use serde_json::{Value, json};
 use std::collections::BTreeMap;
 
 pub(super) fn editable(page: &Page, id: usize) -> Result<()> {
-    let mut current = Some(id);
-    while let Some(id) = current {
-        if model::layer(page, id).is_some_and(|layer| layer.locked) {
-            return Err(Error::new("LOCKED", "Node or ancestor is locked"));
-        }
-        current = components::parent(page, id);
+    if page.is_layer_locked(id) {
+        return Err(Error::new("LOCKED", "Node or ancestor is locked"));
     }
     Ok(())
 }

@@ -82,7 +82,7 @@ pub(super) fn insert(
         if page.boards.iter().any(|node| node.id == id) {
             Some(id)
         } else {
-            model::board(page, id)
+            page.board(id)
         }
     });
     let group = parent.filter(|id| page.hierarchy.groups.contains_key(id));

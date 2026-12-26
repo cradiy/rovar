@@ -42,7 +42,7 @@ pub(super) fn transform_group(page: &mut Page, id: usize, target: Rect) -> Resul
         }
     }
     for (id, rect) in rectangles {
-        let rect = model::local_rect(page, model::board(page, id), rect);
+        let rect = model::local_rect(page, page.board(id), rect);
         if let Some(shape) = page.shapes.iter_mut().find(|shape| shape.id == id) {
             shape.rect = rect;
         }

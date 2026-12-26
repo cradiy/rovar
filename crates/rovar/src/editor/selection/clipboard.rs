@@ -402,13 +402,9 @@ impl Workspace {
     }
 
     pub(in crate::editor) fn restore_copy_parent(&mut self, id: usize, parent: Option<usize>) {
-        let board = parent.and_then(|parent| {
-            if self.boards.iter().any(|b| b.id == parent) {
-                Some(parent)
-            } else {
-                self.hierarchy.groups.get(&parent).and_then(|g| g.board)
-            }
-        });
+        let Ok(board) = self.hierarchy.container_board(&self.boards, parent) else {
+            return;
+        };
         let ids = self.descendants(&BTreeSet::from([id]));
         let positions: Vec<_> = ids
             .iter()

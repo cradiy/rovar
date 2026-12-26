@@ -278,10 +278,8 @@ impl Workspace {
     }
 
     pub(super) fn common_parent(&self, ids: &BTreeSet<usize>) -> Option<Option<usize>> {
-        let first = self.layer_parent(*ids.first()?);
-        ids.iter()
-            .all(|id| self.layer_parent(*id) == first)
-            .then_some(first)
+        self.hierarchy
+            .common_parent(ids, |id| self.object_rect(id).and_then(|(board, _)| board))
     }
 
     pub(super) fn can_group(&self) -> bool {
@@ -298,11 +296,14 @@ impl Workspace {
         operation: Option<crate::scene::boolean::Operation>,
         cx: &mut Context<Self>,
     ) {
-        if !self.can_group() {
+        let ids = self.selection_ids();
+        if ids.len() < 2 {
             return;
         }
-        let ids = self.selection_ids();
         let Some(parent) = self.common_parent(&ids) else {
+            return;
+        };
+        let Ok(board) = self.hierarchy.container_board(&self.boards, parent) else {
             return;
         };
         if !ids.iter().all(|id| self.layer_editable(*id)) {
@@ -312,13 +313,6 @@ impl Workspace {
         let before = self.snapshot_hierarchy();
         let id = self.next_id;
         self.next_id += 1;
-        let board = parent.and_then(|p| {
-            if self.boards.iter().any(|b| b.id == p) {
-                Some(p)
-            } else {
-                self.hierarchy.groups.get(&p).and_then(|g| g.board)
-            }
-        });
         let order = self.ordered_children(parent);
         let order = self.hierarchy.group(
             id,
@@ -467,16 +461,6 @@ impl Workspace {
         let board = self.board_at(point(rect.x + rect.width / 2., rect.y + rect.height / 2.));
         let board = board.filter(|board| self.component_parent_allowed(id, Some(*board)));
         let origin = self.parent_origin(board);
-        for child in &descendants {
-            if let Some(group) = self.hierarchy.groups.get(child)
-                && self.hierarchy.layouts.contains_key(child)
-            {
-                let previous = self.parent_origin(group.board);
-                let frame = &mut self.hierarchy.layouts.get_mut(child).unwrap().frame;
-                frame.x += previous.x - origin.x;
-                frame.y += previous.y - origin.y;
-            }
-        }
         let positions: Vec<_> = descendants
             .iter()
             .filter(|id| !self.hierarchy.groups.contains_key(id))
@@ -487,11 +471,8 @@ impl Workspace {
             rect.y -= origin.y;
             self.set_object_geometry(id, board, rect);
         }
-        for id in descendants {
-            if let Some(g) = self.hierarchy.groups.get_mut(&id) {
-                g.board = board;
-            }
-        }
+        self.hierarchy
+            .rebase_groups(&self.boards, &descendants, board);
     }
 }
 
