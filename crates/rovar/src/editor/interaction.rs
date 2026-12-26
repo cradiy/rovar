@@ -1,6 +1,7 @@
 //! Pointer gesture dispatch, capture, and rollback.
 
 use super::*;
+use rovar_core::drawing::gradient;
 
 pub(super) fn resize_cursor(handle: Handle) -> gpui::CursorStyle {
     use gpui::CursorStyle;
@@ -203,12 +204,9 @@ impl Workspace {
             GestureKind::ColorStyleProperty { angle, .. } => {
                 self.scrub_style_number(angle, delta.x, shift, self.snapping.bypass, cx)
             }
-            GestureKind::ColorStyleStop { left, width, .. } => {
-                let mut value = ((f32::from(position.x) - left) / width * 100.).clamp(0., 100.);
-                if shift {
-                    value = (value / 5.).round() * 5.;
-                }
-                self.set_style_number(false, value, cx);
+            GestureKind::ColorStyleStop { original, width } => {
+                let value = gradient::stop_position(original, delta.x, width, shift);
+                self.set_style_number(false, value * 100., cx);
             }
             GestureKind::FillGradientStop {
                 id,
@@ -216,10 +214,7 @@ impl Workspace {
                 width,
                 ..
             } => {
-                let mut position = (original + delta.x / width).clamp(0., 1.);
-                if shift {
-                    position = (position * 20.).round() / 20.;
-                }
+                let position = gradient::stop_position(original, delta.x, width, shift);
                 self.move_fill_gradient_stop(id, position, cx);
             }
             GestureKind::PointGradient {
@@ -229,14 +224,14 @@ impl Workspace {
                 angle,
                 zoom,
             } => {
-                let delta = crate::scene::rotation::around(delta / zoom, point(0., 0.), -angle);
-                let mut position = point(
-                    (original.x + delta.x / rect.width).clamp(0., 1.),
-                    (original.y + delta.y / rect.height).clamp(0., 1.),
+                let position = gradient::drag_point(
+                    original,
+                    rect,
+                    angle,
+                    zoom,
+                    crate::scene::bezier::local(delta),
+                    shift,
                 );
-                if shift {
-                    position = position.map(|v| (v * 20.).round() / 20.);
-                }
                 self.move_point_gradient(index, position, cx);
             }
             GestureKind::GradientMidpoint {
@@ -248,16 +243,12 @@ impl Workspace {
                 self.set_gradient_midpoint(
                     style,
                     id,
-                    (original + delta.x / width).clamp(0.01, 0.99),
+                    gradient::midpoint(original, delta.x, width),
                     cx,
                 );
             }
             GestureKind::GradientSeam { style, original } => {
-                self.set_gradient_seam(
-                    style,
-                    (original + delta.x.round() / 100.).clamp(0., 0.5),
-                    cx,
-                );
+                self.set_gradient_seam(style, gradient::seam(original, delta.x), cx);
             }
             GestureKind::Draw => self.move_drawing(position, shift),
             GestureKind::BezierPlace => self.move_bezier_place(position, shift),

@@ -1,11 +1,8 @@
 use super::*;
 use crate::scene::artboard::LinearGradient;
 
-pub(super) struct Scrub {
-    delta: f32,
-    value: f32,
-    started: bool,
-}
+pub(super) use rovar_core::drawing::gradient::Scrub;
+use rovar_core::drawing::gradient::Track;
 
 impl Workspace {
     pub(super) fn begin_style_scrub(
@@ -21,11 +18,7 @@ impl Workspace {
         let Some(original) = self.style_number(angle) else {
             return;
         };
-        self.colors.dialog.as_mut().unwrap().scrub = Some(Scrub {
-            delta: 0.,
-            value: original,
-            started: false,
-        });
+        self.colors.dialog.as_mut().unwrap().scrub = Some(Scrub::new(original));
         self.begin(
             GestureKind::ColorStyleProperty { angle, original },
             event.position,
@@ -86,31 +79,9 @@ impl Workspace {
         let Some(scrub) = self.colors.dialog.as_mut().and_then(|d| d.scrub.as_mut()) else {
             return;
         };
-        if !scrub.started && delta.abs() < 3. {
-            return;
+        if let Some(value) = scrub.update(angle, delta, shift, fine) {
+            self.set_style_number(angle, value, cx);
         }
-        if scrub.started && delta == scrub.delta {
-            return;
-        }
-        scrub.started = true;
-        let property = if angle {
-            Property::GradientAngle
-        } else {
-            Property::GradientPosition
-        };
-        let (min, max, step, _) = property.numeric_limits();
-        let scale = if fine {
-            0.1
-        } else if shift {
-            10.
-        } else {
-            1.
-        };
-        scrub.value = (scrub.value + (delta - scrub.delta) * step * scale).clamp(min, max);
-        scrub.delta = delta;
-        let quantum = if fine { 0.1 } else { 1. };
-        let value = (scrub.value / quantum).round() * quantum;
-        self.set_style_number(angle, value.clamp(min, max), cx);
     }
 
     pub(in crate::editor) fn begin_style_stop(
@@ -128,36 +99,24 @@ impl Workspace {
         if width <= 0. {
             return;
         }
-        let position = (f32::from(event.position.x - bounds.left()) / width).clamp(0., 1.);
+        let offset = f32::from(event.position.x - bounds.left());
         let Some(dialog) = &mut self.colors.dialog else {
             return;
         };
         let Some(gradient) = &mut dialog.gradient else {
             return;
         };
-        dialog.stop_before = Some((gradient.clone(), dialog.active_stop));
-        let id = match id {
-            Some(id) => id,
-            None => {
-                if let Some(stop) = gradient
-                    .stops()
-                    .iter()
-                    .find(|s| (s.position - position).abs() * width < 10.)
-                {
-                    stop.id
-                } else if let Some(id) = gradient.add_stop_at(position) {
-                    id
-                } else {
-                    return;
-                }
-            }
+        let before = (gradient.clone(), dialog.active_stop);
+        let Some(press) = Track::Style.press(gradient, id, offset, width) else {
+            return;
         };
-        let original = gradient.stop(id).unwrap().position * 100.;
-        self.select_style_stop(id, cx);
-        // Preserve the pointer's offset within the handle to avoid a jump on click.
-        let left = f32::from(event.position.x) - original / 100. * width;
+        dialog.stop_before = Some(before);
+        self.select_style_stop(press.id, cx);
         self.begin(
-            GestureKind::ColorStyleStop { left, width },
+            GestureKind::ColorStyleStop {
+                original: press.original,
+                width,
+            },
             event.position,
             event.button,
             window,

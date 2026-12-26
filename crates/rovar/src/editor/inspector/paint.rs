@@ -69,6 +69,15 @@ impl Workspace {
         self.history.borrow_mut().break_group();
         let (_, mut gradient) = self.fill_state(cx)?;
         let result = change(&mut gradient);
+        self.apply_gradient(gradient, cx);
+        Some(result)
+    }
+
+    pub(in crate::editor) fn apply_gradient(
+        &mut self,
+        gradient: LinearGradient,
+        cx: &mut Context<Self>,
+    ) {
         if self.action_paint().is_some() {
             self.edit_action_paint(|board| board.gradient = gradient, cx);
         } else if self.selected_text.is_some() {
@@ -79,7 +88,6 @@ impl Workspace {
         } else {
             self.edit_board_paint(None, |board| board.gradient = gradient);
         }
-        Some(result)
     }
     fn gradient_kind_control(
         &self,

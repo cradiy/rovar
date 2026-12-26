@@ -57,7 +57,7 @@ pub enum GestureKind {
         original: f32,
     },
     ColorStyleStop {
-        left: f32,
+        original: f32,
         width: f32,
     },
     FillGradientStop {

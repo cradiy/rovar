@@ -2,6 +2,7 @@ use super::*;
 use crate::scene::paint::PaintBackground;
 use crate::ui::theme::Color;
 use crate::{i18n::t, scene::artboard::LinearGradient};
+use rovar_core::drawing::gradient::{Midpoint, StopPress, Track};
 use std::{cell::Cell, rc::Rc};
 
 impl Workspace {
@@ -158,31 +159,24 @@ impl Workspace {
         if self.gesture.is_some() || width <= 0. {
             return;
         }
-        let Some((_, gradient)) = self.fill_state(cx) else {
+        let Some((_, mut gradient)) = self.fill_state(cx) else {
             return;
         };
-        let position = (f32::from(event.position.x - bounds.left()) / width).clamp(0., 1.);
-        let id = id.or_else(|| {
-            gradient
-                .stops()
-                .iter()
-                .filter(|s| (s.position - position).abs() * width < 8.)
-                .min_by(|a, b| {
-                    (a.position - position)
-                        .abs()
-                        .total_cmp(&(b.position - position).abs())
-                })
-                .map(|s| s.id)
-        });
+        let offset = f32::from(event.position.x - bounds.left());
+        let Some(StopPress {
+            id,
+            original,
+            inserted,
+        }) = Track::Fill.press(&mut gradient, id, offset, width)
+        else {
+            return;
+        };
         self.seal_text_edits(cx);
         self.history.borrow_mut().begin_preview();
-        let inserted = id.is_none();
-        let id = id.unwrap_or_else(|| {
-            self.mutate_gradient(|g| g.add_stop_at(position), cx)
-                .flatten()
-                .unwrap()
-        });
-        let original = gradient.stop(id).map_or(position, |s| s.position);
+        if inserted {
+            self.history.borrow_mut().break_group();
+            self.apply_gradient(gradient, cx);
+        }
         self.inspector.active_stop = id;
         self.sync_fields(cx);
         self.reveal_gradient_stop(cx);
@@ -269,11 +263,7 @@ impl Workspace {
             .w_full()
             .h(px(18.))
             .on_paint_before_children(move |rect, _, _, _| paint_bounds.set(rect))
-            .children(gradient.stops().windows(2).filter(|p| p[1].position > p[0].position).map(|pair| {
-                let id = pair[0].id;
-                let midpoint = pair[0].midpoint;
-                let span = pair[1].position - pair[0].position;
-                let position = pair[0].position + midpoint * span;
+            .children(gradient.midpoints().map(|Midpoint {id, midpoint, span, position}| {
                 let bounds = bounds.clone();
                 let prefix = if style { "style" } else { "fill" };
                 let hint = format!("{} {}% · {}", t("gradient-midpoint"), inspector::number(midpoint * 100.), t("gradient-midpoint-reset"));

@@ -1,5 +1,6 @@
 pub mod corners;
 mod curve;
+pub mod gradient;
 pub mod nodes;
 use crate::{
     bezier::distance_to_segment,

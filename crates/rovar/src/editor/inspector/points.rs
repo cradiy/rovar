@@ -1,5 +1,5 @@
 use super::*;
-use crate::scene::{point_gradient::PointGradient, rotation};
+use crate::scene::point_gradient::PointGradient;
 
 impl Workspace {
     pub(super) fn point_gradient_controls(
@@ -102,15 +102,9 @@ impl Workspace {
             .iter()
             .enumerate()
             .map(|(index, p)| {
-                let world = rotation::around(
-                    point(
-                        rect.x + p.position.x * rect.width,
-                        rect.y + p.position.y * rect.height,
-                    ),
-                    rotation::center(rect),
-                    angle,
-                );
-                let screen = self.view.screen(world);
+                let screen = self
+                    .view
+                    .screen(crate::scene::bezier::ui(p.world_position(rect, angle)));
                 div()
                     .id(("gradient-point-handle", index))
                     .debug_selector(move || format!("gradient-point-handle-{index}"))
@@ -187,12 +181,12 @@ impl Workspace {
     pub(in crate::editor) fn move_point_gradient(
         &mut self,
         index: usize,
-        position: Point<f32>,
+        position: rovar_core::geometry::Point,
         cx: &mut Context<Self>,
     ) {
         let change = |mode: &mut FillMode| {
             if let FillMode::Points(g) = mode {
-                g.points[index].position = rovar_core::geometry::point(position.x, position.y);
+                g.points[index].position = position;
             }
         };
         if self.selected_shape.is_some() {
