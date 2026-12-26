@@ -4,7 +4,7 @@ use crate::scene::{layer::Hierarchy, shape::Shape};
 use anyhow::{Context, Result, ensure};
 use sha2::{Digest, Sha256};
 use std::{
-    collections::{BTreeMap, BTreeSet},
+    collections::BTreeMap,
     path::{Path, PathBuf},
     sync::Arc,
 };
@@ -17,8 +17,8 @@ pub(crate) use preview::render as render_preview;
 #[cfg(test)]
 mod tests;
 
-pub(crate) mod identity;
-pub(crate) mod merge;
+#[cfg(test)]
+mod identity;
 mod storage;
 use storage::cache_preview;
 pub(crate) use storage::{load, load_snapshot, open_reader, read_id, save, save_as};
@@ -43,11 +43,7 @@ pub(crate) fn import(
     let mut document = Document::decode(&loaded.json)?;
     document.id = uuid::Uuid::new_v4().to_string();
     loaded.json = serde_json::to_vec(&document)?;
-    let assets: Vec<_> = loaded
-        .assets
-        .values()
-        .map(|asset| asset.source_info())
-        .collect();
+    let assets = loaded.sources();
     rovar_storage::fs::create_dir_all(directory)?;
     let path = directory.join(format!("{}.rovar", document.id));
     save_as(&path, &loaded.json, &assets, text_system)?;

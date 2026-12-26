@@ -1,13 +1,26 @@
 use super::{Document, Index, METADATA_LIMIT, Media, Page, PageIndex, manifest, objects};
-use crate::paint::ColorStyle;
+use crate::{
+    asset::{AssetSource, FileAsset},
+    paint::ColorStyle,
+};
 use anyhow::{Context, Result, ensure};
 use rovar_format::Reader;
 use std::collections::BTreeMap;
+use std::sync::Arc;
 
 pub struct Loaded<A> {
     pub json: Vec<u8>,
     pub needs_upgrade: bool,
     pub assets: BTreeMap<String, A>,
+}
+
+impl<S, C> Loaded<Arc<FileAsset<S, C>>> {
+    pub fn sources(&self) -> Vec<AssetSource<S>> {
+        self.assets
+            .values()
+            .map(|asset| asset.source_info())
+            .collect()
+    }
 }
 
 impl<A: Clone> Loaded<A> {

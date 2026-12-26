@@ -1,4 +1,5 @@
 use super::*;
+use rovar_core::document::merge;
 
 /// Server-confirmed semantic content, independent of container compaction and previews.
 #[derive(Serialize, Deserialize)]
@@ -23,7 +24,7 @@ pub(super) fn read(root: &Path, link: &Link) -> Result<Option<Baseline>> {
         "Damaged sync baseline"
     );
     let mut baseline: Baseline = serde_json::from_slice(&bytes)?;
-    baseline.content = STANDARD.encode(baseline_content(&STANDARD.decode(&baseline.content)?)?);
+    baseline.content = STANDARD.encode(merge::baseline(STANDARD.decode(&baseline.content)?)?);
     Ok(Some(baseline))
 }
 
@@ -31,59 +32,12 @@ pub(super) fn content(path: &Path, deleted: bool) -> Result<Vec<u8>> {
     if deleted {
         return Ok(Vec::new());
     }
-    if let Ok(loaded) = crate::document::load(path) {
-        let mut document: serde_json::Value = serde_json::from_slice(&loaded.json)?;
-        normalize(&mut document);
-        return Ok(serde_json::to_vec(&document)?);
-    }
-    let bytes = rovar_storage::fs::read(path)?;
-    // Color styles and legacy JSON documents have no container.
-    Ok(match serde_json::from_slice::<serde_json::Value>(&bytes) {
-        Ok(mut value) => {
-            normalize(&mut value);
-            serde_json::to_vec(&value)?
-        }
-        Err(_) => bytes,
-    })
-}
-
-fn normalize(value: &mut serde_json::Value) {
-    crate::document::identity::upgrade_json_node_ids(value);
-    crate::scene::effects::upgrade_json_effects(value);
-    match value {
-        serde_json::Value::Object(fields) => {
-            // Allocation watermarks can advance after an undone insertion.
-            // They are not an edit to the document's visible content.
-            if fields.contains_key("boards")
-                && fields.contains_key("shapes")
-                && fields.contains_key("texts")
-            {
-                fields.remove("next_id");
-            }
-            for value in fields.values_mut() {
-                normalize(value);
-            }
-            // serde_json can preserve insertion order through workspace feature
-            // unification. Semantic equality must not depend on field order.
-            fields.sort_keys();
-        }
-        serde_json::Value::Array(values) => {
-            for value in values {
-                normalize(value);
-            }
-        }
-        _ => {}
-    }
-}
-
-fn baseline_content(bytes: &[u8]) -> Result<Vec<u8>> {
-    // A baseline saved before persistent node IDs was introduced must compare
-    // against the same deterministic upgrade used when loading its local cache.
-    if let Ok(mut value) = serde_json::from_slice::<serde_json::Value>(bytes) {
-        normalize(&mut value);
-        return Ok(serde_json::to_vec(&value)?);
-    }
-    Ok(bytes.to_vec())
+    let bytes = match crate::document::load(path) {
+        Ok(loaded) => loaded.json,
+        // Color styles and legacy JSON documents have no container.
+        Err(_) => rovar_storage::fs::read(path)?,
+    };
+    merge::baseline(bytes)
 }
 
 pub(super) fn snapshot_content(bytes: &[u8], deleted: bool) -> Result<Vec<u8>> {

@@ -152,8 +152,12 @@ fn grid_document_roundtrip_and_sync_delta_preserve_layout(cx: &mut gpui::TestApp
         .get_mut(&3)
         .unwrap()
         .row_span = 2;
-    let merged =
-        document::merge::merge(&original, &json, &serde_json::to_vec(&remote).unwrap()).unwrap();
+    let merged = rovar_core::document::merge::snapshots(
+        &original,
+        &json,
+        &serde_json::to_vec(&remote).unwrap(),
+    )
+    .unwrap();
     let merged = Document::decode(&merged).unwrap();
     assert_eq!(merged.pages[0].hierarchy.layouts[&1].columns, 3);
     assert_eq!(merged.pages[0].hierarchy.sizing[&2].column_span, 2);

@@ -41,11 +41,7 @@ pub(crate) fn cache(
         // removing matching pixels would also erase artwork of the same color.
         let loaded = super::load_snapshot(snapshot)?;
         let document = Document::decode(&loaded.json)?;
-        let sources = loaded
-            .assets
-            .values()
-            .map(|asset| asset.source_info())
-            .collect::<Vec<_>>();
+        let sources = loaded.sources();
         render(document.first_page(), &sources, text_system)
     })();
     match result {

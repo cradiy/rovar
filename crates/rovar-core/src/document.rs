@@ -1,6 +1,7 @@
 mod archive;
 pub use archive::Loaded;
 pub mod identity;
+pub mod merge;
 mod validation;
 mod write;
 use crate::{geometry::Rect, layer::LayerState, text::StyledText};

@@ -1,4 +1,5 @@
 use super::*;
+use rovar_core::document::merge;
 
 impl Remote {
     /// Called after a confirmed CAS rejection, outside a Studio entity update.
@@ -77,7 +78,7 @@ impl Remote {
                         object.revision > link.object.revision,
                         "Document cannot be merged"
                     );
-                    let title = merge_title(&base_title, &link.object.title, &object.title)?;
+                    let title = merge::title(&base_title, &link.object.title, &object.title)?;
                     let path = path.clone();
                     let link = link.clone();
                     executor
@@ -248,43 +249,18 @@ pub(super) fn assemble(
     let remote_file = rovar_storage::tempfile::NamedTempFile::new()?;
     rovar_storage::fs::write(local_file.path(), local)?;
     rovar_storage::fs::write(remote_file.path(), remote)?;
-    let local = crate::document::load(local_file.path())?;
+    let mut local = crate::document::load(local_file.path())?;
     let remote = crate::document::load(remote_file.path())?;
-    let json = crate::document::merge::merge(base, &local.json, &remote.json)?;
-    let mut sources = BTreeMap::new();
-    for loaded in [local, remote] {
-        let document = loaded.into_document()?;
-        for page in document
-            .pages
-            .iter()
-            .chain(document.components.values().map(|d| &d.page))
-        {
-            for source in crate::scene::components::sources(page) {
-                sources.insert(source.hash.clone(), source);
-            }
-        }
-    }
+    let json = merge::snapshots(base, &local.json, &remote.json)?;
+    local.assets.extend(remote.assets);
     let output = rovar_storage::tempfile::NamedTempFile::new()?;
-    crate::document::save_as(
-        output.path(),
-        &json,
-        &sources.into_values().collect::<Vec<_>>(),
-        text_system,
-    )?;
+    crate::document::save_as(output.path(), &json, &local.sources(), text_system)?;
     let bytes = rovar_storage::fs::read(output.path())?;
     ensure!(
         bytes.len() <= rovar_api::MAX_DOCUMENT_BYTES,
         "Merged document exceeds the server's 128 MiB limit"
     );
     Ok(bytes)
-}
-
-fn merge_title(base: &str, local: &str, remote: &str) -> Result<String> {
-    if local == remote || remote == base {
-        return Ok(local.into());
-    }
-    ensure!(local == base, "Concurrent title edits");
-    Ok(remote.into())
 }
 
 #[cfg(all(test, not(target_family = "wasm")))]

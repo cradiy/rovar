@@ -576,8 +576,12 @@ fn variants_storage_delta_and_independent_property_merge(cx: &mut TestAppContext
     );
     let mut remote = Document::decode(&original).unwrap();
     remote.pages[0].name = "Renamed page".into();
-    let merged =
-        document::merge::merge(&original, &json, &serde_json::to_vec(&remote).unwrap()).unwrap();
+    let merged = rovar_core::document::merge::snapshots(
+        &original,
+        &json,
+        &serde_json::to_vec(&remote).unwrap(),
+    )
+    .unwrap();
     let merged = Document::decode(&merged).unwrap();
     assert_eq!(merged.component_sets, document.component_sets);
     assert_eq!(merged.pages[0].name, "Renamed page");

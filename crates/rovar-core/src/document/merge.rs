@@ -1,9 +1,52 @@
 //! Three-way property merging after aligning process-local handles by node UUID.
-use super::*;
+use anyhow::{Context, Result, ensure};
 use serde_json::{Map, Value};
+use std::collections::{BTreeMap, BTreeSet};
+
+type Document = super::Document<()>;
+type Page = super::Page<()>;
+
+/// Compare semantic content independently of previews, key order and allocation history.
+/// Non-JSON payloads retain their original bytes.
+pub fn baseline(bytes: Vec<u8>) -> Result<Vec<u8>> {
+    let Ok(mut value) = serde_json::from_slice::<Value>(&bytes) else {
+        return Ok(bytes);
+    };
+    normalize(&mut value);
+    Ok(serde_json::to_vec(&value)?)
+}
+
+fn normalize(value: &mut Value) {
+    super::identity::upgrade_json_node_ids(value);
+    crate::layer::upgrade_json_effects(value);
+    match value {
+        Value::Object(fields) => {
+            // Allocation watermarks can advance after an undone insertion.
+            // They are not an edit to the document's visible content.
+            if fields.contains_key("boards")
+                && fields.contains_key("shapes")
+                && fields.contains_key("texts")
+            {
+                fields.remove("next_id");
+            }
+            for value in fields.values_mut() {
+                normalize(value);
+            }
+            // serde_json can preserve insertion order through workspace feature
+            // unification. Semantic equality must not depend on field order.
+            fields.sort_keys();
+        }
+        Value::Array(values) => {
+            for value in values {
+                normalize(value);
+            }
+        }
+        _ => {}
+    }
+}
 
 /// A conflict (including an invalid combined graph) leaves all inputs untouched.
-pub(crate) fn merge(base: &[u8], local: &[u8], remote: &[u8]) -> Result<Vec<u8>> {
+pub fn snapshots(base: &[u8], local: &[u8], remote: &[u8]) -> Result<Vec<u8>> {
     let (local_json, remote_json) = (local, remote);
     let mut documents = [decode(base)?, decode(local)?, decode(remote)?];
     ensure!(
@@ -192,22 +235,18 @@ fn remap<T>(items: &mut BTreeMap<usize, T>, mapping: &BTreeMap<usize, usize>) ->
 
 fn canonical(document: Document) -> Result<Value> {
     let mut value = serde_json::to_value(document)?;
-    let pages = value["pages"]
-        .take()
-        .as_array()
-        .context("Invalid pages")?
-        .clone();
+    let Value::Array(pages) = value["pages"].take() else {
+        anyhow::bail!("Invalid pages");
+    };
     value["page_order"] = Value::Array(pages.iter().map(|p| p["id"].clone()).collect());
     let mut keyed = Map::new();
     for mut page in pages {
         for field in ["boards", "shapes", "texts"] {
             let mut nodes = Map::new();
-            for mut node in page[field]
-                .take()
-                .as_array()
-                .context("Invalid nodes")?
-                .clone()
-            {
+            let Value::Array(items) = page[field].take() else {
+                anyhow::bail!("Invalid nodes");
+            };
+            for mut node in items {
                 if field == "texts" {
                     // Text and its style runs form one edit, not independently
                     // mergeable properties with unrelated character offsets.
@@ -221,11 +260,11 @@ fn canonical(document: Document) -> Result<Value> {
             page[field] = nodes.into();
         }
         let mut assets = Map::new();
-        for asset in page["assets"].take().as_array().context("Invalid assets")? {
-            assets.insert(
-                format!("{}:{}", asset["object"], asset["fill"]),
-                asset.clone(),
-            );
+        let Value::Array(items) = page["assets"].take() else {
+            anyhow::bail!("Invalid assets");
+        };
+        for asset in items {
+            assets.insert(format!("{}:{}", asset["object"], asset["fill"]), asset);
         }
         page["assets"] = assets.into();
         for field in [
@@ -254,8 +293,8 @@ fn canonical(document: Document) -> Result<Value> {
     value["pages"] = keyed.into();
     value["components"] = Value::Array(vec![
         value
-            .get("components")
-            .cloned()
+            .get_mut("components")
+            .map(Value::take)
             .unwrap_or_else(|| Value::Object(Map::new())),
     ]);
     if value.get("colors").is_none() {
@@ -281,34 +320,28 @@ fn materialize(mut value: Value) -> Result<Value> {
             .remove(id.as_str().context("Invalid page ID")?)
             .context("Missing ordered page")?;
         for field in ["boards", "shapes", "texts"] {
-            let mut nodes: Vec<_> = page[field]
-                .take()
-                .as_object()
-                .context("Invalid nodes")?
-                .values()
-                .cloned()
-                .collect();
+            let Value::Object(items) = page[field].take() else {
+                anyhow::bail!("Invalid nodes");
+            };
+            let mut nodes: Vec<_> = items.into_values().collect();
             nodes.sort_by_key(|node| node["id"].as_u64());
             if field == "texts" {
                 for node in &mut nodes {
-                    let text = node
+                    let mut text = node
                         .as_object_mut()
                         .unwrap()
                         .remove("text")
                         .context("Missing text")?;
-                    node["content"] = text[0].clone();
-                    node["styles"] = text[1].clone();
+                    node["content"] = text[0].take();
+                    node["styles"] = text[1].take();
                 }
             }
             page[field] = nodes.into();
         }
-        page["assets"] = page["assets"]
-            .as_object()
-            .unwrap()
-            .values()
-            .cloned()
-            .collect::<Vec<_>>()
-            .into();
+        let Value::Object(assets) = page["assets"].take() else {
+            anyhow::bail!("Invalid assets");
+        };
+        page["assets"] = Value::Array(assets.into_values().collect());
         for binding in page["hierarchy"]["components"]
             .as_object_mut()
             .unwrap()
@@ -421,6 +454,14 @@ fn order(base: &[Value], local: &[Value], remote: &[Value]) -> Result<Vec<Value>
     }
     ensure!(nodes.is_empty(), "Conflicting layer order");
     Ok(result)
+}
+
+pub fn title(base: &str, local: &str, remote: &str) -> Result<String> {
+    if local == remote || remote == base {
+        return Ok(local.into());
+    }
+    ensure!(local == base, "Concurrent title edits");
+    Ok(remote.into())
 }
 
 #[cfg(test)]

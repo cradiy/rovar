@@ -2677,7 +2677,7 @@ fn navigation_merge_aligns_handles_before_merging(cx: &mut TestAppContext) {
                     ..Default::default()
                 },
             );
-            let merged = crate::document::merge::merge(
+            let merged = rovar_core::document::merge::snapshots(
                 &serde_json::to_vec(&base).unwrap(),
                 &serde_json::to_vec(&local).unwrap(),
                 &serde_json::to_vec(&remote).unwrap(),

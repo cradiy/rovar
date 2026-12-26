@@ -1,9 +1,14 @@
 use super::*;
-use crate::scene::shape::ShapeExt;
-use crate::scene::shape::{Shape, ShapeKind};
+use crate::{
+    document::Text,
+    geometry::Rect,
+    shape::{Shape, ShapeKind},
+};
 
-fn shape(id: usize) -> Shape {
-    Shape::new(
+fn shape(id: usize) -> Shape<()> {
+    Shape::named(
+        uuid::Uuid::new_v4(),
+        format!("Rectangle {id}"),
         id,
         None,
         ShapeKind::Rectangle,
@@ -24,13 +29,8 @@ fn document() -> Document {
 }
 
 fn merged(base: &Document, local: &Document, remote: &Document) -> Result<Document> {
-    let mut baseline = serde_json::to_value(base)?;
-    // Confirmed semantic baselines deliberately omit allocation watermarks.
-    for page in baseline["pages"].as_array_mut().unwrap() {
-        page.as_object_mut().unwrap().remove("next_id");
-    }
-    Document::decode(&merge(
-        &serde_json::to_vec(&baseline)?,
+    Document::decode(&snapshots(
+        &baseline(serde_json::to_vec(base)?)?,
         &serde_json::to_vec(local)?,
         &serde_json::to_vec(remote)?,
     )?)
@@ -38,7 +38,7 @@ fn merged(base: &Document, local: &Document, remote: &Document) -> Result<Docume
 
 #[test]
 fn layer_blend_and_opacity_merge_independently_with_geometry() {
-    use crate::scene::blend::Mode;
+    use crate::blend::Mode;
     let base = document();
     let mut local = base.clone();
     let mut remote = base.clone();
@@ -73,7 +73,7 @@ fn disjoint_properties_merge_but_divergent_edits_and_delete_edit_do_not() {
 
 #[test]
 fn shadows_merge_with_geometry_and_follow_remapped_object_ids() {
-    use crate::scene::effects::{Effect, Shadow, ShadowKind};
+    use crate::effects::{Effect, Shadow, ShadowKind};
     let base = document();
     let mut local = base.clone();
     let mut remote = base.clone();
@@ -187,7 +187,7 @@ fn concurrent_page_insertions_survive_and_invalid_combined_parents_are_rejected(
     let mut base = document();
     base.pages[0].hierarchy.groups.insert(
         3,
-        crate::scene::layer::LayerGroup {
+        crate::layer::LayerGroup {
             boolean: None,
             mask: None,
             uid: uuid::Uuid::new_v4(),
@@ -224,7 +224,7 @@ fn mask_source_references_follow_node_identity_when_handles_change() {
     let mut base = document();
     base.pages[0].hierarchy.groups.insert(
         3,
-        crate::scene::layer::LayerGroup {
+        crate::layer::LayerGroup {
             boolean: None,
             mask: Some(1),
             uid: uuid::Uuid::new_v4(),
