@@ -361,67 +361,33 @@ impl Workspace {
             return;
         }
         self.switch_page(&page, window, cx);
-        let previous_selection = self.selection_ids();
-        let previous_vector = self.vector_edit;
-        self.multi_selection.clear();
-        self.tools.drawing = None;
         let old_component = (self.selected_text.is_some(), self.selected_shape.is_some());
         let was_text_focus = self
             .texts
             .iter()
             .any(|t| t.editor.read(cx).focus.is_focused(window));
-        let selected_node = self.selected_node;
-        let rovar_core::history::Replay {
-            inverse,
-            mut target,
-            affected: replay_ids,
-            selection: restored_selection,
-            node: restored_node,
-            paint: restored_paint,
-        } = rovar_core::history::replay(
+        let history = self.history.clone();
+        let replay = self.model.replay_changes(
+            changes,
+            redo,
             &mut replay::Host {
-                workspace: self,
+                history,
                 window,
                 cx,
             },
-            changes,
-            &previous_selection,
-            selected_node,
         );
-        self.history.borrow_mut().finish_replay(inverse, redo);
-        let blocked_target = target
-            .and_then(|id| self.layer_info(id))
-            .is_some_and(|(own, parent)| !self.effective_layer(own, parent).editable());
-        target = target.filter(|id| self.layer_editable(*id));
-        let text_id = target.filter(|id| self.texts.iter().any(|t| t.id == *id));
-        let shape_id = target.filter(|id| self.shapes.iter().any(|s| s.id == *id));
-        let board_id = target.filter(|id| self.boards.iter().any(|b| b.id == *id));
-        let removed = text_id.is_none() && shape_id.is_none() && board_id.is_none();
-        // Keep inspector focus only while its component type remains visible.
-        self.selected_text = text_id;
-        self.selected_shape = shape_id;
+        for id in &replay.removed_paths {
+            self.shape_paths.borrow_mut().remove(id);
+        }
+        let text_id = self.selected_text;
+        let shape_id = self.selected_shape;
+        let restored_paint = replay.paint;
         if self
             .selected_shape()
             .is_some_and(|s| s.kind.is_path() && !s.can_fill())
         {
             self.inspector.stroke_editing = true;
         }
-        self.selected = if let Some(text) = self.selected_text() {
-            text.board
-        } else if let Some(shape) = self.selected_shape() {
-            shape.board
-        } else {
-            board_id.or_else(|| {
-                if blocked_target {
-                    return None;
-                }
-                self.selected.filter(|id| {
-                    self.boards
-                        .iter()
-                        .any(|b| b.id == *id && b.layer.editable())
-                })
-            })
-        };
         if let Some(paint) = restored_paint.filter(|paint| {
             self.selected_text.is_none() && self.selected_shape.or(self.selected) == Some(paint.id)
         }) {
@@ -449,7 +415,7 @@ impl Workspace {
             } else {
                 self.focus.focus(window, cx);
             }
-        } else if (removed
+        } else if (replay.removed
             || restored_paint.is_some()
             || self.paint_row_focus_removed(window, cx)
             || (self.selected.is_none() && text_id.is_none() && shape_id.is_none())
@@ -464,8 +430,7 @@ impl Workspace {
                         field.focus_handle(cx).is_focused(window)
                             && !self.shape_field_visible(index % PROPERTY_COUNT)
                     })))
-            && !(self.prototype_editor_focus(cx).is_some()
-                && restored_selection.as_ref() == Some(&previous_selection))
+            && !(self.prototype_editor_focus(cx).is_some() && replay.same_selection)
         {
             self.focus.focus(window, cx);
         }
@@ -478,25 +443,12 @@ impl Workspace {
                 gradient.stops()[0].id
             }
         });
-        if let Some(ids) = restored_selection {
-            self.set_selection(ids, cx);
-        } else if replay_ids.len() > 1
-            || replay_ids
-                .iter()
-                .any(|id| self.hierarchy.groups.contains_key(id))
-        {
-            self.set_selection(replay_ids, cx);
-        }
+        let previous = (self.selected, self.selected_shape);
         self.inspector.invalid.fill(false);
-        self.vector_edit = previous_vector
-            .filter(|id| self.selected_shape == Some(*id) && self.layer_editable(*id));
-        self.selected_node = restored_node.filter(|(id, index)| {
-            self.selected_shape == Some(*id)
-                && self
-                    .shapes
-                    .iter()
-                    .any(|s| s.id == *id && *index < s.editable_nodes().len())
-        });
+        if self.model.restore_replay_selection(replay) {
+            self.sync_selection(previous, cx);
+            return;
+        }
         self.sync_fields(cx);
         cx.notify();
     }

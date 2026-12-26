@@ -1,5 +1,6 @@
 mod replay;
-pub use replay::{Replay, ReplayTarget, replay};
+mod text;
+pub use replay::{Replay, TextHistory};
 mod change;
 pub use change::{Change, Group, PageEdit, PaintTarget, SavedPage, SavedText};
 use std::{cell::Cell, rc::Rc};

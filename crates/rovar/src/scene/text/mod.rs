@@ -10,7 +10,7 @@ use styles::StyledText;
 mod tests;
 
 use crate::scene::artboard::Rect;
-use crate::scene::history::{Change, Group, SharedHistory};
+use crate::scene::history::SharedHistory;
 use gpui::{prelude::*, *};
 use layout::TextLayout;
 use rovar_core::paint::Rgba;
@@ -33,8 +33,8 @@ impl std::ops::Deref for TextBinding {
 pub(crate) use rovar_core::text::VerticalAlign;
 
 pub(crate) use rovar_core::text::Snapshot;
+use rovar_core::text::TextBuffer;
 pub use rovar_core::text::TextStyle;
-use rovar_core::text::{EditOutcome, TextBuffer};
 pub struct TextEditor {
     pub focus: FocusHandle,
     buffer: TextBuffer,
@@ -132,13 +132,11 @@ impl TextEditor {
         self.apply_style(self.color_change(color, stop, alpha_only), cx);
     }
     pub fn apply_style(&mut self, change: StyleChange, cx: &mut Context<Self>) {
-        self.finish_composition();
-        let range = self.change_range(&change);
-        let group = Group::Style(self.id, change.key(), range.clone());
-        let merge = self.history.borrow().can_merge(Some(&group));
-        let result = self.buffer.apply_style(range, &change, merge);
-        if result.before.is_some() || result.merged {
-            self.record_edit(result, Some(group));
+        if self
+            .history
+            .borrow_mut()
+            .style_text(self.id, &mut self.buffer, &change)
+        {
             cx.notify();
         }
     }
@@ -152,27 +150,14 @@ impl TextEditor {
         self.selecting = false;
     }
     pub(crate) fn finish_composition(&mut self) {
-        if let Some(value) = self.buffer.finish_composition() {
-            self.history
-                .borrow_mut()
-                .record(vec![Change::Text { id: self.id, value }], None);
-        }
-    }
-    fn record_edit(&self, result: EditOutcome, group: Option<Group>) {
-        let changes = if let Some(value) = result.before {
-            vec![Change::Text { id: self.id, value }]
-        } else if result.merged {
-            Vec::new()
-        } else {
-            return;
-        };
-        self.history.borrow_mut().record(changes, group);
+        self.history
+            .borrow_mut()
+            .finish_composition(self.id, &mut self.buffer);
     }
     fn edit(&mut self, range: Range<usize>, text: &str, group: bool) {
-        let group = (group && !self.is_composing()).then_some(Group::Typing(self.id));
-        let merge = self.history.borrow().can_merge(group.as_ref());
-        let result = self.buffer.replace(range, text, merge);
-        self.record_edit(result, group);
+        self.history
+            .borrow_mut()
+            .replace_text(self.id, &mut self.buffer, range, text, group);
     }
     fn move_cursor(&mut self, offset: usize, extend: bool) {
         self.history.borrow_mut().break_group();
@@ -311,11 +296,9 @@ impl EntityInputHandler for TextEditor {
         cx: &mut Context<Self>,
     ) {
         let range = self.input_range(range);
-        if !text.is_empty() && !self.is_composing() {
-            self.history.borrow_mut().break_group();
-        }
-        let result = self.buffer.preedit(range, text, selected);
-        self.record_edit(result, None);
+        self.history
+            .borrow_mut()
+            .preedit_text(self.id, &mut self.buffer, range, text, selected);
         cx.notify();
     }
     fn bounds_for_range(
