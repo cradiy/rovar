@@ -33,7 +33,7 @@ impl Workspace {
         if let Some((_, set)) = self.variant_set(id) {
             format!("{} · {}", set.name, set.variants[id])
         } else {
-            self.components.definitions[id].name.clone()
+            self.pages.components[id].name.clone()
         }
     }
 
@@ -51,8 +51,8 @@ impl Workspace {
     }
 
     fn variant_set(&self, component: &str) -> Option<(&String, &ComponentSet)> {
-        self.components
-            .sets
+        self.pages
+            .component_sets
             .iter()
             .find(|(_, set)| set.variants.contains_key(component))
     }
@@ -75,7 +75,7 @@ impl Workspace {
             if !binding.master || self.variant_set(&binding.component).is_some() {
                 return None;
             }
-            let definition = self.components.definitions.get(&binding.component)?;
+            let definition = self.pages.components.get(&binding.component)?;
             let next = model::variants::node_kind(&definition.page, definition.root);
             if kind.is_some_and(|kind| kind != next) {
                 return None;
@@ -94,17 +94,17 @@ impl Workspace {
         self.sync_components(window, cx);
         let before = self.page_edit(&[], cx);
         let mut set = ComponentSet {
-            name: self.components.definitions[&components[0]].name.clone(),
+            name: self.pages.components[&components[0]].name.clone(),
             variants: BTreeMap::new(),
         };
         for id in components {
-            let name = unique_name(&self.components.definitions[&id].name, |name| {
+            let name = unique_name(&self.pages.components[&id].name, |name| {
                 set.variants.values().any(|v| v == name)
             });
             set.variants.insert(id, name);
         }
-        self.components
-            .sets
+        self.pages
+            .component_sets
             .insert(uuid::Uuid::new_v4().to_string(), set);
         self.record_page_edit(before);
         cx.notify();
@@ -120,14 +120,14 @@ impl Workspace {
         self.suspend(window, cx);
         self.sync_components(window, cx);
         let before = self.page_edit(std::slice::from_ref(&self.pages.active), cx);
-        let mut definition = self.components.definitions[&binding.component].clone();
+        let mut definition = self.pages.components[&binding.component].clone();
         definition.source = None;
         let set_id = self
             .variant_set(&binding.component)
             .map(|(id, _)| id.clone())
             .unwrap_or_else(|| {
                 let id = uuid::Uuid::new_v4().to_string();
-                self.components.sets.insert(
+                self.pages.component_sets.insert(
                     id.clone(),
                     ComponentSet {
                         name: definition.name.clone(),
@@ -136,13 +136,13 @@ impl Workspace {
                 );
                 id
             });
-        let set = self.components.sets.get_mut(&set_id).unwrap();
+        let set = self.pages.component_sets.get_mut(&set_id).unwrap();
         let name = unique_name(&set.variants[&binding.component], |name| {
             set.variants.values().any(|v| v == name)
         });
         let id = uuid::Uuid::new_v4().to_string();
         set.variants.insert(id.clone(), name);
-        self.components.definitions.insert(id.clone(), definition);
+        self.pages.components.insert(id.clone(), definition);
         let rect = self.world_rect(root).unwrap();
         {
             let _pause = self.history.borrow().pause_recording();
@@ -193,8 +193,8 @@ impl Workspace {
             &mut page,
             root,
             target,
-            &self.components.definitions,
-            &self.components.sets,
+            &self.pages.components,
+            &self.pages.component_sets,
         ) {
             self.assets.error = Some(error.to_string());
             return;
@@ -272,7 +272,7 @@ impl Workspace {
             });
         if commit && valid_target {
             let name = rename.input.read(cx).value().trim().to_owned();
-            if let Some(set) = self.components.sets.get(&rename.set) {
+            if let Some(set) = self.pages.component_sets.get(&rename.set) {
                 let valid = !name.is_empty()
                     && name.chars().count() <= 200
                     && (rename.set_name
@@ -297,7 +297,7 @@ impl Workspace {
                 };
                 if old != &name {
                     let before = self.page_edit(&[], cx);
-                    let set = self.components.sets.get_mut(&rename.set).unwrap();
+                    let set = self.pages.component_sets.get_mut(&rename.set).unwrap();
                     if rename.set_name {
                         set.name = name;
                     } else {

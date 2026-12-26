@@ -256,7 +256,7 @@ impl Workspace {
             self.seal_text_edits(cx);
             let before = self.page_edit(std::slice::from_ref(&self.pages.active), cx);
             let mut page = self.snapshot_page(cx);
-            self.colors.palette.insert(id.clone(), style.clone());
+            self.pages.colors.insert(id.clone(), style.clone());
             if let Some(shape) = page
                 .shapes
                 .iter_mut()

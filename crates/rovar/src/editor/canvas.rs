@@ -222,7 +222,7 @@ impl Workspace {
                 cx.listener(|this, drag: &components::ComponentDrag, window, cx| {
                     if drag.owner == cx.entity_id()
                         && let Some(position) = this.asset_drop_position(window)
-                        && let Some(definition) = this.components.definitions.get(&drag.id)
+                        && let Some(definition) = this.pages.components.get(&drag.id)
                         && let Some(rect) =
                             crate::scene::components::bounds(&definition.page, definition.root)
                     {

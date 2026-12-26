@@ -204,8 +204,8 @@ impl Workspace {
                 .collect::<Vec<_>>();
             let before = self.page_edit(&pages, cx);
             if matches!(dialog, Dialog::DocumentDelete(_)) {
-                self.components.definitions.remove(id);
-                self.components.sets.retain(|_, set| {
+                self.pages.components.remove(id);
+                self.pages.component_sets.retain(|_, set| {
                     set.variants.remove(id);
                     !set.variants.is_empty()
                 });
@@ -216,7 +216,7 @@ impl Workspace {
                         .components
                         .retain(|_, b| &b.component != id);
                 }
-            } else if let Some(definition) = self.components.definitions.get_mut(id) {
+            } else if let Some(definition) = self.pages.components.get_mut(id) {
                 definition.name = name;
             }
             self.record_page_edit(before);
@@ -244,7 +244,7 @@ impl Workspace {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if let Some(definition) = self.components.definitions.get(id) {
+        if let Some(definition) = self.pages.components.get(id) {
             let name = definition.name.clone();
             self.assets.dialog = Some(Dialog::DocumentRename(id.into()));
             self.focus_asset_name(name, window, cx);
@@ -271,7 +271,7 @@ impl Workspace {
             return;
         }
         self.sync_components(window, cx);
-        let Some(definition) = self.components.definitions.get(id) else {
+        let Some(definition) = self.pages.components.get(id) else {
             return;
         };
         let page = definition.page.clone();
@@ -314,8 +314,8 @@ impl Workspace {
         });
         let offset = point(center.x - entry.size[0] / 2., center.y - entry.size[1] / 2.);
         if let Some(id) = self
+            .pages
             .components
-            .definitions
             .iter()
             .find(|(_, c)| c.source.as_deref() == Some(entry.id.as_str()))
             .map(|(id, _)| id.clone())

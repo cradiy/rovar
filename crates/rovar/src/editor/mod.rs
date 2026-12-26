@@ -70,7 +70,8 @@ pub(crate) struct Workspace {
     #[cfg(any(unix, windows))]
     agent: agent::State,
     inspector: inspector::State,
-    pages: pages::State,
+    pages: pages::Pages,
+    page_panel: pages::Panel,
     assets: assets::State,
     colors: color_styles::State,
     export: export::ExportState,

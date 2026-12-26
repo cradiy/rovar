@@ -193,8 +193,8 @@ fn prototype_variants_are_independent_and_playback_is_temporary(cx: &mut TestApp
         .update(cx, |w, window, cx| {
             w.paste_in_place(window, cx);
             let root = *w.selection_ids().first().unwrap();
-            assert!(w.components.definitions.contains_key(&second));
-            assert_eq!(w.components.sets.len(), 1);
+            assert!(w.pages.components.contains_key(&second));
+            assert_eq!(w.pages.component_sets.len(), 1);
             let page = w.pages.active.clone();
             w.switch_variant(root, &page, &second, window, cx);
             assert_eq!(w.hierarchy.components[&root].component, second);
@@ -250,7 +250,7 @@ fn prototype_variants_are_independent_and_playback_is_temporary(cx: &mut TestApp
     handle
         .update(&mut visual.cx, |w, _, cx| {
             w.presentation.player.as_ref().unwrap().update(cx, |p, _| {
-                let definition = p.components.definitions.get_mut(&second).unwrap();
+                let definition = p.pages.components.get_mut(&second).unwrap();
                 definition
                     .page
                     .hierarchy
@@ -358,8 +358,8 @@ fn variants_switch_preserves_overrides_position_and_undo(cx: &mut TestAppContext
             this.add_variant(window, cx);
             assert_eq!(this.history.borrow().undo_len(), depth + 1);
             this.undo_redo(false, window, cx);
-            assert!(this.components.sets.is_empty());
-            assert_eq!(this.components.definitions.len(), 1);
+            assert!(this.pages.component_sets.is_empty());
+            assert_eq!(this.pages.components.len(), 1);
             this.undo_redo(true, window, cx);
             let (master, binding) = this.selected_component().unwrap();
             let second = binding.component;
@@ -478,7 +478,7 @@ fn variants_ui_rename_navigation_and_instance_switch(cx: &mut TestAppContext) {
     handle
         .update(&mut visual.cx, |this, _, _| {
             assert!(this.components.rename.is_none());
-            let set = this.components.sets.values().next().unwrap();
+            let set = this.pages.component_sets.values().next().unwrap();
             assert!(set.variants.values().any(|name| name == "Hover"));
         })
         .unwrap();
@@ -505,7 +505,7 @@ fn variants_ui_rename_navigation_and_instance_switch(cx: &mut TestAppContext) {
     handle
         .update(&mut visual.cx, |this, window, cx| {
             assert!(this.components.rename.is_none());
-            let set = this.components.sets.values().next().unwrap();
+            let set = this.pages.component_sets.values().next().unwrap();
             let first = set
                 .variants
                 .iter()
@@ -637,12 +637,12 @@ fn variants_combine_independent_masters_and_switch_structure(cx: &mut TestAppCon
     click(&mut visual, "combine-variants");
     handle
         .update(&mut visual.cx, |this, window, cx| {
-            assert_eq!(this.components.sets.len(), 1);
+            assert_eq!(this.pages.component_sets.len(), 1);
             this.undo_redo(false, window, cx);
-            assert!(this.components.sets.is_empty());
+            assert!(this.pages.component_sets.is_empty());
             assert_eq!(this.selection_ids(), roots);
             this.undo_redo(true, window, cx);
-            assert_eq!(this.components.sets.len(), 1);
+            assert_eq!(this.pages.component_sets.len(), 1);
             this.insert_document_component(&first, false, Some(point(800., 200.)), window, cx);
             let (root, link) = this.selected_component().unwrap();
             let removed_shape = link.nodes[&2];

@@ -56,13 +56,15 @@ impl Workspace {
         let workspace = cx.entity().downgrade();
         let scene = cx.new(|_| canvas::CanvasScene::new(workspace.clone()));
         let artwork = cx.new(|_| canvas::ArtworkScene::new(workspace));
-        let pages = pages::State::new(window, cx);
+        let pages = pages::initial_pages();
+        let page_panel = pages::Panel::new(window, cx);
         let history = SharedHistory::default();
         history.borrow_mut().set_page(pages.active.clone());
         Self {
             #[cfg(any(unix, windows))]
             agent: agent::State::default(),
             pages,
+            page_panel,
             inspector,
             assets: assets::State::new(window, cx),
             colors: color_styles::State::new(window, cx),

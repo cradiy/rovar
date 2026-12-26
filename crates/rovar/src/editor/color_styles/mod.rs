@@ -25,7 +25,6 @@ pub(super) struct Dialog {
 }
 
 pub(super) struct State {
-    pub palette: Palette,
     pub dialog: Option<Dialog>,
     pub(super) focus: gpui::FocusHandle,
     scope: Scope,
@@ -122,7 +121,6 @@ impl State {
         let menu = std::array::from_fn(|_| cx.new(|cx| PopoverState::new(window, cx)));
         let browser = menu::Browser::new(window, cx, &menu, &mut subscriptions);
         Self {
-            palette: Palette::new(),
             dialog: None,
             focus: cx.focus_handle(),
             scope: Scope::Document,
@@ -146,7 +144,7 @@ impl State {
 impl Workspace {
     fn color_palette(&self, scope: Scope, cx: &gpui::App) -> Palette {
         match scope {
-            Scope::Document => self.colors.palette.clone(),
+            Scope::Document => self.pages.colors.clone(),
             Scope::Local => self
                 .assets
                 .library
@@ -307,19 +305,7 @@ impl Workspace {
             .collect();
         let before = self.page_edit(&ids, cx);
         self.park_page(cx);
-        if let Some(value) = value {
-            self.colors.palette.insert(id, value);
-        } else {
-            self.colors.palette.remove(&id);
-        }
-        for page in self.pages.entries.iter_mut().map(|p| &mut p.page).chain(
-            self.components
-                .definitions
-                .values_mut()
-                .map(|d| &mut d.page),
-        ) {
-            crate::scene::color_styles::resolve_with_baselines(page, &self.colors.palette);
-        }
+        self.pages.set_color(id, value);
         self.apply_component_page(self.pages.current().page.clone(), window, cx);
         self.record_page_edit(before);
         self.components.revision = None;

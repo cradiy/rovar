@@ -21,7 +21,7 @@ fn component_generated_nodes_have_stable_identities_across_independent_refreshes
             let mut a = vec![this.snapshot_page(cx)];
             let mut b = a.clone();
             b[0].next_id += 20;
-            let mut definitions_a = this.components.definitions.clone();
+            let mut definitions_a = this.pages.components.clone();
             let mut definitions_b = definitions_a.clone();
             model::synchronize(&mut a, &mut definitions_a).unwrap();
             model::synchronize(&mut b, &mut definitions_b).unwrap();
@@ -81,7 +81,7 @@ pub(super) fn main_component(
     this.set_selection(BTreeSet::from([1]), cx);
     this.create_component(window, cx);
     this.sync_components(window, cx);
-    this.components.definitions.keys().next().unwrap().clone()
+    this.pages.components.keys().next().unwrap().clone()
 }
 
 #[gpui::test]
@@ -251,8 +251,8 @@ fn document_assets_insert_on_drop_or_double_click_but_not_single_click(cx: &mut 
     draw(&mut visual);
     let id = window
         .update(&mut visual.cx, |this, _, _| {
-            assert_eq!(this.components.definitions.len(), 1);
-            this.components.definitions.keys().next().unwrap().clone()
+            assert_eq!(this.pages.components.len(), 1);
+            this.pages.components.keys().next().unwrap().clone()
         })
         .unwrap();
     let selector: &'static str = Box::leak(format!("document-component-{id}").into_boxed_str());
@@ -509,7 +509,7 @@ fn image_overrides_reset_and_unused_definitions_survive_save_and_window_transfer
     destination
         .update(cx, |this, window, cx| {
             this.receive_transfer(transfer, window, cx).unwrap();
-            let id = this.components.definitions.keys().next().unwrap().clone();
+            let id = this.pages.components.keys().next().unwrap().clone();
             this.insert_document_component(&id, false, Some(point(300., 100.)), window, cx);
             assert_eq!(
                 this.shapes[0].image_fill.asset.as_ref().unwrap().hash,

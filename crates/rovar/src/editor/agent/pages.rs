@@ -1,6 +1,5 @@
 use super::*;
 use crate::document::Page;
-use crate::editor::pages::PageState;
 
 fn lookup(pages: &[Page], id: &str, refs: &BTreeMap<String, String>) -> Result<usize> {
     let id = refs.get(id).map_or(id, String::as_str);
@@ -40,11 +39,7 @@ impl Workspace {
     }
 
     pub(super) fn agent_pages(&self, cx: &gpui::App) -> Vec<Page> {
-        self.pages
-            .entries
-            .iter()
-            .map(|state| self.agent_page(&state.page.id, cx))
-            .collect()
+        self.pages.with_live_page(self.snapshot_page(cx))
     }
 
     pub(super) fn agent_page_list(&self, cx: &gpui::App) -> Value {
@@ -140,13 +135,7 @@ impl Workspace {
                         name,
                         before,
                     } => {
-                        let mut page = pages[lookup(&pages, &id, &refs)?].clone();
-                        page.id = uuid::Uuid::new_v4().to_string();
-                        page.name = name;
-                        page.renew_node_ids();
-                        for binding in page.hierarchy.components.values_mut() {
-                            binding.master = false;
-                        }
+                        let page = pages[lookup(&pages, &id, &refs)?].duplicate(name);
                         refs.insert(reference, page.id.clone());
                         insert(&mut pages, page, before.as_deref(), &refs)?;
                     }
@@ -182,36 +171,22 @@ impl Workspace {
         if pages.is_empty() {
             return Err(Error::invalid("A document must retain at least one page"));
         }
-        let document = crate::document::Document {
-            id: request
+        let document = self.pages.document(
+            request
                 .document_id
                 .clone()
                 .ok_or_else(|| Error::invalid("document_id is required"))?,
-            colors: self.colors.palette.clone(),
-            components: self.components.definitions.clone(),
-            component_sets: self.components.sets.clone(),
             pages,
-        };
+        );
         document
             .validate()
             .map_err(|e| Error::invalid(e.to_string()))?;
         let pages = document.pages;
         let changed = pages != original;
-        let active = if pages.iter().any(|page| page.id == self.pages.active) {
-            self.pages.active.clone()
-        } else {
-            let index = original
-                .iter()
-                .position(|page| page.id == self.pages.active)
-                .unwrap();
-            original[index + 1..]
-                .iter()
-                .chain(original[..index].iter().rev())
-                .find(|old| pages.iter().any(|page| page.id == old.id))
-                .unwrap_or(&pages[0])
-                .id
-                .clone()
-        };
+        let active = self
+            .pages
+            .active_after(&pages)
+            .expect("validated document has pages");
         refs.retain(|_, id| pages.iter().any(|page| page.id == *id));
         let revision = self
             .document_revision()
@@ -232,20 +207,9 @@ impl Workspace {
                 .collect::<Vec<_>>();
             let before = self.page_edit(&ids, cx);
             self.park_page(cx);
-            let mut states = std::mem::take(&mut self.pages.entries);
-            self.pages.entries = pages
-                .into_iter()
-                .map(|page| {
-                    if let Some(index) = states.iter().position(|state| state.page.id == page.id) {
-                        let mut state = states.remove(index);
-                        state.page = page;
-                        state
-                    } else {
-                        PageState::new(page)
-                    }
-                })
-                .collect();
-            if active != self.pages.active {
+            let switch = active != self.pages.active;
+            self.pages.replace_pages(pages, active.clone());
+            if switch {
                 self.restore_page(&active, window, cx);
             }
             self.record_page_edit(before);

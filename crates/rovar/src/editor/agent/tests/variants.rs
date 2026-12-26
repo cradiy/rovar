@@ -115,7 +115,7 @@ fn switching_variants_preserves_instance_identity_overrides_interactions_and_und
         let dir=tempfile::tempdir().unwrap(); let path=dir.path().join("variants.rovar");
         crate::document::save_as(&path,&bytes,&sources,cx.text_system()).unwrap();
         let loaded=crate::document::load(&path).unwrap().into_document().unwrap();
-        assert_eq!(loaded.component_sets,w.components.sets);
+        assert_eq!(loaded.component_sets,w.pages.component_sets);
         assert_eq!(loaded.pages[0].hierarchy.components[&instance].component,defs["$active"].as_str().unwrap());
         w.shapes.iter_mut().find(|s|s.id==background).unwrap().layer.locked=true;
         let protected=w.snapshot_page(cx);
@@ -134,7 +134,7 @@ fn variant_metadata_is_undoable_and_invalid_batches_roll_back(cx: &mut TestAppCo
         let set=result["created_variant_sets"]["$set"].clone();
         let defs=&result["created_components"];
         let before=w.snapshot_page(cx);
-        let original_sets=w.components.sets.clone();
+        let original_sets=w.pages.component_sets.clone();
         let rename=apply(w,json!([
             {"op":"rename_variant_set","id":set,"name":"Controls"},
             {"op":"rename_variant","component":defs["$active"],"name":"Selected"}
@@ -145,10 +145,10 @@ fn variant_metadata_is_undoable_and_invalid_batches_roll_back(cx: &mut TestAppCo
         assert!(w.snapshot_page(cx)==before);
         assert_eq!(execute(w,&rename,window,cx).unwrap(),renamed);
         w.undo_redo(false,window,cx);
-        assert_eq!(w.components.sets,original_sets);
+        assert_eq!(w.pages.component_sets,original_sets);
         w.undo_redo(true,window,cx);
-        let sets=w.components.sets.clone();
-        let definitions=w.components.definitions.clone();
+        let sets=w.pages.component_sets.clone();
+        let definitions=w.pages.components.clone();
         let revision=w.document_revision();
         for invalid in [
             json!({"op":"rename_variant","component":defs["$active"],"name":"Default"}),
@@ -160,8 +160,8 @@ fn variant_metadata_is_undoable_and_invalid_batches_roll_back(cx: &mut TestAppCo
             assert_eq!(execute(w,&edit,window,cx).unwrap_err().operation,Some(1));
             assert_eq!(w.document_revision(),revision);
             assert!(w.snapshot_page(cx)==before);
-            assert_eq!(w.components.sets,sets);
-            assert!(w.components.definitions==definitions);
+            assert_eq!(w.pages.component_sets,sets);
+            assert!(w.pages.components==definitions);
         }
     }).unwrap();
 }
@@ -180,7 +180,7 @@ fn background_variant_switches_preserve_view_and_locked_masters_block_metadata_e
             let base = defs["$default"].as_str().unwrap().to_owned();
             let root = super::super::structure::instantiate(
                 &mut other,
-                &w.components.definitions[&base],
+                &w.pages.components[&base],
                 base,
                 None,
                 p::Point { x: 0., y: 0. },
@@ -210,14 +210,14 @@ fn background_variant_switches_preserve_view_and_locked_masters_block_metadata_e
             let original = w.snapshot_page(cx);
             let master = id(&original, &result["created"]["$master"]);
             w.hierarchy.groups.get_mut(&master).unwrap().layer.locked = true;
-            let sets = w.components.sets.clone();
+            let sets = w.pages.component_sets.clone();
             let mut rename = apply(
                 w,
                 json!([{"op":"rename_variant","component":defs["$default"],"name":"Locked edit"}]),
             );
             rename.params["page_id"] = json!(other_id);
             assert_eq!(execute(w, &rename, window, cx).unwrap_err().code, "LOCKED");
-            assert_eq!(w.components.sets, sets);
+            assert_eq!(w.pages.component_sets, sets);
         })
         .unwrap();
 }

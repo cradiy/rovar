@@ -227,7 +227,7 @@ fn shadow_controls_preserve_undo_storage_clipboard_and_component_updates(cx: &mu
             this.select_shape(1, cx);
             this.create_component(window, cx);
             this.sync_components(window, cx);
-            let component = this.components.definitions.keys().next().unwrap().clone();
+            let component = this.pages.components.keys().next().unwrap().clone();
             this.insert_document_component(&component, false, Some(point(700., 200.)), window, cx);
             let instance = *this.selection_ids().first().unwrap();
             assert_eq!(this.hierarchy.effects[&instance], shadows);

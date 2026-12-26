@@ -61,8 +61,8 @@ impl Workspace {
     fn document_assets_panel(&self, cx: &mut Context<Self>) -> Div {
         let query = self.assets.search.read(cx).value().trim().to_lowercase();
         let entries: Vec<_> = self
+            .pages
             .components
-            .definitions
             .keys()
             .map(|id| (id.clone(), self.component_display_name(id)))
             .filter(|(_, name)| name.to_lowercase().contains(&query))

@@ -171,7 +171,7 @@ impl Workspace {
         let linked = source
             .as_ref()
             .and_then(|s| s.1.as_ref())
-            .and_then(|id| self.colors.palette.get(id));
+            .and_then(|id| self.pages.colors.get(id));
         let weak = cx.entity().downgrade();
         let label = linked.map_or_else(|| t("color-styles").to_owned(), |s| s.name.clone());
         let trigger_id = if stroke {

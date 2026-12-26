@@ -39,13 +39,13 @@ impl Workspace {
             return;
         };
         let name = page.page.name.clone();
-        self.pages.renaming = Some(id.into());
-        self.pages.expanded = true;
-        self.pages
+        self.page_panel.renaming = Some(id.into());
+        self.page_panel.expanded = true;
+        self.page_panel
             .input
             .update(cx, |input, cx| input.set_value(name, cx));
-        self.pages.input.focus_handle(cx).focus(window, cx);
-        let input = self.pages.input.clone();
+        self.page_panel.input.focus_handle(cx).focus(window, cx);
+        let input = self.page_panel.input.clone();
         window.on_next_frame(move |window, _| {
             window.on_next_frame(move |window, cx| {
                 if input.focus_handle(cx).is_focused(window)
@@ -63,10 +63,10 @@ impl Workspace {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let Some(id) = self.pages.renaming.take() else {
+        let Some(id) = self.page_panel.renaming.take() else {
             return;
         };
-        let name = self.pages.input.read(cx).value().trim().to_owned();
+        let name = self.page_panel.input.read(cx).value().trim().to_owned();
         if commit
             && !name.is_empty()
             && name.chars().count() <= 200
@@ -125,7 +125,7 @@ impl Workspace {
                         "page-duplicate" => this.add_page(Some(&id), window, cx),
                         _ => {
                             this.suspend(window, cx);
-                            this.pages.delete = Some(id.clone());
+                            this.page_panel.delete = Some(id.clone());
                             this.focus_canvas(window, cx);
                             cx.notify();
                         }
@@ -142,79 +142,82 @@ impl Workspace {
         let _ = context_menu::show(menu, position, window, cx);
     }
     pub(in crate::editor) fn pages_panel(&self, cx: &mut Context<Self>) -> AnyElement {
-        self.pages.row_bounds.borrow_mut().clear();
-        let mut panel = div()
-            .flex_shrink_0()
-            .flex()
-            .flex_col()
-            .mx(px(8.))
-            .mb(px(6.))
-            .rounded(px(13.))
-            .bg(Color::Text.color().opacity(0.025))
-            .child(
-                div()
-                    .h(px(40.))
-                    .px(px(10.))
-                    .flex()
-                    .items_center()
-                    .gap(px(6.))
-                    .child(
-                        div()
-                            .id("toggle-pages")
-                            .debug_selector(|| "toggle-pages".into())
-                            .flex_1()
-                            .min_w_0()
-                            .flex()
-                            .items_center()
-                            .gap(px(7.))
-                            .cursor_pointer()
-                            .text_size(px(12.))
-                            .text_color(MUTED.color())
-                            .child(icon(
-                                if self.pages.expanded {
-                                    GpuiIcons::LucideChevronDown
-                                } else {
-                                    GpuiIcons::LucideChevronRight
-                                },
-                                14.,
-                            ))
-                            .child(div().min_w_0().truncate().child(if self.pages.expanded {
-                                t("pages").to_string()
-                            } else {
-                                self.pages.current().page.name.clone()
-                            }))
-                            .on_click(cx.listener(|this, _, window, cx| {
-                                this.finish_page_rename(true, window, cx);
-                                this.pages.expanded = !this.pages.expanded;
-                                cx.notify();
-                            })),
-                    )
-                    .child(
-                        div()
-                            .id("add-page")
-                            .debug_selector(|| "add-page".into())
-                            .size(px(26.))
-                            .rounded(px(6.))
-                            .flex()
-                            .items_center()
-                            .justify_center()
-                            .cursor_pointer()
-                            .text_color(MUTED.color())
-                            .hover(|s| {
-                                s.bg(Color::Accent.color().opacity(0.1333))
-                                    .text_color(ACCENT.color())
-                            })
-                            .tooltip(|_, cx| {
-                                cx.new(|_| toolbar::ToolTip(t("page-new").into())).into()
-                            })
-                            .child(icon(GpuiIcons::LucidePlus, 16.))
-                            .on_click(cx.listener(|this, _, window, cx| {
-                                this.add_page(None, window, cx);
-                                cx.stop_propagation();
-                            })),
-                    ),
-            );
-        if self.pages.expanded {
+        self.page_panel.row_bounds.borrow_mut().clear();
+        let mut panel =
+            div()
+                .flex_shrink_0()
+                .flex()
+                .flex_col()
+                .mx(px(8.))
+                .mb(px(6.))
+                .rounded(px(13.))
+                .bg(Color::Text.color().opacity(0.025))
+                .child(
+                    div()
+                        .h(px(40.))
+                        .px(px(10.))
+                        .flex()
+                        .items_center()
+                        .gap(px(6.))
+                        .child(
+                            div()
+                                .id("toggle-pages")
+                                .debug_selector(|| "toggle-pages".into())
+                                .flex_1()
+                                .min_w_0()
+                                .flex()
+                                .items_center()
+                                .gap(px(7.))
+                                .cursor_pointer()
+                                .text_size(px(12.))
+                                .text_color(MUTED.color())
+                                .child(icon(
+                                    if self.page_panel.expanded {
+                                        GpuiIcons::LucideChevronDown
+                                    } else {
+                                        GpuiIcons::LucideChevronRight
+                                    },
+                                    14.,
+                                ))
+                                .child(div().min_w_0().truncate().child(
+                                    if self.page_panel.expanded {
+                                        t("pages").to_string()
+                                    } else {
+                                        self.pages.current().page.name.clone()
+                                    },
+                                ))
+                                .on_click(cx.listener(|this, _, window, cx| {
+                                    this.finish_page_rename(true, window, cx);
+                                    this.page_panel.expanded = !this.page_panel.expanded;
+                                    cx.notify();
+                                })),
+                        )
+                        .child(
+                            div()
+                                .id("add-page")
+                                .debug_selector(|| "add-page".into())
+                                .size(px(26.))
+                                .rounded(px(6.))
+                                .flex()
+                                .items_center()
+                                .justify_center()
+                                .cursor_pointer()
+                                .text_color(MUTED.color())
+                                .hover(|s| {
+                                    s.bg(Color::Accent.color().opacity(0.1333))
+                                        .text_color(ACCENT.color())
+                                })
+                                .tooltip(|_, cx| {
+                                    cx.new(|_| toolbar::ToolTip(t("page-new").into())).into()
+                                })
+                                .child(icon(GpuiIcons::LucidePlus, 16.))
+                                .on_click(cx.listener(|this, _, window, cx| {
+                                    this.add_page(None, window, cx);
+                                    cx.stop_propagation();
+                                })),
+                        ),
+                );
+        if self.page_panel.expanded {
             let rows = self
                 .pages
                 .entries
@@ -226,11 +229,11 @@ impl Workspace {
                     let drop_id = id.clone();
                     let bounds_id = id.clone();
                     let drag_bounds_id = id.clone();
-                    let bounds = self.pages.row_bounds.clone();
+                    let bounds = self.page_panel.row_bounds.clone();
                     let drag_bounds = bounds.clone();
                     let owner = cx.entity_id();
                     let active = self.pages.active == id;
-                    let editing = self.pages.renaming.as_ref() == Some(&id);
+                    let editing = self.page_panel.renaming.as_ref() == Some(&id);
                     let drag = PageDrag {
                         workspace: owner,
                         id: id.clone(),
@@ -266,7 +269,7 @@ impl Workspace {
                             editing,
                             |el| {
                                 el.child(
-                                    Input::new(&self.pages.input)
+                                    Input::new(&self.page_panel.input)
                                         .flex_1()
                                         .min_w_0()
                                         .h(px(26.))
@@ -295,7 +298,7 @@ impl Workspace {
                         )
                         .on_click(
                             cx.listener(move |this, event: &gpui::ClickEvent, window, cx| {
-                                if this.pages.renaming.as_ref() != Some(&click_id) {
+                                if this.page_panel.renaming.as_ref() != Some(&click_id) {
                                     this.switch_page(&click_id, window, cx);
                                     if event.click_count() == 2 {
                                         this.begin_page_rename(&click_id, window, cx);
@@ -331,7 +334,7 @@ impl Workspace {
                                 return;
                             };
                             let after = this
-                                .pages
+                                .page_panel
                                 .row_bounds
                                 .borrow()
                                 .get(&drop_id)
@@ -372,7 +375,7 @@ impl Workspace {
         &self,
         cx: &mut Context<Self>,
     ) -> impl IntoElement + use<> {
-        let id = self.pages.delete.clone().unwrap();
+        let id = self.page_panel.delete.clone().unwrap();
         let name = self
             .pages
             .entries
@@ -436,7 +439,7 @@ impl Workspace {
                                 if confirm {
                                     this.delete_page(&id, window, cx);
                                 } else {
-                                    this.pages.delete = None;
+                                    this.page_panel.delete = None;
                                     cx.notify();
                                 }
                             }))

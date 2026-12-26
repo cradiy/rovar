@@ -131,7 +131,7 @@ pub enum Group {
 
 impl<A> PageEdit<A> {
     /// Exchange only the affected pages. The caller parks the live page first.
-    pub fn swap(
+    pub(crate) fn swap(
         &mut self,
         entries: &mut Vec<SavedPage<A>>,
         colors: &mut Palette,

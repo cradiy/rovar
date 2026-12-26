@@ -11,16 +11,17 @@ mod tests;
 mod view;
 pub(super) use crate::scene::history::SavedPage as PageState;
 
-#[derive(Clone, Default, PartialEq, serde::Serialize, serde::Deserialize)]
-pub(crate) struct PageViews {
-    pub active: String,
-    pub pages: BTreeMap<String, [f32; 3]>,
+pub(crate) use rovar_core::pages::PageViews;
+pub(super) type Pages = rovar_core::pages::Pages<std::sync::Arc<crate::asset::FileAsset>>;
+
+pub(super) fn initial_pages() -> Pages {
+    Pages::new(Page::empty(message(
+        "page-default-name",
+        &[("id", "1".into())],
+    )))
 }
 
-pub(super) struct State {
-    pub entries: Vec<PageState>,
-    pub active: String,
-    pub generation: usize,
+pub(super) struct Panel {
     expanded: bool,
     pub(super) renaming: Option<String>,
     input: Entity<TextInput>,
@@ -29,9 +30,8 @@ pub(super) struct State {
     _subscriptions: Vec<Subscription>,
 }
 
-impl State {
+impl Panel {
     pub fn new(window: &mut Window, cx: &mut Context<Workspace>) -> Self {
-        let page = Page::empty(message("page-default-name", &[("id", "1".into())]));
         let input = cx.new(TextInput::new);
         let mut subscriptions =
             vec![
@@ -43,15 +43,12 @@ impl State {
             ];
         subscriptions.push(
             cx.on_blur(&input.focus_handle(cx), window, |this, window, cx| {
-                if this.pages.renaming.is_some() {
+                if this.page_panel.renaming.is_some() {
                     this.finish_page_rename(true, window, cx);
                 }
             }),
         );
         Self {
-            active: page.id.clone(),
-            generation: 0,
-            entries: vec![PageState::new(page)],
             expanded: true,
             renaming: None,
             input,
@@ -59,12 +56,6 @@ impl State {
             row_bounds: Default::default(),
             _subscriptions: subscriptions,
         }
-    }
-    pub fn current(&self) -> &PageState {
-        self.entries
-            .iter()
-            .find(|state| state.page.id == self.active)
-            .expect("active page")
     }
 }
 
@@ -79,12 +70,7 @@ impl Workspace {
     }
     pub(super) fn park_page(&mut self, cx: &gpui::App) {
         let state = self.current_page_state(cx);
-        *self
-            .pages
-            .entries
-            .iter_mut()
-            .find(|p| p.page.id == self.pages.active)
-            .unwrap() = state;
+        self.pages.park(state);
     }
     pub(super) fn activate_page(&mut self, id: &str, window: &mut Window, cx: &mut Context<Self>) {
         self.restore_page(id, window, cx);
@@ -92,15 +78,9 @@ impl Workspace {
     }
 
     pub(super) fn restore_page(&mut self, id: &str, window: &mut Window, cx: &mut Context<Self>) {
-        let state = self
-            .pages
-            .entries
-            .iter()
-            .find(|p| p.page.id == id)
-            .unwrap()
-            .clone();
-        self.pages.active = id.into();
-        self.pages.generation += 1;
+        let Some(state) = self.pages.activate(id) else {
+            return;
+        };
         self.history.borrow_mut().set_page(id.into());
         self.selected = None;
         self.selected_text = None;
@@ -131,24 +111,7 @@ impl Workspace {
         self.activate_page(id, window, cx);
     }
     pub(crate) fn page_views(&self) -> PageViews {
-        PageViews {
-            active: self.pages.active.clone(),
-            pages: self
-                .pages
-                .entries
-                .iter()
-                .map(|state| {
-                    (
-                        state.page.id.clone(),
-                        if state.page.id == self.pages.active {
-                            self.view_state()
-                        } else {
-                            state.view
-                        },
-                    )
-                })
-                .collect(),
-        }
+        self.pages.views(self.view_state())
     }
     pub(crate) fn restore_page_views(
         &mut self,
@@ -156,53 +119,11 @@ impl Workspace {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        for state in &mut self.pages.entries {
-            if let Some(view) = views
-                .pages
-                .get(&state.page.id)
-                .filter(|view| view.iter().all(|v| v.is_finite()))
-            {
-                state.view = *view;
-            }
-        }
-        let id = if self.pages.entries.iter().any(|p| p.page.id == views.active) {
-            views.active
-        } else {
-            self.pages.active.clone()
-        };
+        let id = self.pages.restore_views(views);
         self.activate_page(&id, window, cx);
     }
     pub(in crate::editor) fn page_edit(&self, ids: &[String], cx: &gpui::App) -> PageEdit {
-        PageEdit {
-            colors: self.colors.palette.clone(),
-            components: self.components.definitions.clone(),
-            component_sets: self.components.sets.clone(),
-            pages: ids
-                .iter()
-                .map(|id| {
-                    let state = self
-                        .pages
-                        .entries
-                        .iter()
-                        .find(|p| &p.page.id == id)
-                        .map(|state| {
-                            if id == &self.pages.active {
-                                self.current_page_state(cx)
-                            } else {
-                                state.clone()
-                            }
-                        });
-                    (id.clone(), state)
-                })
-                .collect(),
-            order: self
-                .pages
-                .entries
-                .iter()
-                .map(|p| p.page.id.clone())
-                .collect(),
-            active: self.pages.active.clone(),
-        }
+        self.pages.checkpoint(ids, || self.current_page_state(cx))
     }
     pub(in crate::editor) fn record_page_edit(&mut self, before: PageEdit) {
         self.history
@@ -217,15 +138,10 @@ impl Workspace {
     ) {
         self.suspend(window, cx);
         self.park_page(cx);
-        value.swap(
-            &mut self.pages.entries,
-            &mut self.colors.palette,
-            &mut self.components.definitions,
-            &mut self.components.sets,
-        );
+        self.pages.replay(value);
         self.components.rename = None;
         self.components.revision = None;
-        let target = std::mem::replace(&mut value.active, self.pages.active.clone());
+        let target = self.pages.active.clone();
         self.activate_page(&target, window, cx);
     }
     pub(super) fn add_page(
@@ -242,17 +158,10 @@ impl Workspace {
             let Some(source) = self.pages.entries.iter().find(|p| p.page.id == id) else {
                 return;
             };
-            let mut page = source.page.clone();
-            for link in page.hierarchy.components.values_mut() {
-                link.master = false;
-            }
-            page.id = uuid::Uuid::new_v4().to_string();
-            page.renew_node_ids();
-            page.name = message(
+            source.page.duplicate(message(
                 "page-copy-name",
-                &[("name", page.name.chars().take(180).collect())],
-            );
-            page
+                &[("name", source.page.name.chars().take(180).collect())],
+            ))
         } else {
             let mut number = self.pages.entries.len() + 1;
             let name = loop {
@@ -265,69 +174,34 @@ impl Workspace {
             Page::empty(name)
         };
         let id = page.id.clone();
-        let before = self.page_edit(std::slice::from_ref(&id), cx);
-        let index = duplicate
-            .and_then(|id| self.pages.entries.iter().position(|p| p.page.id == id))
-            .unwrap_or_else(|| {
-                self.pages
-                    .entries
-                    .iter()
-                    .position(|p| p.page.id == self.pages.active)
-                    .unwrap()
-            })
-            + 1;
-        self.pages.entries.insert(index, PageState::new(page));
-        self.pages.expanded = true;
+        let after = duplicate.unwrap_or(&self.pages.active).to_owned();
+        let Some(before) = self.pages.insert_after(&after, page) else {
+            return;
+        };
+        self.page_panel.expanded = true;
         self.activate_page(&id, window, cx);
         self.record_page_edit(before);
     }
     pub(super) fn delete_page(&mut self, id: &str, window: &mut Window, cx: &mut Context<Self>) {
-        self.pages.delete = None;
-        if self.pages.entries.len() <= 1 {
+        self.page_panel.delete = None;
+        if self.pages.entries.len() <= 1 || self.pages.index(id).is_none() {
             return;
         }
-        let Some(index) = self.pages.entries.iter().position(|p| p.page.id == id) else {
-            return;
-        };
         self.suspend(window, cx);
         self.park_page(cx);
-        let before = self.page_edit(&[id.into()], cx);
-        let next = self.pages.entries[if index + 1 < self.pages.entries.len() {
-            index + 1
-        } else {
-            index - 1
-        }]
-        .page
-        .id
-        .clone();
-        self.pages.entries.remove(index);
-        if self.pages.active == id {
-            self.activate_page(&next, window, cx);
+        let Some(before) = self.pages.remove(id) else {
+            return;
+        };
+        if self.pages.active != before.active {
+            let target = self.pages.active.clone();
+            self.activate_page(&target, window, cx);
         }
         self.record_page_edit(before);
         cx.notify();
     }
     pub(super) fn reorder_page(&mut self, id: &str, before: Option<&str>, cx: &mut Context<Self>) {
-        let Some(index) = self.pages.entries.iter().position(|p| p.page.id == id) else {
-            return;
-        };
-        if before == Some(id) {
-            return;
-        }
-        let previous = self.page_edit(&[], cx);
-        let page = self.pages.entries.remove(index);
-        let index = before
-            .and_then(|id| self.pages.entries.iter().position(|p| p.page.id == id))
-            .unwrap_or(self.pages.entries.len());
-        self.pages.entries.insert(index, page);
-        if self
-            .pages
-            .entries
-            .iter()
-            .map(|p| &p.page.id)
-            .ne(previous.order.iter())
-        {
-            self.record_page_edit(previous);
+        if let Some(edit) = self.pages.move_before(id, before) {
+            self.record_page_edit(edit);
             cx.notify();
         }
     }

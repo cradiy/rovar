@@ -101,9 +101,9 @@ impl Render for Workspace {
                     }
                     return;
                 }
-                if let Some(id) = this.pages.delete.clone() {
+                if let Some(id) = this.page_panel.delete.clone() {
                     if event.keystroke.key == "escape" {
-                        this.pages.delete = None;
+                        this.page_panel.delete = None;
                         cx.notify();
                     } else if event.keystroke.key == "enter" {
                         this.delete_page(&id, window, cx);
@@ -111,7 +111,7 @@ impl Render for Workspace {
                     cx.stop_propagation();
                     return;
                 }
-                if this.pages.renaming.is_some() {
+                if this.page_panel.renaming.is_some() {
                     if event.keystroke.key == "escape" {
                         this.finish_page_rename(false, window, cx);
                         cx.stop_propagation();
@@ -232,7 +232,7 @@ impl Render for Workspace {
             .when(self.colors.dialog.is_some(), |el| {
                 el.child(self.color_style_dialog(window, cx))
             })
-            .when(self.pages.delete.is_some(), |el| {
+            .when(self.page_panel.delete.is_some(), |el| {
                 el.child(self.page_delete_dialog(cx))
             })
             .into_any_element()

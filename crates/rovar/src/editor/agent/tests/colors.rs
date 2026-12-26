@@ -49,19 +49,19 @@ fn color_style_bindings_target_layers_and_unicode_ranges_and_delete_without_repa
         assert!(detached.texts[0].styles.at(1).gradient==changed.texts[0].styles.at(1).gradient);
         let delete=apply(w,json!([{"op":"delete_color_style","id":style}]));
         execute(w,&delete,window,cx).unwrap();
-        assert!(w.colors.palette.is_empty());
+        assert!(w.pages.colors.is_empty());
         let deleted=w.snapshot_page(cx);
         assert!(deleted.shapes[0].fill_layers[0].color_style.is_none());
         assert!(deleted.shapes[0].fill_layers[0].gradient==changed.shapes[0].fill_layers[0].gradient);
         w.undo_redo(false,window,cx);
-        assert!(w.colors.palette.contains_key(style.as_str().unwrap()));
+        assert!(w.pages.colors.contains_key(style.as_str().unwrap()));
         assert!(w.snapshot_page(cx)==detached);
         let (bytes,sources)=w.snapshot_document(setup.document_id.as_ref().unwrap(),cx).unwrap();
         let directory=tempfile::tempdir().unwrap();
         let path=directory.path().join("styled.rovar");
         crate::document::save_as(&path,&bytes,&sources,cx.text_system()).unwrap();
         let loaded=crate::document::load(&path).unwrap().into_document().unwrap();
-        assert_eq!(loaded.colors,w.colors.palette);
+        assert_eq!(loaded.colors,w.pages.colors);
         assert_eq!(loaded.pages[0].shapes[0].fill_layers[0].color_style.as_deref(),style.as_str());
     }).unwrap();
 }
@@ -76,11 +76,11 @@ fn palette_only_changes_are_undoable_and_failed_batches_leave_no_style(cx: &mut 
         assert_eq!(result["changed_pages"],json!([]));
         assert_eq!(execute(w,&setup,window,cx).unwrap(),result);
         w.undo_redo(false,window,cx);
-        assert!(w.colors.palette.is_empty());
+        assert!(w.pages.colors.is_empty());
         w.undo_redo(true,window,cx);
-        assert_eq!(w.colors.palette.len(),1);
+        assert_eq!(w.pages.colors.len(),1);
         let before=w.snapshot_page(cx);
-        let palette=w.colors.palette.clone();
+        let palette=w.pages.colors.clone();
         let revision=w.document_revision();
         let invalid=apply(w,json!([
             {"op":"create_color_style","ref":"$style","name":"Invalid batch","paint":solid("#FF0000")},
@@ -89,7 +89,7 @@ fn palette_only_changes_are_undoable_and_failed_batches_leave_no_style(cx: &mut 
         ]));
         assert_eq!(execute(w,&invalid,window,cx).unwrap_err().operation,Some(2));
         assert!(w.snapshot_page(cx)==before);
-        assert_eq!(w.colors.palette,palette);
+        assert_eq!(w.pages.colors,palette);
         assert_eq!(w.document_revision(),revision);
     }).unwrap();
 }
@@ -112,16 +112,16 @@ fn shared_styles_refresh_component_baselines_and_preserve_overrides_across_pages
         let style=result["created_color_styles"]["$style"].clone();
         let component=result["created_components"]["$component"].as_str().unwrap().to_string();
         let mut other=crate::document::Page::empty("Other".into());
-        let id=super::super::structure::instantiate(&mut other,&w.components.definitions[&component],component,None,p::Point{x:0.,y:0.}).unwrap();
+        let id=super::super::structure::instantiate(&mut other,&w.pages.components[&component],component,None,p::Point{x:0.,y:0.}).unwrap();
         let page_id=other.id.clone();
         other.shapes.iter_mut().find(|s|s.id==id).unwrap().layer.locked=true;
         w.pages.entries.push(crate::editor::pages::PageState::new(other));
         let before=w.snapshot_page(cx);
-        let palette=w.colors.palette.clone();
+        let palette=w.pages.colors.clone();
         let update=apply(w,json!([{"op":"update_color_style","id":style,"paint":solid("#00FF00")} ]));
         assert_eq!(execute(w,&update,window,cx).unwrap_err().code,"LOCKED");
         assert!(w.snapshot_page(cx)==before);
-        assert_eq!(w.colors.palette,palette);
+        assert_eq!(w.pages.colors,palette);
         w.pages.entries.iter_mut().find(|s|s.page.id==page_id).unwrap().page.shapes.iter_mut().find(|s|s.id==id).unwrap().layer.locked=false;
         let before_pages=w.agent_pages(cx);
         let changed=execute(w,&update,window,cx).unwrap();
@@ -139,6 +139,6 @@ fn shared_styles_refresh_component_baselines_and_preserve_overrides_across_pages
         w.undo_redo(false,window,cx);
         w.undo_redo(false,window,cx);
         assert!(w.agent_pages(cx)==before_pages);
-        assert_eq!(w.colors.palette,palette);
+        assert_eq!(w.pages.colors,palette);
     }).unwrap();
 }

@@ -83,14 +83,14 @@ impl Workspace {
             let Some(color) = clipboard.colors.get(&id) else {
                 continue;
             };
-            let target =
-                if !same_document && self.colors.palette.get(&id).is_some_and(|c| c != color) {
-                    uuid::Uuid::new_v4().to_string()
-                } else {
-                    id.clone()
-                };
-            self.colors
-                .palette
+            let target = if !same_document && self.pages.colors.get(&id).is_some_and(|c| c != color)
+            {
+                uuid::Uuid::new_v4().to_string()
+            } else {
+                id.clone()
+            };
+            self.pages
+                .colors
                 .entry(target.clone())
                 .or_insert_with(|| color.clone());
             mapped.insert(id, target);
@@ -98,10 +98,7 @@ impl Workspace {
         visit_clipboard_colors(clipboard, |reference, color, mode, gradient| {
             if let Some(id) = reference.clone() {
                 *reference = mapped.get(&id).cloned();
-                if let Some(style) = reference
-                    .as_ref()
-                    .and_then(|id| self.colors.palette.get(id))
-                {
+                if let Some(style) = reference.as_ref().and_then(|id| self.pages.colors.get(id)) {
                     style.apply(color, mode, gradient);
                 }
             }
@@ -168,8 +165,8 @@ impl Workspace {
             .map(|b| b.component.clone())
             .collect();
         let component_sets: crate::scene::components::variants::Sets = self
-            .components
-            .sets
+            .pages
+            .component_sets
             .iter()
             .filter(|(_, set)| set.variants.keys().any(|id| definitions.contains(id)))
             .map(|(id, set)| (id.clone(), set.clone()))
@@ -179,10 +176,10 @@ impl Workspace {
         }
         ObjectClipboard {
             source_page: Some(self.pages.active.clone()),
-            colors: self.colors.palette.clone(),
+            colors: self.pages.colors.clone(),
             definitions: self
+                .pages
                 .components
-                .definitions
                 .iter()
                 .filter(|(id, _)| definitions.contains(*id))
                 .map(|(id, definition)| (id.clone(), definition.clone()))
@@ -415,15 +412,15 @@ impl Workspace {
         let import_before = (clipboard
             .colors
             .iter()
-            .any(|(id, c)| self.colors.palette.get(id) != Some(c))
+            .any(|(id, c)| self.pages.colors.get(id) != Some(c))
             || clipboard
                 .definitions
                 .keys()
-                .any(|id| !self.components.definitions.contains_key(id))
+                .any(|id| !self.pages.components.contains_key(id))
             || clipboard
                 .component_sets
                 .keys()
-                .any(|id| !self.components.sets.contains_key(id)))
+                .any(|id| !self.pages.component_sets.contains_key(id)))
         .then(|| self.page_edit(std::slice::from_ref(&self.pages.active), cx));
         let same_document = clipboard
             .source
@@ -450,10 +447,10 @@ impl Workspace {
         };
         self.import_clipboard_colors(&mut clipboard, same_document);
         for (id, definition) in clipboard.definitions {
-            self.components.definitions.entry(id).or_insert(definition);
+            self.pages.components.entry(id).or_insert(definition);
         }
         for (id, set) in clipboard.component_sets {
-            self.components.sets.entry(id).or_insert(set);
+            self.pages.component_sets.entry(id).or_insert(set);
         }
         let mut changes = Vec::new();
         for mut board in clipboard.boards {

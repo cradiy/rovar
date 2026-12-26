@@ -55,7 +55,7 @@ fn library_saves_preserve_action_and_paint_layer_only_images(cx: &mut TestAppCon
             editor.shapes[0].fill_layers.push(fill);
             editor.set_selection(BTreeSet::from([1]), cx);
             editor.create_component(window, cx);
-            let component = editor.components.definitions.keys().next().unwrap().clone();
+            let component = editor.pages.components.keys().next().unwrap().clone();
             let paint = Paint::new(
                 rovar_core::paint::rgb(0xffffff),
                 FillMode::Image,
@@ -300,7 +300,7 @@ fn saved_group_embeds_media_and_inserts_independent_objects_with_one_undo(cx: &m
         .update(cx, |editor, _, cx| {
             assert_eq!(editor.shapes.len(), 2);
             assert_ne!(editor.shapes[0].id, editor.shapes[1].id);
-            assert_eq!(editor.components.definitions.len(), 1);
+            assert_eq!(editor.pages.components.len(), 1);
             assert_eq!(editor.hierarchy.components.len(), 2);
             editor.shapes[0].color = rovar_core::paint::rgb(0xff0000);
             assert_ne!(editor.shapes[0].color, editor.shapes[1].color);

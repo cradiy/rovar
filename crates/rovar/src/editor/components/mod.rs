@@ -1,6 +1,6 @@
 use super::*;
 use crate::document::{Document, Page};
-use crate::scene::components::{self as model, Binding, Definition, Definitions};
+use crate::scene::components::{self as model, Binding, Definition};
 use crate::ui::theme::Color;
 use std::collections::BTreeSet;
 
@@ -46,8 +46,6 @@ impl Render for ComponentDrag {
 
 #[derive(Default)]
 pub(super) struct State {
-    pub definitions: Definitions,
-    pub sets: model::variants::Sets,
     pub rename: Option<variants::Rename>,
     pub revision: Option<u64>,
     pub previews: std::collections::BTreeMap<
@@ -80,17 +78,7 @@ impl Workspace {
         }
     }
     fn component_pages(&self, cx: &gpui::App) -> Vec<Page> {
-        self.pages
-            .entries
-            .iter()
-            .map(|p| {
-                if p.page.id == self.pages.active {
-                    self.snapshot_page(cx)
-                } else {
-                    p.page.clone()
-                }
-            })
-            .collect()
+        self.pages.with_live_page(self.snapshot_page(cx))
     }
     pub(super) fn sync_components(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let revision = self.history.borrow().revision();
@@ -98,36 +86,16 @@ impl Workspace {
             return;
         }
         self.components.revision = Some(revision);
-        if self.components.definitions.is_empty() {
+        if self.pages.components.is_empty() {
             return;
         }
-        // Unbound pages cannot contribute masters or receive instance updates.
-        let mut pages: Vec<_> = self
-            .pages
-            .entries
-            .iter()
-            .filter_map(|state| {
-                if state.page.id == self.pages.active {
-                    (!self.hierarchy.components.is_empty()).then(|| self.snapshot_page(cx))
-                } else {
-                    (!state.page.hierarchy.components.is_empty()).then(|| state.page.clone())
-                }
-            })
-            .collect();
-        let before = pages
-            .iter()
-            .find(|page| page.id == self.pages.active)
-            .cloned();
-        if let Err(error) = model::synchronize(&mut pages, &mut self.components.definitions) {
-            self.assets.error = Some(error.to_string());
-            return;
-        }
-        for page in pages {
-            if page.id == self.pages.active && before.as_ref() != Some(&page) {
-                self.apply_component_page(page.clone(), window, cx);
-            }
-            if let Some(state) = self.pages.entries.iter_mut().find(|p| p.page.id == page.id) {
-                state.page = page;
+        let live = (!self.hierarchy.components.is_empty()).then(|| self.snapshot_page(cx));
+        match self.pages.sync_components(live) {
+            Ok(true) => self.apply_component_page(self.pages.current().page.clone(), window, cx),
+            Ok(false) => {}
+            Err(error) => {
+                self.assets.error = Some(error.to_string());
+                return;
             }
         }
         self.refresh_component_previews(cx);
@@ -135,8 +103,8 @@ impl Workspace {
     fn refresh_component_previews(&mut self, cx: &mut Context<Self>) {
         self.components
             .previews
-            .retain(|id, _| self.components.definitions.contains_key(id));
-        for (id, definition) in &self.components.definitions {
+            .retain(|id, _| self.pages.components.contains_key(id));
+        for (id, definition) in &self.pages.components {
             let signature = serde_json::to_vec(&definition.page).unwrap();
             if self
                 .components
@@ -280,7 +248,7 @@ impl Workspace {
         };
         let link = definition.master_binding(id.clone()).unwrap();
         self.hierarchy.components.insert(root, link);
-        self.components.definitions.insert(id, definition);
+        self.pages.components.insert(id, definition);
         self.record_page_edit(before);
         self.assets.scope = assets::Scope::Document;
         self.sidebar.resources = true;
@@ -298,7 +266,7 @@ impl Workspace {
     ) {
         self.suspend(window, cx);
         self.sync_components(window, cx);
-        let Some(definition) = self.components.definitions.get(id).cloned() else {
+        let Some(definition) = self.pages.components.get(id).cloned() else {
             return;
         };
         let before = self.page_edit(std::slice::from_ref(&self.pages.active), cx);
@@ -336,8 +304,8 @@ impl Workspace {
         cx: &mut Context<Self>,
     ) {
         if let Some(id) = self
+            .pages
             .components
-            .definitions
             .iter()
             .find(|(_, c)| c.source.as_ref() == Some(&source))
             .map(|(id, _)| id.clone())
@@ -375,7 +343,7 @@ impl Workspace {
             root
         };
         let id = uuid::Uuid::new_v4().to_string();
-        self.components.definitions.insert(
+        self.pages.components.insert(
             id.clone(),
             Definition {
                 name,
@@ -445,9 +413,9 @@ impl Workspace {
         }
         let before = self.page_edit(std::slice::from_ref(&self.pages.active), cx);
         let mut page = self.snapshot_page(cx);
-        let mut definitions = self.components.definitions.clone();
+        let mut definitions = self.pages.components.clone();
         if model::reset_instance(&mut page, root, &mut definitions).is_ok() {
-            self.components.definitions = definitions;
+            self.pages.components = definitions;
             self.apply_component_page(page, window, cx);
             self.components.revision = None;
             self.sync_components(window, cx);

@@ -120,14 +120,14 @@ impl Workspace {
             binding.master = false;
         }
         let initial_page = page.clone();
-        let definitions = self.components.definitions.clone();
-        let sets = self.components.sets.clone();
+        let definitions = self.pages.components.clone();
+        let sets = self.pages.component_sets.clone();
         let owner = cx.entity().downgrade();
         let player = cx.new(|cx| {
             let mut player = Workspace::new(window, cx);
             player.load_page(page, window, cx);
-            player.components.definitions = definitions;
-            player.components.sets = sets;
+            player.pages.components = definitions;
+            player.pages.component_sets = sets;
             player.set_selection(BTreeSet::new(), cx);
             for text in &player.texts {
                 text.editor

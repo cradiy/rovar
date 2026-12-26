@@ -272,9 +272,9 @@ fn interactions_resolve_targets_preserve_other_triggers_and_undo_atomically(
         this.create_component(window, cx);
         let component = this.hierarchy.components[&frame].component.clone();
         let variant = uuid::Uuid::new_v4().to_string();
-        let definition = this.components.definitions[&component].clone();
-        this.components.definitions.insert(variant.clone(), definition);
-        this.components.sets.insert(uuid::Uuid::new_v4().to_string(), crate::scene::components::variants::ComponentSet {
+        let definition = this.pages.components[&component].clone();
+        this.pages.components.insert(variant.clone(), definition);
+        this.pages.component_sets.insert(uuid::Uuid::new_v4().to_string(), crate::scene::components::variants::ComponentSet {
             name: "Button".into(), variants: BTreeMap::from([(component, "Default".into()), (variant.clone(), "Active".into())]),
         });
         let read = request(this, "nodes.get", json!({"page_id":this.pages.active,"revision":this.document_revision().to_string(),"ids":[uid]}));

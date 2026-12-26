@@ -54,8 +54,8 @@ impl Workspace {
             return Vec::new();
         };
         let component = &self.hierarchy.components[&root].component;
-        self.components
-            .sets
+        self.pages
+            .component_sets
             .values()
             .find(|set| set.variants.contains_key(component))
             .into_iter()
@@ -140,8 +140,8 @@ impl Workspace {
             &mut page,
             root,
             &target.to_string(),
-            &self.components.definitions,
-            &self.components.sets,
+            &self.pages.components,
+            &self.pages.component_sets,
         ) {
             log::warn!("Could not switch preview variant: {error:#}");
             return;

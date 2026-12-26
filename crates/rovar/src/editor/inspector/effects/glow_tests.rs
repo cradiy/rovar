@@ -74,7 +74,7 @@ fn contour_glow_controls_history_storage_and_component_instances(cx: &mut TestAp
             assert_eq!(saved.pages[0].hierarchy.effects[&1], vec![expected.clone()]);
             w.create_component(window, cx);
             w.sync_components(window, cx);
-            let component = w.components.definitions.keys().next().unwrap().clone();
+            let component = w.pages.components.keys().next().unwrap().clone();
             w.insert_document_component(&component, false, Some(point(700., 200.)), window, cx);
             let instance = *w.selection_ids().first().unwrap();
             assert_eq!(w.hierarchy.effects[&instance], vec![expected.clone()]);

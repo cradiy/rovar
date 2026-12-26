@@ -43,8 +43,8 @@ impl Workspace {
                             &mut page,
                             root,
                             &target.to_string(),
-                            &self.components.definitions,
-                            &self.components.sets,
+                            &self.pages.components,
+                            &self.pages.component_sets,
                         )?;
                         changed = true;
                     }
@@ -349,8 +349,8 @@ impl Workspace {
                 t(media::label(*command))
             ),
             Action::ChangeVariant { target } => self
-                .components
-                .sets
+                .pages
+                .component_sets
                 .values()
                 .find_map(|set| set.variants.get(&target.to_string()))
                 .cloned()

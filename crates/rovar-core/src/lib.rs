@@ -16,6 +16,7 @@ pub mod image_fill;
 pub mod layer;
 pub mod mask;
 pub mod measurement;
+pub mod pages;
 pub mod paint;
 pub mod panels;
 pub mod path;

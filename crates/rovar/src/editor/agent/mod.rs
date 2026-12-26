@@ -65,7 +65,7 @@ impl Workspace {
         json!({"session_id":self.agent.session,"document_id":document_id,"title":title,
             "page_id":self.pages.active,"revision":self.document_revision().to_string(),
             "pages":self.pages.entries.iter().map(|p| json!({"id":p.page.id,"name":p.page.name})).collect::<Vec<_>>(),
-            "components":self.components.definitions.iter().map(|(id,d)|json!({"id":id,"name":d.name})).collect::<Vec<_>>(),
+            "components":self.pages.components.iter().map(|(id,d)|json!({"id":id,"name":d.name})).collect::<Vec<_>>(),
             "selection":self.selection_ids().iter().filter_map(|id| identities.get(id)).collect::<Vec<_>>(),
             "view":self.agent_view(),
             "history":{"can_undo":self.can_undo_redo(false),"can_redo":self.can_undo_redo(true)},
@@ -85,7 +85,7 @@ impl Workspace {
             || self.layer_drag.is_some()
             || self.selection_resize.is_some()
             || self.path_before.is_some()
-            || self.pages.renaming.is_some()
+            || self.page_panel.renaming.is_some()
             || self.sidebar.renaming.is_some()
             || self.corner_editor.editing()
             || self.spacing.editing()
@@ -151,8 +151,8 @@ impl Workspace {
             "components.list" => {
                 let _: p::Empty = p::parse(request.params.clone())?;
                 let mut result = variants::describe(
-                    &self.components.definitions,
-                    &self.components.sets,
+                    &self.pages.components,
+                    &self.pages.component_sets,
                     &self.agent_pages(cx),
                 );
                 result["revision"] = json!(self.document_revision().to_string());
@@ -161,7 +161,7 @@ impl Workspace {
             "colors.list" => {
                 let _: p::Empty = p::parse(request.params.clone())?;
                 Ok(p::Reply::Ready(
-                    json!({"revision":self.document_revision().to_string(),"styles":colors::describe(&self.colors.palette)}),
+                    json!({"revision":self.document_revision().to_string(),"styles":colors::describe(&self.pages.colors)}),
                 ))
             }
             "pages.list" => {
@@ -215,7 +215,7 @@ impl Workspace {
                     .map(|id| {
                         let mut node = model::node(&page, id, &identities, &index);
                         node["available_variants"] = json!(
-                            interaction::variants(&page, id, &self.components.sets)
+                            interaction::variants(&page, id, &self.pages.component_sets)
                                 .into_iter()
                                 .map(|(id, name)| json!({"id":id,"name":name}))
                                 .collect::<Vec<_>>()
@@ -309,10 +309,10 @@ impl Workspace {
         let mut refs = BTreeMap::new();
         let mut component_refs = BTreeMap::new();
         let mut set_refs = BTreeMap::new();
-        let mut sets = self.components.sets.clone();
+        let mut sets = self.pages.component_sets.clone();
         let mut color_refs = BTreeMap::new();
-        let mut palette = self.colors.palette.clone();
-        let mut definitions = self.components.definitions.clone();
+        let mut palette = self.pages.colors.clone();
+        let mut definitions = self.pages.components.clone();
         for (index, mut op) in params.operations.into_iter().enumerate() {
             let references = match &op {
                 p::Operation::Create { reference, .. }
@@ -473,7 +473,7 @@ impl Workspace {
                 })
                 .collect(),
         };
-        if document.colors != self.colors.palette {
+        if document.colors != self.pages.colors {
             for page in &mut document.pages {
                 crate::scene::color_styles::resolve_with_baselines(page, &document.colors);
             }
@@ -506,9 +506,9 @@ impl Workspace {
             .unwrap()
             .clone();
         let changed = !changed_pages.is_empty()
-            || document.components != self.components.definitions
-            || document.component_sets != self.components.sets
-            || document.colors != self.colors.palette;
+            || document.components != self.pages.components
+            || document.component_sets != self.pages.component_sets
+            || document.colors != self.pages.colors;
         color_refs.retain(|_, id| document.colors.contains_key(id));
         let before_ids = original.node_ids();
         let after_ids = page.node_ids();
@@ -541,9 +541,9 @@ impl Workspace {
             self.shape_paths.borrow_mut().clear();
             *self.boolean_cache.borrow_mut() = Default::default();
             self.components.revision = None;
-            self.components.definitions = document.components;
-            self.components.sets = document.component_sets;
-            self.colors.palette = document.colors;
+            self.pages.components = document.components;
+            self.pages.component_sets = document.component_sets;
+            self.pages.colors = document.colors;
             for updated in document.pages {
                 if let Some(state) = self
                     .pages

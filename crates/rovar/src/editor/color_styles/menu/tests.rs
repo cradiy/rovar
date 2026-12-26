@@ -71,7 +71,7 @@ fn inline_save_preserves_layer_and_popup_position_and_undoes_atomically(cx: &mut
     );
     window
         .update(&mut visual.cx, |w, _, _| {
-            assert!(w.colors.palette.is_empty());
+            assert!(w.pages.colors.is_empty());
             assert!(w.shapes[0].fill_layers[0].color_style.is_none());
         })
         .unwrap();
@@ -84,16 +84,16 @@ fn inline_save_preserves_layer_and_popup_position_and_undoes_atomically(cx: &mut
             assert!(w.colors.browser.draft.is_none());
             let fill = &w.shapes[0].fill_layers[0];
             let id = fill.color_style.as_ref().unwrap();
-            assert_eq!(w.colors.palette[id].name, "Brand / Iris");
-            assert_eq!(w.colors.palette[id].gradient.as_ref(), Some(&fill.gradient));
+            assert_eq!(w.pages.colors[id].name, "Brand / Iris");
+            assert_eq!(w.pages.colors[id].gradient.as_ref(), Some(&fill.gradient));
             assert_eq!(fill.opacity, 0.55);
             assert_eq!(w.shapes[0].color, rovar_core::paint::rgb(0x123456));
             assert!(w.shapes[0].color_style.is_none());
             w.undo_redo(false, window, cx);
-            assert!(w.colors.palette.is_empty());
+            assert!(w.pages.colors.is_empty());
             assert!(w.shapes[0].fill_layers[0].color_style.is_none());
             w.undo_redo(true, window, cx);
-            assert_eq!(w.colors.palette.len(), 1);
+            assert_eq!(w.pages.colors.len(), 1);
             assert!(w.shapes[0].fill_layers[0].color_style.is_some());
         })
         .unwrap();
@@ -126,7 +126,7 @@ fn style_search_library_save_and_changed_target_keep_document_values(cx: &mut Te
             w.next_id = 3;
             w.select_shape(1, cx);
             for (id, name) in [("iris", "Iris"), ("sage", "Sage")] {
-                w.colors.palette.insert(
+                w.pages.colors.insert(
                     id.into(),
                     ColorStyle {
                         name: name.into(),
@@ -157,7 +157,7 @@ fn style_search_library_save_and_changed_target_keep_document_values(cx: &mut Te
                 library.read(cx).colors.values().next().unwrap().color,
                 rovar_core::paint::rgb(0x8877aa)
             );
-            assert_eq!(w.colors.palette.len(), 2);
+            assert_eq!(w.pages.colors.len(), 2);
             assert!(
                 w.shapes
                     .iter()

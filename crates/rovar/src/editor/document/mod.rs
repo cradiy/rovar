@@ -185,24 +185,8 @@ impl Workspace {
     fn resolved_snapshot(&self, id: &str, cx: &gpui::App) -> anyhow::Result<Loaded> {
         #[cfg(test)]
         self.snapshot_count.set(self.snapshot_count.get() + 1);
-        let current = self.snapshot_page(cx);
-        let mut pages = Vec::with_capacity(self.pages.entries.len());
-        let mut current = Some(current);
-        for state in &self.pages.entries {
-            pages.push(if state.page.id == self.pages.active {
-                current.take().expect("one active page")
-            } else {
-                state.page.clone()
-            });
-        }
-        Document {
-            colors: self.colors.palette.clone(),
-            id: id.into(),
-            pages,
-            components: self.components.definitions.clone(),
-            component_sets: self.components.sets.clone(),
-        }
-        .into_snapshot()
+        let pages = self.pages.with_live_page(self.snapshot_page(cx));
+        self.pages.document(id.into(), pages).into_snapshot()
     }
 
     pub(crate) fn load_document(
@@ -226,24 +210,16 @@ impl Workspace {
             self.agent = Default::default();
         }
         self.presentation.player = None;
-        self.colors.palette = document.colors;
-        self.components.definitions = document.components;
-        self.components.sets = document.component_sets;
         self.components.rename = None;
         self.components.revision = None;
         self.suspend(window, cx);
         self.history.borrow_mut().mark_changed();
-        self.pages.active = document.pages[0].id.clone();
-        self.pages.entries = document
-            .pages
-            .into_iter()
-            .map(pages::PageState::new)
-            .collect();
+        let id = self.pages.load(document);
         self.history
             .borrow_mut()
             .set_page(self.pages.active.clone());
         self.load_page(self.pages.current().page.clone(), window, cx);
-        document.id
+        id
     }
 
     pub(super) fn snapshot_page_state(&self, cx: &gpui::App) -> Page {

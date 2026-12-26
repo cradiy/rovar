@@ -124,7 +124,7 @@ fn component_edits_sync_other_pages_and_undo_with_overrides_and_bindings(cx: &mu
         let instance=model::lookup(&page,ids["$instance"].as_str().unwrap(),&BTreeMap::new()).unwrap();
         let component=result["created_components"]["$component"].as_str().unwrap().to_string();
         let mut second=crate::document::Page::empty("Instances".into());
-        let other=super::super::structure::instantiate(&mut second,&w.components.definitions[&component],component.clone(),None,p::Point { x:50.,y:50. }).unwrap();
+        let other=super::super::structure::instantiate(&mut second,&w.pages.components[&component],component.clone(),None,p::Point { x:50.,y:50. }).unwrap();
         let second_id=second.id.clone();
         w.pages.entries.push(crate::editor::pages::PageState::new(second.clone()));
         let override_request=apply(w,json!([{"op":"update","id":ids["$instance"],"properties":{"fill":"#FF0000FF"}}]));
@@ -165,7 +165,7 @@ fn component_edits_sync_other_pages_and_undo_with_overrides_and_bindings(cx: &mu
         assert!(execute(w,&invalid,window,cx).is_err());
         assert_eq!(w.document_revision(),revision);
         assert!(w.snapshot_page(cx)==before);
-        assert_eq!(w.components.definitions.len(),1);
+        assert_eq!(w.pages.components.len(),1);
         // A reusable definition is still a document change if its main binding
         // is detached in the same atomic batch, leaving the page unchanged.
         let definition_only=apply(w,json!([
@@ -176,8 +176,8 @@ fn component_edits_sync_other_pages_and_undo_with_overrides_and_bindings(cx: &mu
         assert_eq!(result["changed"],true);
         assert_eq!(result["changed_pages"],json!([]));
         assert!(w.snapshot_page(cx)==before);
-        assert_eq!(w.components.definitions.len(),2);
+        assert_eq!(w.pages.components.len(),2);
         w.undo_redo(false,window,cx);
-        assert_eq!(w.components.definitions.len(),1);
+        assert_eq!(w.pages.components.len(),1);
     }).unwrap();
 }

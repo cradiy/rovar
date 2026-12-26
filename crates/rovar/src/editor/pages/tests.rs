@@ -66,7 +66,7 @@ fn page_controls_rename_duplicate_reorder_and_confirm_delete(cx: &mut TestAppCon
         .unwrap();
     let row = window
         .update(&mut visual.cx, |this, _, _| {
-            this.pages.row_bounds.borrow()[&active]
+            this.page_panel.row_bounds.borrow()[&active]
         })
         .unwrap();
     assert!(visual.debug_bounds("layers-tab").unwrap().bottom() < row.top());
@@ -77,7 +77,7 @@ fn page_controls_rename_duplicate_reorder_and_confirm_delete(cx: &mut TestAppCon
     click(&mut visual, "page-rename");
     window
         .update(&mut visual.cx, |this, window, cx| {
-            assert_eq!(this.pages.renaming.as_deref(), Some(active.as_str()));
+            assert_eq!(this.page_panel.renaming.as_deref(), Some(active.as_str()));
             this.finish_page_rename(false, window, cx);
             assert_eq!(this.pages.entries.len(), 2);
             let second = this.pages.active.clone();
@@ -86,7 +86,7 @@ fn page_controls_rename_duplicate_reorder_and_confirm_delete(cx: &mut TestAppCon
             this.undo_redo(true, window, cx);
             assert_eq!(this.pages.active, second);
             this.begin_page_rename(&second, window, cx);
-            this.pages
+            this.page_panel
                 .input
                 .update(cx, |input, cx| input.set_value("Details", cx));
             this.finish_page_rename(true, window, cx);
@@ -100,7 +100,7 @@ fn page_controls_rename_duplicate_reorder_and_confirm_delete(cx: &mut TestAppCon
             assert_eq!(this.pages.entries[0].page.id, first);
             this.undo_redo(true, window, cx);
             assert_eq!(this.pages.entries[0].page.id, duplicate);
-            this.pages.delete = Some(duplicate);
+            this.page_panel.delete = Some(duplicate);
         })
         .unwrap();
     draw(&mut visual);
@@ -109,14 +109,14 @@ fn page_controls_rename_duplicate_reorder_and_confirm_delete(cx: &mut TestAppCon
     window
         .update(&mut visual.cx, |this, _, _| {
             assert_eq!(this.pages.entries.len(), 3);
-            this.pages.delete = Some(this.pages.active.clone());
+            this.page_panel.delete = Some(this.pages.active.clone());
         })
         .unwrap();
     click(&mut visual, "confirm-page-delete");
     window
         .update(&mut visual.cx, |this, _, _| {
             assert_eq!(this.pages.entries.len(), 2);
-            assert!(this.pages.delete.is_none());
+            assert!(this.page_panel.delete.is_none());
         })
         .unwrap();
 }

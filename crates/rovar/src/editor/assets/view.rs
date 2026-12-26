@@ -404,8 +404,8 @@ impl Workspace {
             let name = match &self.assets.dialog {
                 Some(Dialog::Delete(entry)) => entry.name.clone(),
                 Some(Dialog::DocumentDelete(id)) => self
+                    .pages
                     .components
-                    .definitions
                     .get(id)
                     .map(|c| c.name.clone())
                     .unwrap_or_default(),

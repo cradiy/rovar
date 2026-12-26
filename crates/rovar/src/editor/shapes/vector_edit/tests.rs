@@ -382,7 +382,7 @@ fn background_blur_override_is_removed_when_component_geometry_becomes_a_path(
             );
             this.create_component(window, cx);
             this.sync_components(window, cx);
-            let component = this.components.definitions.keys().next().unwrap().clone();
+            let component = this.pages.components.keys().next().unwrap().clone();
             this.insert_document_component(&component, false, Some(point(700., 200.)), window, cx);
             let instance = *this.selection_ids().first().unwrap();
             this.hierarchy.effects.get_mut(&instance).unwrap()[0] = Effect::BackgroundBlur {

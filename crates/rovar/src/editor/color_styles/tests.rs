@@ -49,7 +49,7 @@ fn gradient_midpoint_in_style_dialog_stays_in_draft_until_saved(cx: &mut TestApp
             assert!(g.stop(0).unwrap().midpoint > 0.5);
             // Clicking the midpoint must not bubble to the stop-insertion track.
             assert_eq!(g.stops().len(), 2);
-            assert!(w.colors.palette.is_empty());
+            assert!(w.pages.colors.is_empty());
         })
         .unwrap();
     let start = visual.debug_bounds("style-midpoint-0").unwrap().center();
@@ -72,7 +72,7 @@ fn gradient_midpoint_in_style_dialog_stays_in_draft_until_saved(cx: &mut TestApp
     window
         .update(&mut visual.cx, |w, _, _| {
             assert_eq!(
-                w.colors.palette.values().next().unwrap().gradient.as_ref(),
+                w.pages.colors.values().next().unwrap().gradient.as_ref(),
                 Some(&expected)
             );
         })
@@ -129,14 +129,11 @@ fn cross_document_paste_preserves_conflicting_colors_and_undo_removes_import(
             );
             let imported = w.shapes[1].color_style.clone().unwrap();
             assert_ne!(imported, id);
-            assert_eq!(w.colors.palette.len(), 2);
+            assert_eq!(w.pages.colors.len(), 2);
             w.undo_redo(false, window, cx);
             assert_eq!(w.shapes.len(), 1);
-            assert_eq!(w.colors.palette.len(), 1);
-            assert_eq!(
-                w.colors.palette[&id].color,
-                rovar_core::paint::rgb(0xff0000)
-            );
+            assert_eq!(w.pages.colors.len(), 1);
+            assert_eq!(w.pages.colors[&id].color, rovar_core::paint::rgb(0xff0000));
             w.undo_redo(true, window, cx);
             assert_eq!(w.shapes[1].color_style.as_deref(), Some(imported.as_str()));
         })
@@ -176,9 +173,9 @@ fn color_dialog_saves_and_cancel_keeps_existing_style(cx: &mut TestAppContext) {
     assert!(visual.debug_bounds("color-style-dialog").is_none());
     window
         .update(&mut visual.cx, |w, window, cx| {
-            let id = w.colors.palette.keys().next().unwrap().clone();
+            let id = w.pages.colors.keys().next().unwrap().clone();
             assert_eq!(
-                w.colors.palette[&id].color,
+                w.pages.colors[&id].color,
                 rovar_core::paint::rgba(0x12345680)
             );
             w.open_color_dialog(Scope::Document, Some(id), false, window, cx);
@@ -193,7 +190,7 @@ fn color_dialog_saves_and_cancel_keeps_existing_style(cx: &mut TestAppContext) {
     window
         .update(&mut visual.cx, |w, _, _| {
             assert_eq!(
-                w.colors.palette.values().next().unwrap().color,
+                w.pages.colors.values().next().unwrap().color,
                 rovar_core::paint::rgba(0x12345680)
             );
         })
@@ -270,7 +267,7 @@ fn gradient_dialog_selects_stops_and_saves_angle_color_and_position(cx: &mut Tes
     assert!(visual.debug_bounds("color-style-dialog").is_none());
     window
         .update(&mut visual.cx, |w, _, _| {
-            let style = w.colors.palette.values().next().unwrap();
+            let style = w.pages.colors.values().next().unwrap();
             let gradient = style.gradient.as_ref().unwrap();
             assert_eq!(gradient.angle, 135.);
             assert_eq!(gradient.stop(2).unwrap().position, 0.3);
@@ -322,7 +319,7 @@ fn gradient_numbers_scrub_clamp_and_cancel_without_editing_document(cx: &mut Tes
                 assert_eq!(value, expected);
                 assert!(w.gesture.is_none());
                 assert_eq!(w.history.borrow().undo_len(), 0);
-                assert!(w.colors.palette.is_empty());
+                assert!(w.pages.colors.is_empty());
             })
             .unwrap();
     }
@@ -585,7 +582,7 @@ fn style_modes_keep_drafts_and_enter_confirms_field_without_saving(cx: &mut Test
                     .angle,
                 120.
             );
-            assert!(w.colors.palette.is_empty());
+            assert!(w.pages.colors.is_empty());
         })
         .unwrap();
 }

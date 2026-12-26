@@ -132,7 +132,7 @@ fn inspector_component_action_uses_selection_and_supports_undo(cx: &mut TestAppC
     click(&mut visual, "inspector-create-component");
     window
         .update(&mut visual.cx, |this, _, _| {
-            assert_eq!(this.components.definitions.len(), 1);
+            assert_eq!(this.pages.components.len(), 1);
             assert!(this.hierarchy.components[&1].master);
             assert_eq!(this.history.borrow().undo_len(), before + 1);
         })
@@ -142,7 +142,7 @@ fn inspector_component_action_uses_selection_and_supports_undo(cx: &mut TestAppC
     draw(&mut visual);
     window
         .update(&mut visual.cx, |this, _, _| {
-            assert!(this.components.definitions.is_empty());
+            assert!(this.pages.components.is_empty());
             assert!(this.hierarchy.components.is_empty());
         })
         .unwrap();

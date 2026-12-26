@@ -362,8 +362,8 @@ impl Workspace {
         } else if source.is_some() && !target_menu {
             t(action_label(&action)).to_owned()
         } else if let Some(Action::ChangeVariant { target }) = action {
-            self.components
-                .sets
+            self.pages
+                .component_sets
                 .values()
                 .find_map(|set| set.variants.get(&target.to_string()))
                 .cloned()
