@@ -32,9 +32,17 @@ impl TextHistory<TextBuffer> for Buffers {
 impl<A: Clone + PartialEq> Editor<A> {
     /// Open a validated document, returning its stable ID alongside its editor.
     pub fn open_document(document: Document<A>) -> (String, Self) {
+        Self::open_with_views(document, Default::default())
+    }
+
+    pub fn open_with_views(
+        document: Document<A>,
+        views: crate::pages::PageViews,
+    ) -> (String, Self) {
         let mut editor = Self::new(document.first_page().name.clone());
         let id = editor.prepare_document(document);
-        editor.restore_buffers(&editor.pages.active.clone());
+        let active = editor.pages.restore_views(views);
+        editor.restore_buffers(&active);
         (id, editor)
     }
 

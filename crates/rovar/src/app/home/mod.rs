@@ -6,7 +6,7 @@ use uic::components::input::Input;
 mod artwork;
 mod pagination;
 
-const PAGE_SIZE: usize = 6;
+use rovar_core::session::{FilePage, PAGE_SIZE};
 
 impl Studio {
     pub(super) fn home(
@@ -15,22 +15,13 @@ impl Studio {
         cx: &mut Context<Self>,
     ) -> impl IntoElement + use<> {
         // value() includes IME preedit; only committed Change events update the query.
-        let search = self.search_query.as_str();
-        let session = self.session.borrow();
-        let mut files: Vec<_> = session
-            .recent
-            .iter()
-            .filter(|file| {
-                self.source_matches(&file.path, cx)
-                    && (self.all_files || !session.removed_recent.contains(&file.path))
-                    && file.title.to_lowercase().contains(search)
-            })
-            .cloned()
-            .collect();
-        self.home_file_sort().sort(&mut files);
-        let total = files.len();
-        let pages = total.div_ceil(PAGE_SIZE).max(1);
-        let page = self.home_page.min(pages - 1);
+        let FilePage { files, total, page } = self.session.borrow().files(
+            &self.search_query,
+            self.all_files,
+            self.file_sort,
+            self.home_page,
+            |path| self.source_matches(path, cx),
+        );
         if page != self.home_page {
             self.home_page = page;
             self.home_scroll.set_offset(gpui::point(px(0.), px(0.)));
@@ -136,7 +127,7 @@ impl Studio {
                                                                     .color()
                                                                     .opacity(0.0941))
                                                                 .text_color(ACCENT.color())
-                                                                .child(files.len().to_string()),
+                                                                .child(total.to_string()),
                                                         )
                                                     })
                                                     .on_click(cx.listener(move |this, _, _, cx| {
@@ -204,7 +195,7 @@ impl Studio {
                                                 .child(icon(GpuiIcons::LucideFiles, 22.)),
                                         )
                                         .child(div().text_size(px(13.)).child(t(
-                                            if search.is_empty() {
+                                            if self.search_query.is_empty() {
                                                 "home-empty"
                                             } else {
                                                 "home-no-results"
@@ -212,18 +203,11 @@ impl Studio {
                                         ))),
                                 )
                             })
-                            .child(
-                                div().flex().flex_wrap().gap(px(20.)).children(
-                                    files
-                                        .into_iter()
-                                        .skip(page * PAGE_SIZE)
-                                        .take(PAGE_SIZE)
-                                        .enumerate()
-                                        .map(|(index, file)| {
-                                            self.file_card(index, file, card_width, cx)
-                                        }),
-                                ),
-                            ),
+                            .child(div().flex().flex_wrap().gap(px(20.)).children(
+                                files.into_iter().enumerate().map(|(index, file)| {
+                                    self.file_card(index, file, card_width, cx)
+                                }),
+                            )),
                     ),
             );
         div()

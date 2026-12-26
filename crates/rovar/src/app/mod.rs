@@ -46,34 +46,13 @@ use gpui::{
     prelude::*, px,
 };
 use gpui_icons::GpuiIcons;
-use serde::{Deserialize, Serialize};
+use rovar_core::session::{Recent, Session};
 use std::{cell::RefCell, path::PathBuf, rc::Rc};
 use uic::components::{
     dropdown::DropdownState,
     input::{InputEvent, TextInput},
 };
 use web_time::Duration;
-
-#[derive(Clone, Serialize, Deserialize)]
-struct Recent {
-    path: PathBuf,
-    title: String,
-    created: u64,
-    modified: u64,
-    #[serde(default)]
-    views: crate::editor::PageViews,
-    preview: Option<String>,
-}
-
-#[derive(Default, Serialize, Deserialize)]
-struct Session {
-    recent: Vec<Recent>,
-    #[serde(skip)]
-    removed_recent: std::collections::BTreeSet<PathBuf>,
-    open: Vec<PathBuf>,
-    #[serde(skip)]
-    windows: std::collections::BTreeMap<u64, Vec<PathBuf>>,
-}
 
 pub(crate) struct Tab {
     token: usize,
@@ -169,7 +148,8 @@ impl Studio {
         });
         let session_path = directory.join("session.json");
         let (mut session, error) = match rovar_storage::fs::read(&session_path) {
-            Ok(bytes) => match serde_json::from_slice::<Session>(&bytes) {
+            Ok(bytes) => match Session::decode(&bytes, |path| files::is_internal(&directory, path))
+            {
                 Ok(session) => (session, None),
                 Err(error) => (Session::default(), Some(error.to_string())),
             },
@@ -179,16 +159,10 @@ impl Studio {
             Err(error) => (Session::default(), Some(error.to_string())),
         };
         session.removed_recent = records::removed_recent(&directory);
-        session
-            .recent
-            .retain(|file| files::is_internal(&directory, &file.path));
-        session
-            .open
-            .retain(|path| files::is_internal(&directory, path));
         let search = cx.new(|cx| TextInput::new(cx).placeholder(t("home-search")));
         let search_subscription = cx.subscribe(&search, |this, _, event: &InputEvent, cx| {
             if let InputEvent::Change(value) = event {
-                this.search_query = value.to_lowercase();
+                this.search_query = value.to_string();
                 this.set_home_page(0, cx);
             }
         });
@@ -217,30 +191,12 @@ impl Studio {
                 .await;
             let _ = this.update_in(cx, |this, _, cx| {
                 let mut changed = false;
-                for mut file in files {
-                    if !rovar_storage::exists(&file.path) {
-                        continue;
-                    }
-                    let known = {
-                        let mut session = this.session.borrow_mut();
-                        if let Some(item) = session
-                            .recent
-                            .iter_mut()
-                            .find(|item| item.path == file.path)
-                        {
-                            if item.preview != file.preview {
-                                item.preview = file.preview.clone();
-                                changed = true;
-                            }
-                            true
-                        } else {
-                            false
-                        }
-                    };
-                    if !known {
-                        file.title = t("recovered-document").into();
-                        this.remember(file);
-                        changed = true;
+                for file in files {
+                    if rovar_storage::exists(&file.path) {
+                        changed |= this
+                            .session
+                            .borrow_mut()
+                            .recover(file, || t("recovered-document").into());
                     }
                 }
                 if changed {
@@ -264,27 +220,25 @@ impl Studio {
             }
         });
         let mut tabs = Vec::new();
-        for path in &session.open {
-            if let Some(file) = session.recent.iter().find(|file| &file.path == path) {
-                tabs.push(Tab {
-                    token: tabs.len() + 1,
-                    document_id: String::new(),
-                    file: file.clone(),
-                    editor: None,
-                    last_saved: Vec::new(),
-                    saved_revision: None,
-                    needs_upgrade: false,
-                    loading: false,
-                    checking_remote: false,
-                    remote_baseline: None,
-                    saving: false,
-                    close_after_save: false,
-                    exporting: false,
-                    save_requested: false,
-                    error: None,
-                    _subscription: None,
-                });
-            }
+        for file in session.open_files() {
+            tabs.push(Tab {
+                token: tabs.len() + 1,
+                document_id: String::new(),
+                file: file.clone(),
+                editor: None,
+                last_saved: Vec::new(),
+                saved_revision: None,
+                needs_upgrade: false,
+                loading: false,
+                checking_remote: false,
+                remote_baseline: None,
+                saving: false,
+                close_after_save: false,
+                exporting: false,
+                save_requested: false,
+                error: None,
+                _subscription: None,
+            });
         }
         let next_token = tabs.len() + 1;
         let focus = cx.focus_handle();

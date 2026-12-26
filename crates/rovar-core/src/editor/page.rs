@@ -26,6 +26,10 @@ impl<A: Clone, T> Editor<A, T> {
         id
     }
 
+    pub fn page_views(&self) -> crate::pages::PageViews {
+        self.pages.views(self.view.state())
+    }
+
     pub fn page_state(&self, page: Page<A>) -> SavedPage<A> {
         SavedPage {
             page,

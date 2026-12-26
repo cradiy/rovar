@@ -26,6 +26,7 @@ pub mod presentation;
 pub mod property;
 pub mod scene_index;
 pub mod selection;
+pub mod session;
 pub mod shape;
 pub mod snapping;
 pub mod text;

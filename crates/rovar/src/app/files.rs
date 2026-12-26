@@ -35,9 +35,7 @@ impl Studio {
     }
 
     pub(super) fn remember(&mut self, file: Recent) {
-        let mut session = self.session.borrow_mut();
-        session.recent.retain(|item| item.path != file.path);
-        session.recent.insert(0, file);
+        self.session.borrow_mut().remember(file);
     }
 
     pub(super) fn persist_session(&mut self) {
@@ -49,10 +47,7 @@ impl Studio {
         {
             paths.push(tab.file.path.clone());
         }
-        session.windows.insert(self.window_id, paths);
-        session.open = session.windows.values().flatten().cloned().collect();
-        let mut unique = std::collections::BTreeSet::new();
-        session.open.retain(|path| unique.insert(path.clone()));
+        session.set_window_paths(self.window_id, paths);
         let result = (|| -> anyhow::Result<()> {
             rovar_storage::fs::create_dir_all(&self.directory)?;
             let mut temp = rovar_storage::tempfile::NamedTempFile::new_in(&self.directory)?;

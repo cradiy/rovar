@@ -84,9 +84,6 @@ impl Workspace {
         self.park_page(cx);
         self.activate_page(id, window, cx);
     }
-    pub(crate) fn page_views(&self) -> PageViews {
-        self.pages.views(self.view_state())
-    }
     pub(crate) fn restore_page_views(
         &mut self,
         views: PageViews,
