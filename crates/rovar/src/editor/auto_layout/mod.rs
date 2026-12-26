@@ -274,7 +274,7 @@ impl Workspace {
         }
         let selected = self.layout_target();
         let before = selected.and_then(|id| self.world_rect(id));
-        let (page, _) = self.snapshot_page(cx);
+        let page = self.snapshot_page(cx);
         self.boards = page.boards;
         self.shapes = page.shapes;
         for text in page.texts {

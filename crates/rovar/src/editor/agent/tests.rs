@@ -74,14 +74,14 @@ fn imports_are_revision_guarded_atomic_and_owned_by_the_document(cx: &mut TestAp
             "properties":{"rect":{"x":0,"y":0,"width":10,"height":10}}}]));
         execute(this, &edit, window, cx).unwrap();
         assert_eq!(this.agent_request(&stale, Some(&prepared), true, window, cx).err().unwrap().code, "REVISION_CONFLICT");
-        let before = this.snapshot_page(cx).0;
+        let before = this.snapshot_page(cx);
         let revision = this.document_revision();
         let mut invalid_ops = operations.clone();
         invalid_ops.as_array_mut().unwrap().push(json!({"op":"set_interaction","id":"$image_data",
             "trigger":"click","action":{"type":"navigate","target":"$image_file"}}));
         let invalid = apply(this, invalid_ops);
         assert_eq!(execute(this, &invalid, window, cx).unwrap_err().operation, Some(6));
-        assert!(this.snapshot_page(cx).0 == before);
+        assert!(this.snapshot_page(cx) == before);
         assert_eq!(this.document_revision(), revision);
 
         let valid = apply(this, operations);
@@ -95,7 +95,7 @@ fn imports_are_revision_guarded_atomic_and_owned_by_the_document(cx: &mut TestAp
         // Acknowledged retries do not reload now-missing files or add undo entries.
         assert_eq!(execute(this, &valid, window, cx).unwrap(), result);
         this.undo_redo(false, window, cx);
-        assert!(this.snapshot_page(cx).0 == before);
+        assert!(this.snapshot_page(cx) == before);
         this.undo_redo(true, window, cx);
         let (document, assets) = this.snapshot_document(valid.document_id.as_deref().unwrap(), cx).unwrap();
         let destination = directory.path().join("imported.rovar");
@@ -105,7 +105,7 @@ fn imports_are_revision_guarded_atomic_and_owned_by_the_document(cx: &mut TestAp
         for shape in &loaded.pages[0].shapes {
             if let Some(asset) = &shape.asset { asset.ensure_decoded().unwrap(); }
         }
-        let original = this.snapshot_page(cx).0;
+        let original = this.snapshot_page(cx);
         let image_uid = result["created"]["$image_data"].as_str().unwrap();
         let svg_uid = result["created"]["$svg_data"].as_str().unwrap();
         let image_id = model::lookup(&original, image_uid, &BTreeMap::new()).unwrap();
@@ -117,7 +117,7 @@ fn imports_are_revision_guarded_atomic_and_owned_by_the_document(cx: &mut TestAp
             {"op":"update","id":svg_uid,"properties":{"rect":{"x":400,"y":500,"width":160,"height":120}}}
         ]));
         execute(this, &update, window, cx).unwrap();
-        let edited = this.snapshot_page(cx).0;
+        let edited = this.snapshot_page(cx);
         let image = edited.shapes.iter().find(|s| s.id == image_id).unwrap();
         let old_image = original.shapes.iter().find(|s| s.id == image_id).unwrap();
         assert_eq!(image.uid, old_image.uid);
@@ -131,23 +131,23 @@ fn imports_are_revision_guarded_atomic_and_owned_by_the_document(cx: &mut TestAp
         let bounds = crate::scene::components::bounds(&edited, svg_id).unwrap();
         assert_eq!((bounds.x,bounds.y,bounds.width,bounds.height), (400.,500.,160.,120.));
         this.undo_redo(false, window, cx);
-        assert!(this.snapshot_page(cx).0 == original);
+        assert!(this.snapshot_page(cx) == original);
         this.undo_redo(true, window, cx);
         this.shapes.iter_mut().find(|s| s.id == path_id).unwrap().layer.locked = true;
-        let locked_before = this.snapshot_page(cx).0;
+        let locked_before = this.snapshot_page(cx);
         let blocked = apply(this, json!([
             {"op":"update","id":image_uid,"properties":{"name":"Should roll back"}},
             {"op":"update","id":svg_uid,"properties":{"rect":{"x":0,"y":0,"width":80,"height":60}}}
         ]));
         assert_eq!(execute(this, &blocked, window, cx).unwrap_err().code, "LOCKED");
-        assert!(this.snapshot_page(cx).0 == locked_before);
+        assert!(this.snapshot_page(cx) == locked_before);
         this.shapes.iter_mut().find(|s| s.id == path_id).unwrap().layer.locked = false;
         let delete = apply(this, json!([{"op":"delete","id":image_uid},{"op":"delete","id":svg_uid}]));
         execute(this, &delete, window, cx).unwrap();
         assert!(!this.shapes.iter().any(|s| s.id == image_id || s.id == path_id));
         assert!(!this.hierarchy.interactions.contains_key(&image_id));
         this.undo_redo(false, window, cx);
-        assert!(this.snapshot_page(cx).0 == edited);
+        assert!(this.snapshot_page(cx) == edited);
         let mut bytes = std::io::Cursor::new(Vec::new());
         image::RgbaImage::from_pixel(8, 6, image::Rgba([240, 20, 40, 255]))
             .write_to(&mut bytes, image::ImageFormat::Png).unwrap();
@@ -157,7 +157,7 @@ fn imports_are_revision_guarded_atomic_and_owned_by_the_document(cx: &mut TestAp
         let replaced = execute(this, &replace, window, cx).unwrap();
         assert_eq!(replaced["nodes"].as_array().unwrap().len(), 1);
         assert_eq!(replaced["nodes"][0]["id"], image_uid);
-        let current = this.snapshot_page(cx).0;
+        let current = this.snapshot_page(cx);
         let old = edited.shapes.iter().find(|s| s.id == image_id).unwrap();
         let new = current.shapes.iter().find(|s| s.id == image_id).unwrap();
         assert!(old.layer == new.layer && old.rect == new.rect && old.name == new.name);
@@ -171,11 +171,11 @@ fn imports_are_revision_guarded_atomic_and_owned_by_the_document(cx: &mut TestAp
             {"op":"replace_source","id":image_uid,"source":{"type":"svg","source":{"type":"data","svg":svg}}}
         ]));
         assert_eq!(execute(this, &wrong, window, cx).unwrap_err().operation, Some(1));
-        assert!(this.snapshot_page(cx).0 == current);
+        assert!(this.snapshot_page(cx) == current);
         this.undo_redo(false, window, cx);
-        assert!(this.snapshot_page(cx).0 == edited);
+        assert!(this.snapshot_page(cx) == edited);
         this.undo_redo(true, window, cx);
-        assert!(this.snapshot_page(cx).0 == current);
+        assert!(this.snapshot_page(cx) == current);
     }).unwrap();
 }
 
@@ -204,7 +204,7 @@ fn interactions_resolve_targets_preserve_other_triggers_and_undo_atomically(
         assert_eq!(node["interactions"]["hover"]["action"]["target"], result["created"]["$frame"]);
         assert_eq!(node["interactions"]["hover"]["transition"], json!({"type":"wipe","direction":"left","duration_ms":200}));
         assert_eq!(node["interactions"]["click"]["transition"], json!({"type":"effect","effect":"pixelate","direction":"right","duration_ms":375,"easing":"ease_in"}));
-        let original = this.snapshot_page(cx).0;
+        let original = this.snapshot_page(cx);
         let revision = this.document_revision();
         let undo_len = this.history.borrow().undo_len();
         let invalid = apply(this, json!([
@@ -212,7 +212,7 @@ fn interactions_resolve_targets_preserve_other_triggers_and_undo_atomically(
             {"op":"set_interaction","id":uid,"trigger":"hover","action":{"type":"navigate","target":uid}}
         ]));
         assert_eq!(execute(this, &invalid, window, cx).unwrap_err().operation, Some(1));
-        assert!(this.snapshot_page(cx).0 == original);
+        assert!(this.snapshot_page(cx) == original);
         assert_eq!(this.document_revision(), revision);
         assert_eq!(this.history.borrow().undo_len(), undo_len);
         let clear = apply(this, json!([{"op":"set_interaction","id":uid,"trigger":"click","action":{"type":"none"}}]));
@@ -227,7 +227,7 @@ fn interactions_resolve_targets_preserve_other_triggers_and_undo_atomically(
             easing: Default::default(),
         });
         this.undo_redo(false, window, cx);
-        assert!(this.snapshot_page(cx).0 == original);
+        assert!(this.snapshot_page(cx) == original);
 
         let property = apply(this, json!([{"op":"set_interaction","id":uid,"trigger":"click",
             "action":{"type":"set_property","target":uid,"property":{"property":"visible","value":false}}}]));
@@ -235,13 +235,13 @@ fn interactions_resolve_targets_preserve_other_triggers_and_undo_atomically(
         let node = changed["nodes"].as_array().unwrap().iter().find(|n| n["id"] == uid).unwrap();
         assert_eq!(node["interactions"]["click"]["action"]["target"], uid);
         assert!(!this.shapes[0].layer.hidden);
-        let before = this.snapshot_page(cx).0;
+        let before = this.snapshot_page(cx);
         let unsupported = apply(this, json!([
             {"op":"set_interaction","id":uid,"trigger":"click","action":{"type":"set_property","target":uid,"property":{"property":"opacity","value":0.5}}},
             {"op":"set_interaction","id":uid,"trigger":"hover","action":{"type":"set_property","target":uid,"property":{"property":"content","value":"Wrong target"}}}
         ]));
         assert_eq!(execute(this, &unsupported, window, cx).unwrap_err().operation, Some(1));
-        assert!(this.snapshot_page(cx).0 == before);
+        assert!(this.snapshot_page(cx) == before);
 
         // Media nodes allow basic edits while unsupported playback commands remain rejected.
         this.shapes[0].kind = ShapeKind::Audio;
@@ -254,11 +254,11 @@ fn interactions_resolve_targets_preserve_other_triggers_and_undo_atomically(
         let media = apply(this, json!([{"op":"set_interaction","id":uid,"trigger":"click",
             "action":{"type":"media","target":uid,"command":{"type":"toggle"}}}]));
         execute(this, &media, window, cx).unwrap();
-        let before = this.snapshot_page(cx).0;
+        let before = this.snapshot_page(cx);
         let rate = apply(this, json!([{"op":"set_interaction","id":uid,"trigger":"click",
             "action":{"type":"media","target":uid,"command":{"type":"rate","percent":150}}}]));
         assert!(execute(this, &rate, window, cx).is_err());
-        assert!(this.snapshot_page(cx).0 == before);
+        assert!(this.snapshot_page(cx) == before);
         let geometry = apply(this, json!([{"op":"update","id":uid,"properties":{"opacity":0.5}}]));
         execute(this, &geometry, window, cx).unwrap();
         assert_eq!(this.shapes[0].layer.opacity, 0.5);
@@ -283,11 +283,11 @@ fn interactions_resolve_targets_preserve_other_triggers_and_undo_atomically(
         let change = apply(this, json!([{"op":"set_interaction","id":uid,"trigger":"hover",
             "action":{"type":"change_variant","target":variant},"hover_exit":{"type":"restore"}}]));
         execute(this, &change, window, cx).unwrap();
-        let before = this.snapshot_page(cx).0;
+        let before = this.snapshot_page(cx);
         let invalid = apply(this, json!([{"op":"set_interaction","id":uid,"trigger":"hover",
             "action":{"type":"change_variant","target":uuid::Uuid::new_v4()}}]));
         assert!(execute(this, &invalid, window, cx).is_err());
-        assert!(this.snapshot_page(cx).0 == before);
+        assert!(this.snapshot_page(cx) == before);
     }).unwrap();
 }
 
@@ -300,10 +300,10 @@ fn batches_rollback_retry_and_share_the_editors_undo_history(cx: &mut TestAppCon
         let shape=json!({"op":"create","ref":"$shape","type":"rectangle","parent":"$frame",
             "properties":{"rect":{"x":120,"y":220,"width":60,"height":40},"fill":"#FF0000FF"}});
         let bad=apply(this,json!([frame,shape,{"op":"update","id":"$shape","properties":{"radius":-1}}]));
-        let original=this.snapshot_page(cx).0;
+        let original=this.snapshot_page(cx);
         let revision=this.document_revision();
         assert_eq!(execute(this,&bad,window,cx).unwrap_err().operation,Some(2));
-        assert!(this.snapshot_page(cx).0==original);
+        assert!(this.snapshot_page(cx)==original);
         assert_eq!(this.document_revision(),revision);
         assert!(!this.history.borrow().can_undo());
 
@@ -374,14 +374,14 @@ fn removing_group_layout_and_setting_rect_transforms_children(cx: &mut TestAppCo
                 "rect":{"x":0,"y":0,"width":100,"height":40}}}
         ]));
         let created = execute(this, &create, window, cx).unwrap();
-        let before = this.snapshot_page(cx).0;
+        let before = this.snapshot_page(cx);
         let update = apply(this, json!([{"op":"update","id":created["created"]["$group"],
             "properties":{"remove_layout":true,"rect":{"x":300,"y":400,"width":250,"height":80}}}]));
         execute(this, &update, window, cx).unwrap();
         assert!(this.hierarchy.layouts.is_empty());
         assert_eq!(this.shapes[0].rect, Rect { x: 300., y: 400., width: 250., height: 80. });
         this.undo_redo(false, window, cx);
-        assert!(this.snapshot_page(cx).0 == before);
+        assert!(this.snapshot_page(cx) == before);
     }).unwrap();
 }
 
@@ -400,7 +400,7 @@ fn layout_edits_protect_locked_descendants_and_preserve_text(cx: &mut TestAppCon
         let result=execute(this,&create,window,cx).unwrap();
         assert_eq!(this.texts[0].rect.x,110.);
         assert_eq!(this.texts[0].rect.y,210.);
-        assert_eq!(this.snapshot_page(cx).0.texts[0].content,"登录");
+        assert_eq!(this.snapshot_page(cx).texts[0].content,"登录");
         let read=request(this,"nodes.get",json!({"page_id":this.pages.active,
             "revision":result["revision"]}));
         let nodes=execute(this,&read,window,cx).unwrap();
@@ -418,14 +418,14 @@ fn layout_edits_protect_locked_descendants_and_preserve_text(cx: &mut TestAppCon
         assert!(pixels.pixels().any(|pixel| pixel.0[3]>100),"Capture must include text glyphs");
         this.texts[0].layer.locked=true;
         this.history.borrow_mut().mark_changed();
-        let before=this.snapshot_page(cx).0;
+        let before=this.snapshot_page(cx);
         let revision=this.document_revision();
         let mut moved_layout=layout.clone();
         moved_layout["padding"]=json!([30,30,30,30]);
         let update=apply(this,json!([{"op":"update","id":result["created"]["$group"],
             "properties":{"layout":moved_layout}}]));
         assert_eq!(execute(this,&update,window,cx).unwrap_err().code,"LOCKED");
-        assert!(this.snapshot_page(cx).0==before);
+        assert!(this.snapshot_page(cx)==before);
         assert_eq!(this.document_revision(),revision);
         let delete=apply(this,json!([{"op":"delete","id":result["created"]["$group"]}]));
         assert_eq!(execute(this,&delete,window,cx).unwrap_err().code,"LOCKED");
@@ -448,7 +448,7 @@ fn selection_and_framing_preserve_document_and_reject_invalid_targets(cx: &mut T
                 "rect":{"x":-5000,"y":-5000,"width":100,"height":100},"hidden":true}}
         ]));
         let created = execute(this, &create, window, cx).unwrap();
-        let before = this.snapshot_page(cx).0;
+        let before = this.snapshot_page(cx);
         let revision = this.document_revision();
         let undo = this.history.borrow().undo_len();
         let params = json!({"page_id":this.pages.active,"revision":revision.to_string(),"ids":[created["created"]["$a"]]});
@@ -493,7 +493,7 @@ fn selection_and_framing_preserve_document_and_reject_invalid_targets(cx: &mut T
         execute(this, &clear, window, cx).unwrap();
         assert!(this.selection_ids().is_empty());
         assert_eq!(this.view, fitted_view);
-        assert!(this.snapshot_page(cx).0 == before);
+        assert!(this.snapshot_page(cx) == before);
         assert_eq!(this.document_revision(), revision);
         assert_eq!(this.history.borrow().undo_len(), undo);
     }).unwrap();

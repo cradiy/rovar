@@ -21,7 +21,7 @@ fn color_style_bindings_target_layers_and_unicode_ranges_and_delete_without_repa
         let result=execute(w,&setup,window,cx).unwrap();
         let style=result["created_color_styles"]["$accent"].clone();
         let ids=&result["created"];
-        let page=w.snapshot_page(cx).0;
+        let page=w.snapshot_page(cx);
         assert_eq!(page.shapes[0].color,rovar_core::paint::rgb(0xffffff));
         assert_eq!(page.shapes[0].fill_layers[0].color_style.as_deref(),style.as_str());
         assert_eq!(page.texts[0].styles.at(1).color_style.as_deref(),style.as_str());
@@ -31,7 +31,7 @@ fn color_style_bindings_target_layers_and_unicode_ranges_and_delete_without_repa
         let gradient=json!({"type":"gradient","angle":40,"stops":[{"position":0,"color":"#FF0000"},{"position":1,"color":"#0000FF80"}]});
         let update=apply(w,json!([{"op":"update_color_style","id":style,"paint":gradient}]));
         execute(w,&update,window,cx).unwrap();
-        let changed=w.snapshot_page(cx).0;
+        let changed=w.snapshot_page(cx);
         assert_eq!(changed.shapes[0].fill_layers[0].fill_mode,FillMode::Linear);
         assert_eq!(changed.shapes[0].fill_layers[0].opacity,0.4);
         assert!(changed.shapes[0].fill_layers[0].hidden);
@@ -44,18 +44,18 @@ fn color_style_bindings_target_layers_and_unicode_ranges_and_delete_without_repa
         assert_eq!(execute(w,&noop,window,cx).unwrap()["changed"],false);
         let detach=apply(w,json!([{"op":"bind_color_style","id":ids["$t"],"target":{"type":"text","start":1,"end":3},"style":null}]));
         execute(w,&detach,window,cx).unwrap();
-        let detached=w.snapshot_page(cx).0;
+        let detached=w.snapshot_page(cx);
         assert!(detached.texts[0].styles.at(1).color_style.is_none());
         assert!(detached.texts[0].styles.at(1).gradient==changed.texts[0].styles.at(1).gradient);
         let delete=apply(w,json!([{"op":"delete_color_style","id":style}]));
         execute(w,&delete,window,cx).unwrap();
         assert!(w.colors.palette.is_empty());
-        let deleted=w.snapshot_page(cx).0;
+        let deleted=w.snapshot_page(cx);
         assert!(deleted.shapes[0].fill_layers[0].color_style.is_none());
         assert!(deleted.shapes[0].fill_layers[0].gradient==changed.shapes[0].fill_layers[0].gradient);
         w.undo_redo(false,window,cx);
         assert!(w.colors.palette.contains_key(style.as_str().unwrap()));
-        assert!(w.snapshot_page(cx).0==detached);
+        assert!(w.snapshot_page(cx)==detached);
         let (bytes,sources)=w.snapshot_document(setup.document_id.as_ref().unwrap(),cx).unwrap();
         let directory=tempfile::tempdir().unwrap();
         let path=directory.path().join("styled.rovar");
@@ -79,7 +79,7 @@ fn palette_only_changes_are_undoable_and_failed_batches_leave_no_style(cx: &mut 
         assert!(w.colors.palette.is_empty());
         w.undo_redo(true,window,cx);
         assert_eq!(w.colors.palette.len(),1);
-        let before=w.snapshot_page(cx).0;
+        let before=w.snapshot_page(cx);
         let palette=w.colors.palette.clone();
         let revision=w.document_revision();
         let invalid=apply(w,json!([
@@ -88,7 +88,7 @@ fn palette_only_changes_are_undoable_and_failed_batches_leave_no_style(cx: &mut 
             {"op":"bind_color_style","id":"$rect","target":{"type":"fill","index":10},"style":"$style"}
         ]));
         assert_eq!(execute(w,&invalid,window,cx).unwrap_err().operation,Some(2));
-        assert!(w.snapshot_page(cx).0==before);
+        assert!(w.snapshot_page(cx)==before);
         assert_eq!(w.colors.palette,palette);
         assert_eq!(w.document_revision(),revision);
     }).unwrap();
@@ -116,11 +116,11 @@ fn shared_styles_refresh_component_baselines_and_preserve_overrides_across_pages
         let page_id=other.id.clone();
         other.shapes.iter_mut().find(|s|s.id==id).unwrap().layer.locked=true;
         w.pages.entries.push(crate::editor::pages::PageState::new(other));
-        let before=w.snapshot_page(cx).0;
+        let before=w.snapshot_page(cx);
         let palette=w.colors.palette.clone();
         let update=apply(w,json!([{"op":"update_color_style","id":style,"paint":solid("#00FF00")} ]));
         assert_eq!(execute(w,&update,window,cx).unwrap_err().code,"LOCKED");
-        assert!(w.snapshot_page(cx).0==before);
+        assert!(w.snapshot_page(cx)==before);
         assert_eq!(w.colors.palette,palette);
         w.pages.entries.iter_mut().find(|s|s.page.id==page_id).unwrap().page.shapes.iter_mut().find(|s|s.id==id).unwrap().layer.locked=false;
         let before_pages=w.agent_pages(cx);

@@ -219,7 +219,7 @@ fn wheel_and_scrollbar_drag_move_rendered_content_without_changing_the_document(
             let item = shape(w, root, rect(20., 100., 30., 30.));
             shape(w, root, rect(400., 500., 30., 30.));
             w.set_prototype_behavior(root, ScrollAxis::Both, false, false, window, cx);
-            let saved = w.snapshot_page(cx).0;
+            let saved = w.snapshot_page(cx);
             w.start_presentation(window, cx);
             (root, item, saved)
         })
@@ -269,7 +269,7 @@ fn wheel_and_scrollbar_drag_move_rendered_content_without_changing_the_document(
                 (p.presentation.scroll.offsets[&root].y - (40. + 20. / zoom * bar.scale)).abs()
                     < 0.01
             );
-            assert!(w.snapshot_page(cx).0 == saved);
+            assert!(w.snapshot_page(cx) == saved);
         })
         .unwrap();
     click(&mut visual, "playback-restart");
@@ -287,7 +287,7 @@ fn wheel_and_scrollbar_drag_move_rendered_content_without_changing_the_document(
                     .offsets[&root],
                 point(0., 0.)
             );
-            assert!(w.snapshot_page(cx).0 == saved);
+            assert!(w.snapshot_page(cx) == saved);
         })
         .unwrap();
 }

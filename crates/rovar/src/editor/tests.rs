@@ -66,7 +66,7 @@ fn profile_canvas_document(cx: &mut TestAppContext) {
             w.sync_components(window, cx);
             w.reflow_layout(cx);
             let started = std::time::Instant::now();
-            let (page, _) = w.snapshot_page(cx);
+            let page = w.snapshot_page(cx);
             let snapshot = started.elapsed();
             let started = std::time::Instant::now();
             let duplicate = page.clone();

@@ -23,7 +23,7 @@ fn duplicate_and_reparent_preserve_geometry_links_identity_and_atomic_undo(
         let result=execute(w,&request,window,cx).unwrap();
         // Existing vector kinds can be copied even when creation uses Bezier paths.
         w.shapes.iter_mut().find(|s|s.kind==ShapeKind::Ellipse).unwrap().kind=ShapeKind::Star;
-        let before=w.snapshot_page(cx).0;
+        let before=w.snapshot_page(cx);
         let ids=&result["created"];
         let copy=apply(w,json!([
             {"op":"duplicate","id":ids["$group"],"ref":"$copy","offset":{"x":25,"y":15}},
@@ -31,7 +31,7 @@ fn duplicate_and_reparent_preserve_geometry_links_identity_and_atomic_undo(
         ]));
         let result=execute(w,&copy,window,cx).unwrap();
         assert_eq!(execute(w,&copy,window,cx).unwrap(),result);
-        let page=w.snapshot_page(cx).0;
+        let page=w.snapshot_page(cx);
         let root=model::lookup(&page,result["created"]["$copy"].as_str().unwrap(),&BTreeMap::new()).unwrap();
         let copied=components::subtree(&page,root);
         assert_eq!(copied.len(),3);
@@ -54,11 +54,11 @@ fn duplicate_and_reparent_preserve_geometry_links_identity_and_atomic_undo(
             {"op":"reparent","id":ids["$group"],"parent":ids["$b"]}
         ]));
         assert_eq!(execute(w,&invalid,window,cx).unwrap_err().operation,Some(1));
-        assert!(w.snapshot_page(cx).0==page);
+        assert!(w.snapshot_page(cx)==page);
         w.undo_redo(false,window,cx);
-        assert!(w.snapshot_page(cx).0==before);
+        assert!(w.snapshot_page(cx)==before);
         w.undo_redo(true,window,cx);
-        assert!(w.snapshot_page(cx).0==page);
+        assert!(w.snapshot_page(cx)==page);
     }).unwrap();
 }
 
@@ -78,7 +78,7 @@ fn paths_masks_and_booleans_are_editable_but_invalid_structures_roll_back(cx: &m
         ]));
         let result=execute(w,&setup,window,cx).unwrap();
         let ids=&result["created"];
-        let before=w.snapshot_page(cx).0;
+        let before=w.snapshot_page(cx);
         assert!(result["nodes"].as_array().unwrap().iter().any(|n|n["mask_source_id"]==ids["$path"]));
         let mut changed=path.clone();
         changed["nodes"][0]["outgoing"]=json!({"x":0.7,"y":-0.3});
@@ -88,16 +88,16 @@ fn paths_masks_and_booleans_are_editable_but_invalid_structures_roll_back(cx: &m
             {"op":"set_boolean","id":ids["$group"],"operation":"subtract"}
         ]));
         execute(w,&edit,window,cx).unwrap();
-        let after=w.snapshot_page(cx).0;
+        let after=w.snapshot_page(cx);
         let group=model::lookup(&after,ids["$group"].as_str().unwrap(),&BTreeMap::new()).unwrap();
         assert!(crate::scene::boolean::Cache::default().get(&after.hierarchy,&after.shapes,group).is_some());
         let mut open=changed;
         open["closed"]=json!(false);
         let invalid=apply(w,json!([{"op":"update","id":ids["$path"],"properties":{"path":open}}]));
         assert!(execute(w,&invalid,window,cx).is_err());
-        assert!(w.snapshot_page(cx).0==after);
+        assert!(w.snapshot_page(cx)==after);
         w.undo_redo(false,window,cx);
-        assert!(w.snapshot_page(cx).0==before);
+        assert!(w.snapshot_page(cx)==before);
         w.undo_redo(true,window,cx);
         let locked=w.shapes[0].id;
         w.shapes[0].layer.locked=true;
@@ -120,7 +120,7 @@ fn component_edits_sync_other_pages_and_undo_with_overrides_and_bindings(cx: &mu
         let result=execute(w,&setup,window,cx).unwrap();
         let ids=&result["created"];
         assert_eq!(w.hierarchy.components.values().filter(|b|b.master).count(),1);
-        let page=w.snapshot_page(cx).0;
+        let page=w.snapshot_page(cx);
         let instance=model::lookup(&page,ids["$instance"].as_str().unwrap(),&BTreeMap::new()).unwrap();
         let component=result["created_components"]["$component"].as_str().unwrap().to_string();
         let mut second=crate::document::Page::empty("Instances".into());
@@ -129,11 +129,11 @@ fn component_edits_sync_other_pages_and_undo_with_overrides_and_bindings(cx: &mu
         w.pages.entries.push(crate::editor::pages::PageState::new(second.clone()));
         let override_request=apply(w,json!([{"op":"update","id":ids["$instance"],"properties":{"fill":"#FF0000FF"}}]));
         execute(w,&override_request,window,cx).unwrap();
-        let before=w.snapshot_page(cx).0;
+        let before=w.snapshot_page(cx);
         let request=apply(w,json!([{"op":"update","id":ids["$master"],"properties":{"fill":"#00FF00FF","radius":12}}]));
         let result=execute(w,&request,window,cx).unwrap();
         assert!(result["changed_pages"].as_array().unwrap().contains(&json!(second_id)));
-        let page=w.snapshot_page(cx).0;
+        let page=w.snapshot_page(cx);
         let local=page.shapes.iter().find(|s|s.id==instance).unwrap();
         assert_eq!(local.color,rovar_core::paint::rgb(0xff0000));
         assert_eq!(local.radius,12.);
@@ -142,29 +142,29 @@ fn component_edits_sync_other_pages_and_undo_with_overrides_and_bindings(cx: &mu
         assert_eq!(remote_shape.color,rovar_core::paint::rgb(0x00ff00));
         assert_eq!(remote_shape.radius,12.);
         w.undo_redo(false,window,cx);
-        assert!(w.snapshot_page(cx).0==before);
+        assert!(w.snapshot_page(cx)==before);
         assert!(w.pages.entries.iter().find(|s|s.page.id==second_id).unwrap().page==second);
         w.undo_redo(true,window,cx);
         let second_state=w.pages.entries.iter_mut().find(|s|s.page.id==second_id).unwrap();
         second_state.page.shapes.iter_mut().find(|s|s.id==other).unwrap().layer.locked=true;
-        let protected=w.snapshot_page(cx).0;
+        let protected=w.snapshot_page(cx);
         let locked=apply(w,json!([{"op":"update","id":ids["$master"],"properties":{"fill":"#0000FFFF"}}]));
         assert_eq!(execute(w,&locked,window,cx).unwrap_err().code,"LOCKED");
-        assert!(w.snapshot_page(cx).0==protected);
+        assert!(w.snapshot_page(cx)==protected);
         w.pages.entries.iter_mut().find(|s|s.page.id==second_id).unwrap().page.shapes.iter_mut().find(|s|s.id==other).unwrap().layer.locked=false;
         let detach=apply(w,json!([{"op":"detach_component","id":ids["$instance"]}]));
         execute(w,&detach,window,cx).unwrap();
         assert!(!w.hierarchy.components.contains_key(&instance));
         assert_eq!(w.shapes.iter().find(|s|s.id==instance).unwrap().color,rovar_core::paint::rgb(0xff0000));
         let revision=w.document_revision();
-        let before=w.snapshot_page(cx).0;
+        let before=w.snapshot_page(cx);
         let invalid=apply(w,json!([
             {"op":"create_component","id":ids["$instance"],"ref":"$bad","name":"New"},
             {"op":"reparent","id":ids["$master"],"parent":ids["$instance"]}
         ]));
         assert!(execute(w,&invalid,window,cx).is_err());
         assert_eq!(w.document_revision(),revision);
-        assert!(w.snapshot_page(cx).0==before);
+        assert!(w.snapshot_page(cx)==before);
         assert_eq!(w.components.definitions.len(),1);
         // A reusable definition is still a document change if its main binding
         // is detached in the same atomic batch, leaving the page unchanged.
@@ -175,7 +175,7 @@ fn component_edits_sync_other_pages_and_undo_with_overrides_and_bindings(cx: &mu
         let result=execute(w,&definition_only,window,cx).unwrap();
         assert_eq!(result["changed"],true);
         assert_eq!(result["changed_pages"],json!([]));
-        assert!(w.snapshot_page(cx).0==before);
+        assert!(w.snapshot_page(cx)==before);
         assert_eq!(w.components.definitions.len(),2);
         w.undo_redo(false,window,cx);
         assert_eq!(w.components.definitions.len(),1);

@@ -29,7 +29,7 @@ impl Workspace {
                 }
             })
             .ok_or_else(|| anyhow::anyhow!("Select a component first"))?;
-        let (mut document, _) = self.snapshot_page(cx);
+        let mut document = self.snapshot_page(cx);
         document.hierarchy.components.clear();
         document.id = uuid::Uuid::new_v4().to_string();
         document.boards.retain(|item| included.contains(&item.id));
@@ -94,7 +94,7 @@ impl Workspace {
         document
             .assets
             .retain(|asset| included.contains(&asset.object));
-        let sources = crate::scene::components::sources(&document);
+        let sources = document.sources();
         document.validate()?;
         crate::scene::color_styles::visit(&mut document, |reference, _, _, _| *reference = None);
         Ok(SavedComponent {

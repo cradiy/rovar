@@ -8,14 +8,14 @@ fn unicode_range_edits_preserve_other_styles_expand_paragraphs_and_undo(cx: &mut
             "rect":{"x":0,"y":0,"width":320,"height":160},"content":"A中🙂\n第二段","font_size":24,"fill":"#223344FF"}}]));
         let created=execute(w,&setup,window,cx).unwrap();
         let uid=created["created"]["$text"].clone();
-        let before=w.snapshot_page(cx).0;
+        let before=w.snapshot_page(cx);
         let edit=apply(w,json!([
             {"op":"edit_text","id":uid,"start":1,"end":3,"style":{"font_weight":700,"italic":true,"paint":{"type":"gradient","stops":[{"position":0,"color":"#FF0000"},{"position":1,"color":"#0000FF"}]}}},
             {"op":"edit_text","id":uid,"start":1,"end":2,"style":{"line_height":2,"text_align":"center"}},
             {"op":"edit_text","id":uid,"start":0,"end":1,"content":"Hello "}
         ]));
         let edited=execute(w,&edit,window,cx).unwrap();
-        let page=w.snapshot_page(cx).0;
+        let page=w.snapshot_page(cx);
         let text=&page.texts[0];
         assert_eq!(text.content,"Hello 中🙂\n第二段");
         assert_eq!(text.styles.at(6).weight,700.);
@@ -32,9 +32,9 @@ fn unicode_range_edits_preserve_other_styles_expand_paragraphs_and_undo(cx: &mut
         let unchanged=apply(w,json!([{"op":"update","id":uid,"properties":{"content":text.content}}]));
         assert_eq!(execute(w,&unchanged,window,cx).unwrap()["changed"],false);
         w.undo_redo(false,window,cx);
-        assert!(w.snapshot_page(cx).0==before);
+        assert!(w.snapshot_page(cx)==before);
         w.undo_redo(true,window,cx);
-        assert!(w.snapshot_page(cx).0==page);
+        assert!(w.snapshot_page(cx)==page);
         let capture=request(w,"canvas.capture",json!({"page_id":w.pages.active,"revision":w.document_revision().to_string(),"node_id":uid}));
         assert!(execute(w,&capture,window,cx).unwrap()["data_base64"].is_string());
         let revision=w.document_revision();
@@ -45,7 +45,7 @@ fn unicode_range_edits_preserve_other_styles_expand_paragraphs_and_undo(cx: &mut
         ] {
             let invalid=apply(w,json!([{"op":"edit_text","id":uid,"start":0,"end":1,"content":"x"},op]));
             assert_eq!(execute(w,&invalid,window,cx).unwrap_err().operation,Some(1));
-            assert!(w.snapshot_page(cx).0==page);
+            assert!(w.snapshot_page(cx)==page);
             assert_eq!(w.document_revision(),revision);
         }
     }).unwrap();
@@ -67,7 +67,7 @@ fn grid_spans_limits_wrapping_and_hug_use_the_editor_layout_engine(cx: &mut Test
         ]));
         let created=execute(w,&setup,window,cx).unwrap();
         let ids=&created["created"];
-        let page=w.snapshot_page(cx).0;
+        let page=w.snapshot_page(cx);
         assert_eq!(page.shapes[0].rect.width,160.);
         assert_eq!(page.shapes[1].rect.width,190.);
         assert_eq!(page.shapes[1].rect.y-page.shapes[0].rect.y,60.);
@@ -82,13 +82,13 @@ fn grid_spans_limits_wrapping_and_hug_use_the_editor_layout_engine(cx: &mut Test
             {"op":"update","id":ids["$b"],"properties":{"sizing":{"width":"fixed","height":"fixed"}}}
         ]));
         execute(w,&edit,window,cx).unwrap();
-        let wrapped=w.snapshot_page(cx).0;
+        let wrapped=w.snapshot_page(cx);
         assert_eq!(wrapped.shapes[1].rect.y-wrapped.shapes[0].rect.y,60.);
         w.undo_redo(false,window,cx);
-        assert!(w.snapshot_page(cx).0==page);
+        assert!(w.snapshot_page(cx)==page);
         let invalid=apply(w,json!([{"op":"update","id":ids["$f"],"properties":{"layout":layout("horizontal"),"sizing":{"width":"hug","height":"hug"}}}]));
         assert!(execute(w,&invalid,window,cx).is_err(),"Hug parent and Fill child form a sizing cycle");
-        assert!(w.snapshot_page(cx).0==page);
+        assert!(w.snapshot_page(cx)==page);
     }).unwrap();
 }
 
@@ -102,20 +102,20 @@ fn constraints_resize_children_and_protect_locked_descendants(cx: &mut TestAppCo
         ]));
         let created=execute(w,&setup,window,cx).unwrap();
         let ids=&created["created"];
-        let before=w.snapshot_page(cx).0;
+        let before=w.snapshot_page(cx);
         let resize=apply(w,json!([{"op":"update","id":ids["$f"],"properties":{"rect":{"x":100,"y":100,"width":400,"height":300}}}]));
         execute(w,&resize,window,cx).unwrap();
-        let page=w.snapshot_page(cx).0;
+        let page=w.snapshot_page(cx);
         assert_eq!((page.shapes[0].rect.width,page.shapes[0].rect.y),(200.,120.));
         let unchanged=apply(w,json!([{"op":"update","id":ids["$child"],"properties":{"constraints":{"horizontal":"stretch","vertical":"end"}}}]));
         assert_eq!(execute(w,&unchanged,window,cx).unwrap()["changed"],false);
         w.undo_redo(false,window,cx);
-        assert!(w.snapshot_page(cx).0==before);
+        assert!(w.snapshot_page(cx)==before);
         w.shapes[0].layer.locked=true;
-        let locked=w.snapshot_page(cx).0;
+        let locked=w.snapshot_page(cx);
         let resize=apply(w,resize.params["operations"].clone());
         assert_eq!(execute(w,&resize,window,cx).unwrap_err().code,"LOCKED");
-        assert!(w.snapshot_page(cx).0==locked);
+        assert!(w.snapshot_page(cx)==locked);
         w.shapes[0].layer.locked=false;
         let flow=apply(w,json!([
             {"op":"update","id":ids["$child"],"properties":{"remove_constraints":true}},

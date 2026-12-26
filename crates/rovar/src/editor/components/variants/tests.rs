@@ -63,7 +63,7 @@ fn prototype_wire_to_main_variant_creates_state_change(cx: &mut TestAppContext) 
         .update(&mut visual.cx, |w, window, cx| {
             use crate::scene::presentation::HoverExit;
             assert_eq!(w.hierarchy.interactions[&1].hover_exit, HoverExit::Keep);
-            let page = w.snapshot_page(cx).0;
+            let page = w.snapshot_page(cx);
             let decoded =
                 crate::document::Page::decode(&serde_json::to_vec(&page).unwrap()).unwrap();
             assert_eq!(
@@ -182,7 +182,7 @@ fn prototype_variants_are_independent_and_playback_is_temporary(cx: &mut TestApp
                 .snapshot_document(&uuid::Uuid::new_v4().to_string(), cx)
                 .unwrap();
             Document::decode(&json).unwrap();
-            let saved = serde_json::to_value(w.snapshot_page(cx).0).unwrap();
+            let saved = serde_json::to_value(w.snapshot_page(cx)).unwrap();
             w.start_presentation(window, cx);
             (first, second, third, instances[0], instances[1], saved)
         })
@@ -198,7 +198,7 @@ fn prototype_variants_are_independent_and_playback_is_temporary(cx: &mut TestApp
             let page = w.pages.active.clone();
             w.switch_variant(root, &page, &second, window, cx);
             assert_eq!(w.hierarchy.components[&root].component, second);
-            w.snapshot_page(cx).0.validate().unwrap();
+            w.snapshot_page(cx).validate().unwrap();
         })
         .unwrap();
     let mut visual = VisualTestContext::from_window(handle.into(), cx);
@@ -221,7 +221,7 @@ fn prototype_variants_are_independent_and_playback_is_temporary(cx: &mut TestApp
                     step.get()
                 );
                 assert_eq!(p.hierarchy.components[&other].component, first);
-                assert_eq!(serde_json::to_value(w.snapshot_page(cx).0).unwrap(), saved);
+                assert_eq!(serde_json::to_value(w.snapshot_page(cx)).unwrap(), saved);
             })
             .unwrap();
     };
@@ -343,7 +343,7 @@ fn prototype_variants_are_independent_and_playback_is_temporary(cx: &mut TestApp
     handle
         .update(&mut visual.cx, |w, _, cx| {
             assert!(w.presentation.player.is_none());
-            assert_eq!(serde_json::to_value(w.snapshot_page(cx).0).unwrap(), saved);
+            assert_eq!(serde_json::to_value(w.snapshot_page(cx)).unwrap(), saved);
         })
         .unwrap();
 }
@@ -400,10 +400,10 @@ fn variants_switch_preserves_overrides_position_and_undo(cx: &mut TestAppContext
                 .unwrap()
                 .color = rovar_core::paint::rgb(0xff0000);
             this.history.borrow_mut().mark_changed();
-            let before = this.snapshot_page(cx).0;
+            let before = this.snapshot_page(cx);
             let page = this.pages.active.clone();
             this.switch_variant(root, &page, &second, window, cx);
-            let current = this.snapshot_page(cx).0;
+            let current = this.snapshot_page(cx);
             assert_eq!(current.hierarchy.components[&root].component, second);
             assert_eq!(
                 current.texts.iter().find(|t| t.id == text).unwrap().content,
@@ -417,10 +417,10 @@ fn variants_switch_preserves_overrides_position_and_undo(cx: &mut TestAppContext
             current.validate().unwrap();
             this.undo_redo(false, window, cx);
             this.sync_components(window, cx);
-            assert!(this.snapshot_page(cx).0 == before);
+            assert!(this.snapshot_page(cx) == before);
             this.undo_redo(true, window, cx);
             this.sync_components(window, cx);
-            assert!(this.snapshot_page(cx).0 == current);
+            assert!(this.snapshot_page(cx) == current);
             this.switch_page(&master_page, window, cx);
             this.shapes
                 .iter_mut()
@@ -432,7 +432,7 @@ fn variants_switch_preserves_overrides_position_and_undo(cx: &mut TestAppContext
             this.components.revision = None;
             this.sync_components(window, cx);
             this.switch_page(&page, window, cx);
-            let current = this.snapshot_page(cx).0;
+            let current = this.snapshot_page(cx);
             assert_eq!(
                 current
                     .shapes
@@ -673,7 +673,7 @@ fn variants_combine_independent_masters_and_switch_structure(cx: &mut TestAppCon
                 .layer
                 .locked = false;
             this.switch_variant(root, &page, &second, window, cx);
-            let result = this.snapshot_page(cx).0;
+            let result = this.snapshot_page(cx);
             result.validate().unwrap();
             assert!(!result.shapes.iter().any(|s| s.id == removed_shape));
             assert!(
@@ -687,7 +687,7 @@ fn variants_combine_independent_masters_and_switch_structure(cx: &mut TestAppCon
                 "Custom"
             );
             this.switch_variant(root, &page, &first, window, cx);
-            let result = this.snapshot_page(cx).0;
+            let result = this.snapshot_page(cx);
             result.validate().unwrap();
             assert!(
                 !result

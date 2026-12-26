@@ -218,7 +218,7 @@ fn profile_playback_document(cx: &mut TestAppContext) {
                 }
                 eprintln!("index validation average={:?}", started.elapsed() / 10);
                 let started = std::time::Instant::now();
-                let page = p.snapshot_page(cx).0;
+                let page = p.snapshot_page(cx);
                 eprintln!("snapshot={:?}", started.elapsed());
                 let started = std::time::Instant::now();
                 p.apply_component_page(page, window, cx);
@@ -331,7 +331,7 @@ fn action_cards_add_reorder_and_preserve_single_action_data_and_playback(cx: &mu
                 window,
                 cx,
             );
-            let page = w.snapshot_page(cx).0;
+            let page = w.snapshot_page(cx);
             let decoded =
                 crate::document::Page::decode(&serde_json::to_vec(&page).unwrap()).unwrap();
             assert_eq!(decoded.hierarchy.interactions, page.hierarchy.interactions);
@@ -534,7 +534,7 @@ fn property_paint_reuses_inspector_and_preserves_canvas_color(cx: &mut TestAppCo
             );
             assert_eq!(paint.gradient.stops().len(), 3);
             let property = w.inspector_action().unwrap().2.clone();
-            let mut playback = w.snapshot_page(cx).0;
+            let mut playback = w.snapshot_page(cx);
             property.apply(&mut playback, button).unwrap();
             assert_eq!(
                 playback
@@ -942,7 +942,7 @@ fn property_actions_author_hidden_targets_and_remap_on_duplicate(cx: &mut TestAp
                     .hidden,
                 "Authoring must not execute actions"
             );
-            let page = w.snapshot_page(cx).0;
+            let page = w.snapshot_page(cx);
             let decoded =
                 crate::document::Page::decode(&serde_json::to_vec(&page).unwrap()).unwrap();
             assert_eq!(
@@ -1048,7 +1048,7 @@ fn property_playback_restores_self_hiding_hover_and_resets_text_and_layout(
             );
             w.set_selection(BTreeSet::from([frame]), cx);
             w.create_component(window, cx);
-            let saved = serde_json::to_value(w.snapshot_page(cx).0).unwrap();
+            let saved = serde_json::to_value(w.snapshot_page(cx)).unwrap();
             let undo = w.history.borrow().undo_len();
             w.start_presentation(window, cx);
             (frame, button, text, unchanged, saved, undo)
@@ -1151,7 +1151,7 @@ fn property_playback_restores_self_hiding_hover_and_resets_text_and_layout(
                     window,
                     cx,
                 );
-                let page = p.snapshot_page(cx).0;
+                let page = p.snapshot_page(cx);
                 page.validate().unwrap();
                 let node = page.texts.iter().find(|n| n.id == text).unwrap();
                 assert_eq!(node.content, "Playing now");
@@ -1185,7 +1185,7 @@ fn property_playback_restores_self_hiding_hover_and_resets_text_and_layout(
                             serde_json::from_value(serde_json::to_value(action).unwrap()).unwrap();
                         p.activate_prototype(button, action, window, cx);
                     }
-                    let page = p.snapshot_page(cx).0;
+                    let page = p.snapshot_page(cx);
                     let shape = page.shapes.iter().find(|n| n.id == button).unwrap();
                     let text = page.texts.iter().find(|n| n.id == text).unwrap();
                     assert_eq!(!text.layer.hidden, expected);
@@ -1194,7 +1194,7 @@ fn property_playback_restores_self_hiding_hover_and_resets_text_and_layout(
                     assert_eq!(page.hierarchy.layouts[&frame].wrap, expected);
                 }
             });
-            assert_eq!(serde_json::to_value(w.snapshot_page(cx).0).unwrap(), saved);
+            assert_eq!(serde_json::to_value(w.snapshot_page(cx)).unwrap(), saved);
             assert_eq!(w.history.borrow().undo_len(), undo);
         })
         .unwrap();
@@ -1213,7 +1213,7 @@ fn property_playback_restores_self_hiding_hover_and_resets_text_and_layout(
     handle
         .update(&mut visual.cx, |w, _, cx| {
             let p = w.presentation.player.as_ref().unwrap().read(cx);
-            let page = p.snapshot_page(cx).0;
+            let page = p.snapshot_page(cx);
             assert_eq!(
                 p.texts
                     .iter()
@@ -1232,7 +1232,7 @@ fn property_playback_restores_self_hiding_hover_and_resets_text_and_layout(
                     .content
                     .is_empty()
             );
-            assert_eq!(serde_json::to_value(w.snapshot_page(cx).0).unwrap(), saved);
+            assert_eq!(serde_json::to_value(w.snapshot_page(cx)).unwrap(), saved);
         })
         .unwrap();
 }
@@ -1304,7 +1304,7 @@ fn video_actions_author_roundtrip_and_remap_with_their_targets(cx: &mut TestAppC
                     command: MediaCommand::Play
                 })
             );
-            let page = w.snapshot_page(cx).0;
+            let page = w.snapshot_page(cx);
             page.validate().unwrap();
             let document = crate::document::Document::single(page);
             let decoded =
@@ -1334,7 +1334,7 @@ fn video_actions_author_roundtrip_and_remap_with_their_targets(cx: &mut TestAppC
                     command: MediaCommand::Play
                 })
             );
-            let mut page = w.snapshot_page(cx).0;
+            let mut page = w.snapshot_page(cx);
             page.validate().unwrap();
             page.shapes.retain(|shape| shape.id != copied_video);
             let ids = crate::scene::components::ids(&page);
@@ -1409,7 +1409,7 @@ fn overlay_authoring_roundtrips_and_duplicate_targets_remain_internal(cx: &mut T
                 })
             ));
             w.undo_redo(true, window, cx);
-            let page = w.snapshot_page(cx).0;
+            let page = w.snapshot_page(cx);
             let decoded =
                 crate::document::Page::decode(&serde_json::to_vec(&page).unwrap()).unwrap();
             assert_eq!(decoded.hierarchy.interactions, page.hierarchy.interactions);
@@ -1426,7 +1426,7 @@ fn overlay_authoring_roundtrips_and_duplicate_targets_remain_internal(cx: &mut T
             assert_ne!(target, second);
             assert!(w.selection_ids().contains(&target));
             assert_eq!(copied, settings);
-            w.snapshot_page(cx).0.validate().unwrap();
+            w.snapshot_page(cx).validate().unwrap();
         })
         .unwrap();
 }
@@ -1726,7 +1726,7 @@ fn transition_controls_persist_per_trigger_with_undo_and_validation(cx: &mut Tes
                     .with_easing(Easing::EaseOut)
                     .with_direction(WipeDirection::Up)
             );
-            let page = w.snapshot_page(cx).0;
+            let page = w.snapshot_page(cx);
             let decoded =
                 crate::document::Page::decode(&serde_json::to_vec(&page).unwrap()).unwrap();
             assert_eq!(
@@ -1764,7 +1764,7 @@ fn transition_controls_persist_per_trigger_with_undo_and_validation(cx: &mut Tes
                 settings.click_transition
             );
             w.undo_redo(true, window, cx);
-            let page = w.snapshot_page(cx).0;
+            let page = w.snapshot_page(cx);
             let mut decoded =
                 crate::document::Page::decode(&serde_json::to_vec(&page).unwrap()).unwrap();
             assert_eq!(decoded.hierarchy.interactions[&button], settings);
@@ -1820,7 +1820,7 @@ fn animated_hover_reverses_and_restart_clears_outgoing_frames(cx: &mut TestAppCo
                     window,
                     cx,
                 );
-                let saved = serde_json::to_value(w.snapshot_page(cx).0).unwrap();
+                let saved = serde_json::to_value(w.snapshot_page(cx)).unwrap();
                 w.start_presentation(window, cx);
                 (first, second, saved)
             })
@@ -1861,7 +1861,7 @@ fn animated_hover_reverses_and_restart_clears_outgoing_frames(cx: &mut TestAppCo
                 assert_eq!(playback.current, first);
                 assert!(playback.history.is_empty());
                 assert!(playback.hover.is_none());
-                assert_eq!(serde_json::to_value(w.snapshot_page(cx).0).unwrap(), saved);
+                assert_eq!(serde_json::to_value(w.snapshot_page(cx)).unwrap(), saved);
             })
             .unwrap();
         visual.simulate_mouse_move(hotspot, None, Default::default());
@@ -2081,7 +2081,7 @@ fn navigation_persists_and_delete_undo_restores_references(cx: &mut TestAppConte
         .update(cx, |w, window, cx| {
             let (first, second, button) = setup(w, window, cx);
             w.set_prototype_action(button, Trigger::Hover, Some(Action::Back), window, cx);
-            let page = w.snapshot_page(cx).0;
+            let page = w.snapshot_page(cx);
             let decoded =
                 crate::document::Page::decode(&serde_json::to_vec(&page).unwrap()).unwrap();
             assert_eq!(decoded.hierarchy.start, Some(first));
@@ -2096,7 +2096,7 @@ fn navigation_persists_and_delete_undo_restores_references(cx: &mut TestAppConte
             w.delete_selected(cx);
             assert_eq!(w.hierarchy.interactions[&button].click, None);
             assert_eq!(w.hierarchy.interactions[&button].hover, Some(Action::Back));
-            w.snapshot_page(cx).0.validate().unwrap();
+            w.snapshot_page(cx).validate().unwrap();
             w.replay_history(false, window, cx);
             assert_eq!(
                 w.hierarchy.interactions[&button].click.clone().unwrap(),
@@ -2114,7 +2114,7 @@ fn navigation_persists_and_delete_undo_restores_references(cx: &mut TestAppConte
                 w.hierarchy.interactions[&copy].click.clone().unwrap(),
                 Action::Navigate { target: second }
             );
-            w.snapshot_page(cx).0.validate().unwrap();
+            w.snapshot_page(cx).validate().unwrap();
         })
         .unwrap();
 }
@@ -2465,7 +2465,7 @@ fn presentation_click_back_restart_and_exit_preserve_editor(cx: &mut TestAppCont
                 w.view,
                 w.selection_ids(),
                 w.document_revision(),
-                serde_json::to_value(w.snapshot_page(cx).0).unwrap(),
+                serde_json::to_value(w.snapshot_page(cx)).unwrap(),
             );
             w.start_presentation(window, cx);
             values
@@ -2514,7 +2514,7 @@ fn presentation_click_back_restart_and_exit_preserve_editor(cx: &mut TestAppCont
             assert_eq!(w.view, saved_view);
             assert_eq!(w.selection_ids(), saved_selection);
             assert_eq!(
-                serde_json::to_value(w.snapshot_page(cx).0).unwrap(),
+                serde_json::to_value(w.snapshot_page(cx)).unwrap(),
                 saved_page
             );
         })
@@ -2558,7 +2558,7 @@ fn presentation_click_back_restart_and_exit_preserve_editor(cx: &mut TestAppCont
             assert_eq!(w.selection_ids(), saved_selection);
             assert_eq!(w.document_revision(), revision);
             assert_eq!(
-                serde_json::to_value(w.snapshot_page(cx).0).unwrap(),
+                serde_json::to_value(w.snapshot_page(cx)).unwrap(),
                 saved_page
             );
         })
@@ -2638,7 +2638,7 @@ fn copied_flows_remap_internal_targets_and_drop_cross_page_links(cx: &mut TestAp
             w.add_page(None, window, cx);
             w.paste_in_place(window, cx);
             assert!(w.hierarchy.interactions.is_empty());
-            w.snapshot_page(cx).0.validate().unwrap();
+            w.snapshot_page(cx).validate().unwrap();
         })
         .unwrap();
 }
@@ -2649,7 +2649,7 @@ fn navigation_merge_aligns_handles_before_merging(cx: &mut TestAppContext) {
     handle
         .update(cx, |w, window, cx| {
             let (first, second, button) = setup(w, window, cx);
-            let mut base = crate::document::Document::single(w.snapshot_page(cx).0);
+            let mut base = crate::document::Document::single(w.snapshot_page(cx));
             base.pages[0].hierarchy.start = None;
             base.pages[0].hierarchy.interactions.clear();
             let mut local = base.clone();

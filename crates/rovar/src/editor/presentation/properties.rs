@@ -259,7 +259,7 @@ impl Workspace {
                 .input
                 .update(cx, |input, cx| input.set_value(value(property), cx));
         }
-        let page = self.snapshot_page(cx).0;
+        let page = self.snapshot_page(cx);
         let fields = property::defaults(&page, *target)
             .into_iter()
             .map(|default| {

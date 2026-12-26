@@ -1,13 +1,10 @@
-use crate::{
-    document::Page,
-    scene::artboard::{FillMode, LinearGradient},
-};
-use rovar_core::paint::Rgba;
+pub use super::{ColorStyle, DEFAULT_STYLE_COLOR, Palette};
+use super::{FillMode, LinearGradient, Rgba};
+use crate::document::Page;
 
-pub(crate) use rovar_core::paint::{ColorStyle, DEFAULT_STYLE_COLOR, Palette};
 /// Materialize referenced colors so renderers and exports use the same values.
 /// Removing a definition detaches its uses without changing their appearance.
-pub(crate) fn resolve(page: &mut Page, palette: &Palette) {
+pub fn resolve<A>(page: &mut Page<A>, palette: &Palette) {
     visit(page, |reference, color, mode, gradient| {
         if let Some(id) = reference.as_ref() {
             if let Some(style) = palette.get(id) {
@@ -19,18 +16,18 @@ pub(crate) fn resolve(page: &mut Page, palette: &Palette) {
     });
 }
 
-pub(crate) fn resolve_with_baselines(page: &mut Page, palette: &Palette) {
+pub fn resolve_with_baselines<A>(page: &mut Page<A>, palette: &Palette) {
     resolve(page, palette);
     for binding in page.hierarchy.components.values_mut() {
-        if let Ok(mut baseline) = serde_json::from_value::<Page>(binding.baseline.clone()) {
+        if let Ok(mut baseline) = serde_json::from_value::<Page<A>>(binding.baseline.clone()) {
             resolve(&mut baseline, palette);
             binding.baseline = serde_json::to_value(baseline).unwrap();
         }
     }
 }
 
-pub(crate) fn visit(
-    page: &mut Page,
+pub fn visit<A>(
+    page: &mut Page<A>,
     mut f: impl FnMut(&mut Option<String>, &mut Rgba, &mut FillMode, &mut LinearGradient),
 ) {
     for board in &mut page.boards {

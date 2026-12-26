@@ -210,7 +210,7 @@ fn boolean_create_edit_release_and_history_preserve_source_nodes(cx: &mut TestAp
             assert!(this.hierarchy.groups.is_empty());
             assert_eq!(this.shapes, original);
             this.undo_redo(false, window, cx);
-            let page = this.snapshot_page(cx).0;
+            let page = this.snapshot_page(cx);
             let loaded = Page::decode(&serde_json::to_vec(&page).unwrap()).unwrap();
             assert_eq!(
                 loaded.hierarchy.groups[&root].boolean,
@@ -224,7 +224,7 @@ fn boolean_create_edit_release_and_history_preserve_source_nodes(cx: &mut TestAp
                 this.hierarchy.groups[&duplicate].boolean,
                 Some(Operation::Subtract)
             );
-            this.snapshot_page(cx).0.validate().unwrap();
+            this.snapshot_page(cx).validate().unwrap();
         })
         .unwrap();
 }
@@ -260,7 +260,7 @@ fn boolean_components_propagate_operation_and_child_geometry(cx: &mut TestAppCon
                 this.boolean_geometry(instance).unwrap().shape.rect.width,
                 30.
             );
-            this.snapshot_page(cx).0.validate().unwrap();
+            this.snapshot_page(cx).validate().unwrap();
         })
         .unwrap();
 }
@@ -284,7 +284,7 @@ fn boolean_groups_use_composed_bounds_inside_auto_layout(cx: &mut TestAppContext
             for id in [root, copy] {
                 assert_eq!(this.boolean_geometry(id).unwrap().shape.rect.width, 50.);
             }
-            this.snapshot_page(cx).0.validate().unwrap();
+            this.snapshot_page(cx).validate().unwrap();
         })
         .unwrap();
 }

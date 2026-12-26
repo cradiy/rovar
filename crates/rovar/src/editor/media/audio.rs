@@ -361,7 +361,7 @@ mod tests {
                 let path = temp.path().join("replacement.mp3");
                 std::fs::write(&path, b"different audio source").unwrap();
                 let asset = FileAsset::load(path).unwrap();
-                let (mut page, _) = w.snapshot_page(cx);
+                let mut page = w.snapshot_page(cx);
                 page.shapes
                     .iter_mut()
                     .find(|shape| shape.id == id)

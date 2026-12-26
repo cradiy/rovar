@@ -189,12 +189,12 @@ fn grid_mode_switch_and_reordering_are_undoable(cx: &mut TestAppContext) {
     let handle = fixture(cx);
     handle
         .update(cx, |this, window, cx| {
-            let original = this.snapshot_page(cx).0;
+            let original = this.snapshot_page(cx);
             this.edit_layout(|layout| layout.axis = Axis::Grid, cx);
             assert!(this.shapes[2].rect.y > this.shapes[0].rect.y);
             this.undo_redo(false, window, cx);
             this.reflow_layout(cx);
-            assert!(this.snapshot_page(cx).0.hierarchy == original.hierarchy);
+            assert!(this.snapshot_page(cx).hierarchy == original.hierarchy);
             assert_eq!(this.shapes, original.shapes);
             this.undo_redo(true, window, cx);
             this.reflow_layout(cx);

@@ -12,13 +12,13 @@ fn component_generated_nodes_have_stable_identities_across_independent_refreshes
             let component = main_component(this, window, cx);
             this.insert_document_component(&component, false, Some(point(400., 100.)), window, cx);
             let instance = *this.selection_ids().first().unwrap();
-            let original = this.snapshot_page(cx).0.node_ids();
+            let original = this.snapshot_page(cx).node_ids();
             let id = this.next_id;
             this.next_id += 1;
             let mut node = Shape::new(id, Some(1), ShapeKind::Ellipse, rect(20., 20., 20., 20.));
             node.name = "New child".into();
             this.shapes.push(node);
-            let mut a = vec![this.snapshot_page(cx).0];
+            let mut a = vec![this.snapshot_page(cx)];
             let mut b = a.clone();
             b[0].next_id += 20;
             let mut definitions_a = this.components.definitions.clone();
@@ -146,7 +146,6 @@ fn main_changes_propagate_across_pages_preserving_text_overrides_and_undo(cx: &m
             assert_eq!(this.boards[0].rect.x, 400.);
             assert_eq!(
                 this.snapshot_page(cx)
-                    .0
                     .texts
                     .iter()
                     .find(|t| t.id == other_text)
@@ -155,9 +154,8 @@ fn main_changes_propagate_across_pages_preserving_text_overrides_and_undo(cx: &m
                 "Primary action"
             );
             this.reset_component(root, window, cx);
-            let content = |this: &Workspace, cx: &gpui::App| {
-                this.snapshot_page(cx).0.texts[0].content.clone()
-            };
+            let content =
+                |this: &Workspace, cx: &gpui::App| this.snapshot_page(cx).texts[0].content.clone();
             assert_eq!(content(this, cx), "Primary action");
             this.undo_redo(false, window, cx);
             this.sync_components(window, cx);

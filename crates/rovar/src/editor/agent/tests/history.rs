@@ -24,14 +24,14 @@ fn history_requests_are_revision_guarded_and_retries_never_replay_again(cx: &mut
             {"op":"create","ref":"$b","type":"ellipse","properties":{"rect":{"x":80,"y":30,"width":40,"height":50}}}
         ]));
         execute(w, &setup, window, cx).unwrap();
-        let before = w.snapshot_page(cx).0;
+        let before = w.snapshot_page(cx);
         let undo = history_request(w, false);
         let revision = w.document_revision();
         let bytes = w.agent.receipt_bytes;
         w.agent.receipt_bytes = p::MAX_RECEIPT_BYTES;
         assert_eq!(execute(w, &undo, window, cx).unwrap_err().code, "LIMIT_REACHED");
         assert_eq!(w.document_revision(), revision);
-        assert!(w.snapshot_page(cx).0 == before);
+        assert!(w.snapshot_page(cx) == before);
         w.agent.receipt_bytes = bytes;
         w.history.borrow_mut().begin_preview();
         assert_eq!(execute(w, &undo, window, cx).unwrap_err().code, "BUSY");
@@ -48,10 +48,10 @@ fn history_requests_are_revision_guarded_and_retries_never_replay_again(cx: &mut
         let redo = history_request(w, true);
         let redone = execute(w, &redo, window, cx).unwrap();
         assert_eq!(redone["revision"], (revision + 2).to_string());
-        assert!(w.snapshot_page(cx).0 == before);
+        assert!(w.snapshot_page(cx) == before);
         assert_eq!(execute(w, &undo, window, cx).unwrap(), undone);
         assert_eq!(execute(w, &empty, window, cx).unwrap(), empty_result);
-        assert!(w.snapshot_page(cx).0 == before);
+        assert!(w.snapshot_page(cx) == before);
         let mut reused = undo;
         reused.params["base_revision"] = json!(w.document_revision().to_string());
         assert_eq!(execute(w, &reused, window, cx).unwrap_err().code, "REQUEST_ID_REUSED");

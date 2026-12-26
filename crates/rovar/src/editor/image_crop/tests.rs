@@ -56,7 +56,7 @@ fn crop_preview_keeps_document_unchanged_then_commits_once_and_undoes(cx: &mut T
         .update(&mut visual.cx, |this, _, cx| {
             assert_eq!(this.shapes[0].media_placement, Placement::default());
             assert_eq!(
-                this.snapshot_page(cx).0.shapes[0].media_placement,
+                this.snapshot_page(cx).shapes[0].media_placement,
                 Placement::default()
             );
             assert_eq!(this.history.borrow().undo_len(), 0);
@@ -72,7 +72,7 @@ fn crop_preview_keeps_document_unchanged_then_commits_once_and_undoes(cx: &mut T
             assert_eq!(this.shapes[0].rect.width, 100.);
             assert_eq!(this.shapes[0].media_placement.zoom, 2.);
             assert_eq!(this.history.borrow().undo_len(), 1);
-            let page = this.snapshot_page(cx).0;
+            let page = this.snapshot_page(cx);
             let encoded = serde_json::to_vec(&crate::document::Document::single(page)).unwrap();
             let loaded = crate::document::Document::decode(&encoded).unwrap();
             assert_eq!(

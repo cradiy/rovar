@@ -27,7 +27,7 @@ fn insert(
 impl Workspace {
     pub(super) fn agent_page(&self, id: &str, cx: &gpui::App) -> Page {
         if id == self.pages.active {
-            self.snapshot_page(cx).0
+            self.snapshot_page(cx)
         } else {
             self.pages
                 .entries

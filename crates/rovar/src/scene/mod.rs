@@ -5,7 +5,7 @@ pub(crate) mod auto_layout;
 pub(crate) mod bezier;
 pub(crate) use rovar_core::blend;
 pub(crate) mod boolean;
-pub(crate) mod color_styles;
+pub(crate) use rovar_core::paint::styles as color_styles;
 pub(crate) mod components;
 pub(crate) mod effects;
 pub(crate) mod history;

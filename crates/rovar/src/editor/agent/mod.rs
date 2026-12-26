@@ -60,7 +60,7 @@ impl Workspace {
         window: &Window,
         cx: &gpui::App,
     ) -> Value {
-        let (page, _) = self.snapshot_page(cx);
+        let page = self.snapshot_page(cx);
         let identities = page.node_ids();
         json!({"session_id":self.agent.session,"document_id":document_id,"title":title,
             "page_id":self.pages.active,"revision":self.document_revision().to_string(),

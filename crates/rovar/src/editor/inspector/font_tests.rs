@@ -30,7 +30,7 @@ fn text_format_buttons_preserve_unicode_selection_history_and_saved_runs(cx: &mu
         .update(&mut visual.cx, |this, window, cx| {
             let text = this.texts[0].editor.read(cx);
             assert_eq!(text.style_range(), 1..5);
-            let page = this.snapshot_page(cx).0;
+            let page = this.snapshot_page(cx);
             let styles = &page.texts[0].styles;
             for offset in [0, 5] {
                 let style = styles.at(offset);
@@ -48,7 +48,7 @@ fn text_format_buttons_preserve_unicode_selection_history_and_saved_runs(cx: &mu
             for _ in 0..5 {
                 this.replay_history(false, window, cx);
             }
-            let plain = this.snapshot_page(cx).0;
+            let plain = this.snapshot_page(cx);
             assert!(
                 plain.texts[0]
                     .styles
@@ -63,7 +63,7 @@ fn text_format_buttons_preserve_unicode_selection_history_and_saved_runs(cx: &mu
             for _ in 0..5 {
                 this.replay_history(true, window, cx);
             }
-            assert!(this.snapshot_page(cx).0 == page);
+            assert!(this.snapshot_page(cx) == page);
         })
         .unwrap();
     // A mixed selection first becomes uniformly bold, then toggles back to regular.
@@ -80,7 +80,7 @@ fn text_format_buttons_preserve_unicode_selection_history_and_saved_runs(cx: &mu
     draw(&mut visual);
     window
         .update(&mut visual.cx, |this, _, cx| {
-            let page = this.snapshot_page(cx).0;
+            let page = this.snapshot_page(cx);
             assert!(
                 page.texts[0]
                     .styles
@@ -100,7 +100,7 @@ fn text_format_buttons_preserve_unicode_selection_history_and_saved_runs(cx: &mu
     click(&mut visual, "property-drag-22");
     window
         .update(&mut visual.cx, |this, _, cx| {
-            let page = this.snapshot_page(cx).0;
+            let page = this.snapshot_page(cx);
             assert_eq!(page.texts[0].styles.at(1).background.unwrap().a, 0.45);
             assert!(page.texts[0].styles.at(0).background.is_none());
             assert!(this.inspector.paint_popovers[2].read(cx).is_open());
@@ -112,7 +112,7 @@ fn text_format_buttons_preserve_unicode_selection_history_and_saved_runs(cx: &mu
     window
         .update(&mut visual.cx, |this, window, cx| {
             assert!(
-                this.snapshot_page(cx).0.texts[0]
+                this.snapshot_page(cx).texts[0]
                     .styles
                     .runs
                     .iter()
@@ -120,7 +120,7 @@ fn text_format_buttons_preserve_unicode_selection_history_and_saved_runs(cx: &mu
             );
             this.replay_history(false, window, cx);
             assert_eq!(
-                this.snapshot_page(cx).0.texts[0]
+                this.snapshot_page(cx).texts[0]
                     .styles
                     .at(1)
                     .background

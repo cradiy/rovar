@@ -71,7 +71,7 @@ impl State {
 impl Workspace {
     fn current_page_state(&self, cx: &gpui::App) -> PageState {
         PageState {
-            page: self.snapshot_page(cx).0,
+            page: self.snapshot_page(cx),
             view: self.view_state(),
             selection: self.selection_ids(),
             folded: self.sidebar.folded.clone(),

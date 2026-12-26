@@ -57,7 +57,7 @@ impl Workspace {
         window: &Window,
         cx: &gpui::App,
     ) -> Result<Vec<Job>> {
-        Snapshot::new(self.snapshot_page(cx).0).jobs(roots, window)
+        Snapshot::new(self.snapshot_page(cx)).jobs(roots, window)
     }
 }
 
@@ -124,7 +124,7 @@ impl Snapshot {
     pub(super) fn jobs(&self, roots: BTreeSet<usize>, window: &Window) -> Result<Vec<Job>> {
         let doc = &self.page;
         let json = Arc::new(serde_json::to_vec(doc)?);
-        let assets = Arc::new(crate::scene::components::sources(doc));
+        let assets = Arc::new(doc.sources());
         let mut jobs = Vec::new();
         let masks = crate::scene::mask::outlines(
             &self.hierarchy,

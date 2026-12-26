@@ -1,5 +1,5 @@
 use super::*;
-use crate::document::{AssetSource, AssetUse, Document, Loaded, Page};
+use crate::document::{AssetSource, Document, Loaded, Page};
 #[cfg(test)]
 mod tests;
 
@@ -32,7 +32,6 @@ impl Workspace {
             selection: {
                 let selected = self.selection_ids();
                 self.snapshot_page(cx)
-                    .0
                     .node_ids()
                     .into_iter()
                     .filter_map(|(id, uid)| selected.contains(&id).then_some(uid))
@@ -57,7 +56,6 @@ impl Workspace {
         if page_exists {
             let selection = self
                 .snapshot_page(cx)
-                .0
                 .node_ids()
                 .into_iter()
                 .filter_map(|(id, uid)| state.selection.contains(&uid).then_some(id))
@@ -70,43 +68,8 @@ impl Workspace {
         !self.assets.inserting && !self.export.busy && !self.media.busy()
     }
     pub(crate) fn transfer(&self, id: &str, cx: &gpui::App) -> anyhow::Result<Transfer> {
-        let (json, _) = self.snapshot_document(id, cx)?;
-        let mut assets = std::collections::BTreeMap::new();
-        let (current, _) = self.snapshot_page(cx);
-        for page in std::iter::once(&current)
-            .chain(
-                self.pages
-                    .entries
-                    .iter()
-                    .filter(|p| p.page.id != self.pages.active)
-                    .map(|p| &p.page),
-            )
-            .chain(self.components.definitions.values().map(|d| &d.page))
-        {
-            for asset in page
-                .boards
-                .iter()
-                .filter_map(|b| b.image_fill.asset.as_ref())
-                .chain(page.shapes.iter().flat_map(|s| {
-                    [s.asset.as_ref(), s.image_fill.asset.as_ref()]
-                        .into_iter()
-                        .flatten()
-                }))
-                .chain(page.action_images())
-                .chain(
-                    page.extra_fills()
-                        .filter_map(|f| f.image_fill.asset.as_ref()),
-                )
-            {
-                assets.insert(asset.hash.clone(), asset.clone());
-            }
-        }
         Ok(Transfer {
-            loaded: Loaded {
-                json,
-                assets,
-                needs_upgrade: false,
-            },
+            loaded: self.resolved_snapshot(id, cx)?,
             history: self.history.clone(),
             view: self.view_state(),
             page_views: self.page_views(),
@@ -214,50 +177,32 @@ impl Workspace {
         id: &str,
         cx: &gpui::App,
     ) -> anyhow::Result<(Vec<u8>, Vec<AssetSource>)> {
+        let snapshot = self.resolved_snapshot(id, cx)?;
+        let sources = snapshot.sources();
+        Ok((snapshot.json, sources))
+    }
+
+    fn resolved_snapshot(&self, id: &str, cx: &gpui::App) -> anyhow::Result<Loaded> {
         #[cfg(test)]
         self.snapshot_count.set(self.snapshot_count.get() + 1);
-        let (current, _) = self.snapshot_page(cx);
-        let pages: Vec<_> = self
-            .pages
-            .entries
-            .iter()
-            .map(|state| {
-                if state.page.id == self.pages.active {
-                    current.clone()
-                } else {
-                    state.page.clone()
-                }
-            })
-            .collect();
-        let mut document = Document {
+        let current = self.snapshot_page(cx);
+        let mut pages = Vec::with_capacity(self.pages.entries.len());
+        let mut current = Some(current);
+        for state in &self.pages.entries {
+            pages.push(if state.page.id == self.pages.active {
+                current.take().expect("one active page")
+            } else {
+                state.page.clone()
+            });
+        }
+        Document {
             colors: self.colors.palette.clone(),
             id: id.into(),
             pages,
             components: self.components.definitions.clone(),
             component_sets: self.components.sets.clone(),
-        };
-        crate::scene::components::synchronize(&mut document.pages, &mut document.components)?;
-        for page in document
-            .pages
-            .iter_mut()
-            .chain(document.components.values_mut().map(|d| &mut d.page))
-        {
-            crate::scene::color_styles::resolve(page, &document.colors);
         }
-        let mut sources = std::collections::BTreeMap::new();
-        for page in document
-            .pages
-            .iter()
-            .chain(document.components.values().map(|c| &c.page))
-        {
-            for source in crate::scene::components::sources(page) {
-                sources.entry(source.hash.clone()).or_insert(source);
-            }
-        }
-        Ok((
-            serde_json::to_vec(&document)?,
-            sources.into_values().collect(),
-        ))
+        .into_snapshot()
     }
 
     pub(crate) fn load_document(
@@ -302,24 +247,7 @@ impl Workspace {
     }
 
     pub(super) fn snapshot_page_state(&self, cx: &gpui::App) -> Page {
-        let mut assets = Vec::new();
-        let mut add = |object, fill, asset: &Option<std::sync::Arc<crate::asset::FileAsset>>| {
-            if let Some(asset) = asset {
-                assets.push(AssetUse {
-                    object,
-                    fill,
-                    hash: asset.hash.clone(),
-                });
-            }
-        };
-        for board in &self.boards {
-            add(board.id, true, &board.image_fill.asset);
-        }
-        for shape in &self.shapes {
-            add(shape.id, false, &shape.asset);
-            add(shape.id, true, &shape.image_fill.asset);
-        }
-        Page {
+        let mut page = Page {
             id: self.pages.active.clone(),
             name: self.pages.current().page.name.clone(),
             boards: self.boards.clone(),
@@ -335,11 +263,13 @@ impl Workspace {
                 .collect(),
             hierarchy: self.hierarchy.clone(),
             next_id: self.next_id,
-            assets,
-        }
+            assets: Vec::new(),
+        };
+        page.refresh_asset_index();
+        page
     }
 
-    pub(super) fn snapshot_page(&self, cx: &gpui::App) -> (Page, Vec<AssetSource>) {
+    pub(super) fn snapshot_page(&self, cx: &gpui::App) -> Page {
         let mut page = self.snapshot_page_state(cx);
         let text_system = gpui::WindowTextSystem::new(cx.text_system().clone());
         match crate::scene::auto_layout::resolve(&mut page, &text_system) {
@@ -349,8 +279,7 @@ impl Workspace {
                 log::warn!("Could not resolve automatic layout: {error:#}");
             }
         }
-        let sources = crate::scene::components::sources(&page);
-        (page, sources)
+        page
     }
 
     pub(super) fn load_page(&mut self, page: Page, window: &mut Window, cx: &mut Context<Self>) {

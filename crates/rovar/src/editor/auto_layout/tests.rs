@@ -243,7 +243,7 @@ fn constraints_follow_frame_resize_and_manual_move_with_undo(cx: &mut TestAppCon
             this.undo_redo(true, window, cx);
             this.reflow_layout(cx);
             assert_eq!(this.shapes[0].rect.x, 380.);
-            let (page, _) = this.snapshot_page(cx);
+            let page = this.snapshot_page(cx);
             let saved = crate::document::Page::decode(&serde_json::to_vec(&page).unwrap()).unwrap();
             assert_eq!(saved.shapes[0].rect, rect(380., 250., 50., 30.));
             this.duplicate_selection(window, cx);

@@ -139,7 +139,7 @@ fn blend_controls_history_persistence_and_transparent_handles(cx: &mut TestAppCo
             assert!(!this.edit_layer_opacity("NaN"));
             assert!(!this.edit_layer_opacity("101"));
             this.sync_fields(cx);
-            let page = this.snapshot_page(cx).0;
+            let page = this.snapshot_page(cx);
             let decoded = Page::decode(&serde_json::to_vec(&page).unwrap()).unwrap();
             assert_eq!(decoded.shapes[1].layer, this.shapes[1].layer);
             cx.notify();

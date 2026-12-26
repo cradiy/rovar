@@ -210,7 +210,7 @@ fn mask_controls_preserve_sources_history_and_duplicate_references(cx: &mut Test
             this.undo_redo(true, window, cx);
             assert_eq!(this.hierarchy.groups[&3].mask, Some(1));
             assert_eq!(this.shapes, original);
-            let page = this.snapshot_page(cx).0;
+            let page = this.snapshot_page(cx);
             let loaded = Page::decode(&serde_json::to_vec(&page).unwrap()).unwrap();
             assert_eq!(loaded.hierarchy.groups[&3].mask, Some(1));
             this.duplicate_selection(window, cx);
@@ -218,7 +218,7 @@ fn mask_controls_preserve_sources_history_and_duplicate_references(cx: &mut Test
             let source = this.hierarchy.groups[&root].mask.unwrap();
             assert_ne!(source, 1);
             assert_eq!(this.hierarchy.parents[&source], root);
-            this.snapshot_page(cx).0.validate().unwrap();
+            this.snapshot_page(cx).validate().unwrap();
             source
         })
         .unwrap();
@@ -265,7 +265,7 @@ fn vector_mask_exports_clip_content_and_preserve_individual_exports(cx: &mut Tes
             this.set_selection(BTreeSet::from([1]), cx);
             this.delete_selected(cx);
             assert!(this.hierarchy.groups[&3].mask.is_none());
-            this.snapshot_page(cx).0.validate().unwrap();
+            this.snapshot_page(cx).validate().unwrap();
             this.undo_redo(false, window, cx);
             assert_eq!(this.hierarchy.groups[&3].mask, Some(1));
         })
@@ -306,7 +306,7 @@ fn boolean_mask_holes_nested_masks_and_component_instances(cx: &mut TestAppConte
             this.insert_document_component(&component, false, Some(point(200., 0.)), window, cx);
             let instance = this.selected_mask().unwrap();
             assert_ne!(this.hierarchy.groups[&instance].mask, Some(3));
-            this.snapshot_page(cx).0.validate().unwrap();
+            this.snapshot_page(cx).validate().unwrap();
             this.set_selection(BTreeSet::from([1]), cx);
             this.edit_shape(|s| s.rect.width = 80.);
             assert!(!this.mask_hit(4, point(90., 10.)));

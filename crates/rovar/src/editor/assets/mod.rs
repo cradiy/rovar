@@ -279,7 +279,7 @@ impl Workspace {
         let Some(rect) = crate::scene::components::bounds(&page, definition.root) else {
             return;
         };
-        let sources = crate::scene::components::sources(&page);
+        let sources = page.sources();
         let json = serde_json::to_vec(&crate::document::Document::single(page)).unwrap();
         self.assets.dialog = Some(Dialog::Save(SavedComponent {
             json,

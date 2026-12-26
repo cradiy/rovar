@@ -70,7 +70,7 @@ impl Workspace {
                 a.remap(|target| {
                     match a {
                         Action::SetProperty { property, .. } => {
-                            property.supports(&self.snapshot_page(cx).0, target)
+                            property.supports(&self.snapshot_page(cx), target)
                         }
                         Action::ScrollTo { .. } => self.layer_ids().contains(&target),
                         Action::Media { command, .. } => self
@@ -449,7 +449,7 @@ impl Workspace {
                         .map(|(i, (target, name))| (i, name, Some(Action::ScrollTo { target }))),
                 );
             } else if target_menu && let Some(Action::SetProperty { ref property, .. }) = action {
-                let page = self.snapshot_page(cx).0;
+                let page = self.snapshot_page(cx);
                 options.extend(
                     self.prototype_property_targets(cx)
                         .into_iter()

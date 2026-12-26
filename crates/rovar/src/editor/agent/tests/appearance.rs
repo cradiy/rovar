@@ -29,7 +29,7 @@ fn appearance_stacks_roundtrip_incrementally_and_undo_with_their_effects(cx: &mu
         // A previously removed stop must not reset the editor's allocation watermark.
         let removed = w.shapes[0].fill_layers[0].gradient.add_stop().unwrap();
         w.shapes[0].fill_layers[0].gradient.remove_stop(removed);
-        let before = w.snapshot_page(cx).0;
+        let before = w.snapshot_page(cx);
         let read = request(w, "nodes.get", json!({"page_id":w.pages.active,"revision":w.document_revision().to_string(),"ids":[uid]}));
         let nodes = execute(w, &read, window, cx).unwrap();
         let read_properties = &nodes["nodes"][0]["properties"];
@@ -37,7 +37,7 @@ fn appearance_stacks_roundtrip_incrementally_and_undo_with_their_effects(cx: &mu
             "effects":read_properties["effects"],"blend":read_properties["blend"]});
         let unchanged = apply(w, json!([{"op":"update","id":uid,"properties":properties}]));
         assert_eq!(execute(w, &unchanged, window, cx).unwrap()["changed"], false);
-        assert!(w.snapshot_page(cx).0 == before);
+        assert!(w.snapshot_page(cx) == before);
         let mut fills = properties["fills"].clone();
         fills[0]["hidden"] = json!(true);
         fills[1]["opacity"] = json!(0.35);
@@ -50,7 +50,7 @@ fn appearance_stacks_roundtrip_incrementally_and_undo_with_their_effects(cx: &mu
         let capture = request(w, "canvas.capture", json!({"page_id":w.pages.active,"revision":w.document_revision().to_string(),"node_id":uid}));
         assert!(execute(w, &capture, window, cx).unwrap()["data_base64"].is_string());
         w.undo_redo(false, window, cx);
-        assert!(w.snapshot_page(cx).0 == before);
+        assert!(w.snapshot_page(cx) == before);
         w.undo_redo(true, window, cx);
         let clear = apply(w, json!([{"op":"update","id":uid,"properties":{"fills":[],"strokes":[],"effects":[]}}]));
         let cleared = execute(w, &clear, window, cx).unwrap();
@@ -108,7 +108,7 @@ fn invalid_appearance_and_locked_targets_roll_back_entire_batches(cx: &mut TestA
         let setup = apply(w, json!([{"op":"create","ref":"$r","type":"rectangle","properties":{"rect":{"x":0,"y":0,"width":80,"height":80}}}]));
         let result = execute(w, &setup, window, cx).unwrap();
         let uid = result["created"]["$r"].clone();
-        let before = w.snapshot_page(cx).0;
+        let before = w.snapshot_page(cx);
         let revision = w.document_revision();
         for invalid in [
             json!({"fills":[{"paint":{"type":"solid","color":"bad"}}]}),
@@ -121,7 +121,7 @@ fn invalid_appearance_and_locked_targets_roll_back_entire_batches(cx: &mut TestA
         ] {
             let edit = apply(w, json!([{"op":"update","id":uid,"properties":{"opacity":0.2}}, {"op":"update","id":uid,"properties":invalid}]));
             assert!(execute(w, &edit, window, cx).is_err());
-            assert!(w.snapshot_page(cx).0 == before);
+            assert!(w.snapshot_page(cx) == before);
             assert_eq!(w.document_revision(), revision);
         }
         w.shapes[0].layer.locked = true;
@@ -144,11 +144,11 @@ fn closed_paths_accept_point_fills_and_reject_unsupported_effects_atomically(
         let result = execute(w, &setup, window, cx).unwrap();
         assert_eq!(result["nodes"][0]["properties"]["fills"][0]["paint"], points);
         let uid = result["created"]["$path"].clone();
-        let before = w.snapshot_page(cx).0;
+        let before = w.snapshot_page(cx);
         let invalid = apply(w, json!([{"op":"update","id":uid,"properties":{
             "fills":[],"effects":[{"type":"background_blur","enabled":true,"radius":4}]}}]));
         assert!(execute(w, &invalid, window, cx).is_err());
-        assert!(w.snapshot_page(cx).0 == before);
+        assert!(w.snapshot_page(cx) == before);
         for kind in ["radial", "angular", "diamond"] {
             let edit = apply(w, json!([{"op":"update","id":uid,"properties":{"fills":[{"paint":{
                 "type":"gradient","kind":kind,"stops":[{"position":0,"color":"#FF0000"},{"position":1,"color":"#0000FF"}]}}]}}]));

@@ -85,7 +85,7 @@ impl Workspace {
             .iter()
             .map(|p| {
                 if p.page.id == self.pages.active {
-                    self.snapshot_page(cx).0
+                    self.snapshot_page(cx)
                 } else {
                     p.page.clone()
                 }
@@ -108,7 +108,7 @@ impl Workspace {
             .iter()
             .filter_map(|state| {
                 if state.page.id == self.pages.active {
-                    (!self.hierarchy.components.is_empty()).then(|| self.snapshot_page(cx).0)
+                    (!self.hierarchy.components.is_empty()).then(|| self.snapshot_page(cx))
                 } else {
                     (!state.page.hierarchy.components.is_empty()).then(|| state.page.clone())
                 }
@@ -156,7 +156,7 @@ impl Workspace {
                 .insert(id.clone(), (signature.clone(), previous));
             let id = id.clone();
             let json = signature.clone();
-            let sources = model::sources(&definition.page);
+            let sources = definition.page.sources();
             let text_system = cx.text_system().clone();
             cx.spawn(async move |this, cx| {
                 let result = cx
@@ -267,7 +267,7 @@ impl Workspace {
             self.group_selection(cx);
         }
         let root = *self.selection_ids().first().unwrap();
-        let page = self.snapshot_page(cx).0;
+        let page = self.snapshot_page(cx);
         let Ok(template) = model::extract(&page, root) else {
             return;
         };
@@ -444,7 +444,7 @@ impl Workspace {
             return;
         }
         let before = self.page_edit(std::slice::from_ref(&self.pages.active), cx);
-        let mut page = self.snapshot_page(cx).0;
+        let mut page = self.snapshot_page(cx);
         let mut definitions = self.components.definitions.clone();
         if model::reset_instance(&mut page, root, &mut definitions).is_ok() {
             self.components.definitions = definitions;

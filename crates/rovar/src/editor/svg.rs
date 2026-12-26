@@ -171,7 +171,7 @@ impl Workspace {
         };
         let active = self.pages.active == pending.page;
         let Some(mut page) = (if active {
-            Some(self.snapshot_page(cx).0)
+            Some(self.snapshot_page(cx))
         } else {
             self.pages
                 .entries

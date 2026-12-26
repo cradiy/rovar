@@ -23,7 +23,7 @@ fn prototype_scroll_settings_and_targets_roundtrip_duplicate_and_roll_back_atomi
         let result = execute(w, &setup, window, cx).unwrap();
         let frame = result["created"]["$frame"].as_str().unwrap();
         let button = result["created"]["$button"].as_str().unwrap();
-        let original = w.snapshot_page(cx).0;
+        let original = w.snapshot_page(cx);
         let node = result["nodes"].as_array().unwrap().iter().find(|n| n["id"] == button).unwrap();
         assert_eq!(node["interactions"]["fixed"], true);
         assert_eq!(node["interactions"]["click"]["action"]["actions"][0]["target"], result["created"]["$item"]);
@@ -33,16 +33,16 @@ fn prototype_scroll_settings_and_targets_roundtrip_duplicate_and_roll_back_atomi
             {"op":"set_prototype","id":button,"scroll":"vertical"}
         ]));
         assert_eq!(execute(w, &invalid, window, cx).unwrap_err().operation, Some(1));
-        assert!(w.snapshot_page(cx).0 == original);
+        assert!(w.snapshot_page(cx) == original);
         let invalid_actions = apply(w, json!([{"op":"set_interaction","id":button,"trigger":"click","action":{"type":"multiple","actions":[
             {"type":"set_property","target":frame,"property":{"property":"opacity","value":0.4}},
             {"type":"set_property","target":frame,"property":{"property":"width","value":-10}}
         ]}}]));
         assert!(execute(w, &invalid_actions, window, cx).is_err());
-        assert!(w.snapshot_page(cx).0 == original);
+        assert!(w.snapshot_page(cx) == original);
         let duplicate = apply(w, json!([{"op":"duplicate","id":frame,"ref":"$copy","offset":{"x":300,"y":0}}]));
         let copied = execute(w, &duplicate, window, cx).unwrap();
-        let page = w.snapshot_page(cx).0;
+        let page = w.snapshot_page(cx);
         let root = model::lookup(&page, copied["created"]["$copy"].as_str().unwrap(), &BTreeMap::new()).unwrap();
         assert_eq!(page.hierarchy.interactions[&root].scroll, ScrollAxis::Both);
         let ids = crate::scene::components::subtree(&page, root);
@@ -60,8 +60,8 @@ fn prototype_scroll_settings_and_targets_roundtrip_duplicate_and_roll_back_atomi
         let loaded = crate::document::load(&path).unwrap().into_document().unwrap();
         assert_eq!(loaded.pages[0].hierarchy.interactions, page.hierarchy.interactions);
         w.undo_redo(false, window, cx);
-        assert!(w.snapshot_page(cx).0 == original);
+        assert!(w.snapshot_page(cx) == original);
         w.undo_redo(true, window, cx);
-        assert!(w.snapshot_page(cx).0 == page);
+        assert!(w.snapshot_page(cx) == page);
     }).unwrap();
 }

@@ -110,7 +110,7 @@ fn audio_import_preserves_source_and_stays_out_of_presented_artwork(cx: &mut Tes
                     command: MediaCommand::Play
                 })
             );
-            let page = w.snapshot_page(cx).0;
+            let page = w.snapshot_page(cx);
             page.validate().unwrap();
             let doc = crate::document::Document::single(page);
             crate::document::Document::decode(&serde_json::to_vec(&doc).unwrap()).unwrap();

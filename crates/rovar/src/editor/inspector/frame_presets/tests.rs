@@ -42,7 +42,7 @@ fn frame_menu_resizes_document_and_undoes_in_one_step(cx: &mut TestAppContext) {
             this.next_id = 3;
             this.reflow_layout(cx);
             (
-                serde_json::to_value(this.snapshot_page(cx).0).unwrap(),
+                serde_json::to_value(this.snapshot_page(cx)).unwrap(),
                 this.history.borrow().undo_len(),
             )
         })
@@ -59,7 +59,7 @@ fn frame_menu_resizes_document_and_undoes_in_one_step(cx: &mut TestAppContext) {
             assert_eq!(this.inspector.fields[3].read(cx).value(), "402");
             assert_eq!(this.inspector.fields[4].read(cx).value(), "874");
             assert_eq!(this.history.borrow().undo_len(), depth + 1);
-            serde_json::to_value(this.snapshot_page(cx).0).unwrap()
+            serde_json::to_value(this.snapshot_page(cx)).unwrap()
         })
         .unwrap();
     handle
@@ -67,13 +67,13 @@ fn frame_menu_resizes_document_and_undoes_in_one_step(cx: &mut TestAppContext) {
             this.undo_redo(false, window, cx);
             this.reflow_layout(cx);
             assert_eq!(
-                serde_json::to_value(this.snapshot_page(cx).0).unwrap(),
+                serde_json::to_value(this.snapshot_page(cx)).unwrap(),
                 original
             );
             this.undo_redo(true, window, cx);
             this.reflow_layout(cx);
             assert_eq!(
-                serde_json::to_value(this.snapshot_page(cx).0).unwrap(),
+                serde_json::to_value(this.snapshot_page(cx)).unwrap(),
                 resized
             );
         })
@@ -143,7 +143,7 @@ fn frame_preset_preserves_limits_and_restores_hug_and_wrapping_on_undo(cx: &mut 
             }
             this.next_id = 5;
             this.reflow_layout(cx);
-            let original = serde_json::to_value(this.snapshot_page(cx).0).unwrap();
+            let original = serde_json::to_value(this.snapshot_page(cx)).unwrap();
             let page = this.pages.active.clone();
             this.apply_frame_preset(1, &page, [320., 568.], window, cx);
             assert_eq!(this.boards[0].rect.width, 360.);
@@ -154,7 +154,7 @@ fn frame_preset_preserves_limits_and_restores_hug_and_wrapping_on_undo(cx: &mut 
             this.undo_redo(false, window, cx);
             this.reflow_layout(cx);
             assert_eq!(
-                serde_json::to_value(this.snapshot_page(cx).0).unwrap(),
+                serde_json::to_value(this.snapshot_page(cx)).unwrap(),
                 original
             );
         })

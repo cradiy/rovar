@@ -22,7 +22,7 @@ impl Workspace {
         if params.ids.len() > p::MAX_NODES {
             return Err(Error::invalid("ID count must not exceed 200"));
         }
-        let (page, _) = self.snapshot_page(cx);
+        let page = self.snapshot_page(cx);
         let ids = params
             .ids
             .iter()

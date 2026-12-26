@@ -160,7 +160,7 @@ fn svg_import_creates_editable_group_preserves_transforms_and_undo(cx: &mut Test
             let shape = w.shapes.iter().find(|s| s.name == "box").unwrap().clone();
             assert_eq!((shape.rect.width, shape.rect.height), (20., 30.));
             assert_eq!(shape.color, rovar_core::paint::rgb(0xff0000));
-            let saved = serde_json::to_value(w.snapshot_page(cx).0).unwrap();
+            let saved = serde_json::to_value(w.snapshot_page(cx)).unwrap();
             let page = crate::document::Page::decode(&serde_json::to_vec(&saved).unwrap()).unwrap();
             assert!(page.assets.is_empty());
             let job = crate::render::export::Job {
@@ -204,7 +204,7 @@ fn svg_import_creates_editable_group_preserves_transforms_and_undo(cx: &mut Test
             assert!(w.shapes.is_empty());
             assert!(w.hierarchy.groups.is_empty());
             w.undo_redo(true, window, cx);
-            assert_eq!(serde_json::to_value(w.snapshot_page(cx).0).unwrap(), saved);
+            assert_eq!(serde_json::to_value(w.snapshot_page(cx)).unwrap(), saved);
             w.set_selection(std::collections::BTreeSet::from([shape.id]), cx);
             w.enter_vector_edit(shape.id, window, cx);
             assert!(w.vector_edit.is_some());
@@ -247,7 +247,8 @@ fn svg_automatically_keeps_vector_source_after_original_is_removed(cx: &mut Test
     handle
         .update(&mut visual.cx, |w, window, cx| {
             assert_eq!(w.shapes[0].kind, ShapeKind::Svg);
-            let (page, assets) = w.snapshot_page(cx);
+            let page = w.snapshot_page(cx);
+            let assets = page.sources();
             page.validate().unwrap();
             assert_eq!(assets[0].path.bytes(), source.as_bytes());
             let file = dir.path().join("saved.rovar");

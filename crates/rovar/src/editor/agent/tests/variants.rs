@@ -28,7 +28,7 @@ fn resetting_instances_restores_content_and_structure_atomically(cx: &mut TestAp
         let setup = setup(w);
         let result = execute(w, &setup, window, cx).unwrap();
         let nodes = &result["created"];
-        let page = w.snapshot_page(cx).0;
+        let page = w.snapshot_page(cx);
         let root = id(&page, &nodes["$instance"]);
         let source = id(&page, &nodes["$label"]);
         let label = page.hierarchy.components[&root].nodes[&source];
@@ -39,25 +39,25 @@ fn resetting_instances_restores_content_and_structure_atomically(cx: &mut TestAp
             {"op":"set_interaction","id":nodes["$instance"],"trigger":"click","action":{"type":"back"}}
         ]));
         let extras = execute(w, &edit, window, cx).unwrap();
-        let before = w.snapshot_page(cx).0;
+        let before = w.snapshot_page(cx);
         let reset = apply(w, json!([{"op":"reset_component","id":nodes["$instance"]}]));
         execute(w, &reset, window, cx).unwrap();
-        let after = w.snapshot_page(cx).0;
+        let after = w.snapshot_page(cx);
         assert_eq!(after.node_ids()[&label], uid);
         assert_eq!(after.texts.iter().find(|t|t.id == label).unwrap().content, "Default");
         assert_eq!(components::bounds(&before, root), components::bounds(&after, root));
         assert!(!after.node_ids().values().any(|id|id.to_string() == extras["created"]["$extra"].as_str().unwrap()));
         assert!(after.hierarchy.interactions.get(&root).is_none_or(|i|i.click.is_none()));
         w.undo_redo(false, window, cx);
-        assert!(w.snapshot_page(cx).0 == before);
+        assert!(w.snapshot_page(cx) == before);
         w.undo_redo(true, window, cx);
-        assert!(w.snapshot_page(cx).0 == after);
+        assert!(w.snapshot_page(cx) == after);
         w.undo_redo(false, window, cx);
         w.texts.iter_mut().find(|t|t.id == label).unwrap().layer.locked = true;
-        let protected = w.snapshot_page(cx).0;
+        let protected = w.snapshot_page(cx);
         let reset = apply(w, reset.params["operations"].clone());
         assert_eq!(execute(w, &reset, window, cx).unwrap_err().code, "LOCKED");
-        assert!(w.snapshot_page(cx).0 == protected);
+        assert!(w.snapshot_page(cx) == protected);
         let invalid = apply(w, json!([{"op":"reset_component","id":nodes["$master"]}]));
         assert!(execute(w, &invalid, window, cx).is_err());
     }).unwrap();
@@ -73,7 +73,7 @@ fn switching_variants_preserves_instance_identity_overrides_interactions_and_und
         let result=execute(w,&setup,window,cx).unwrap();
         let nodes=&result["created"];
         let defs=&result["created_components"];
-        let page=w.snapshot_page(cx).0;
+        let page=w.snapshot_page(cx);
         let source_label=id(&page,&nodes["$label"]);
         let source_background=id(&page,&nodes["$background"]);
         let active=id(&page,&nodes["$active_master"]);
@@ -90,10 +90,10 @@ fn switching_variants_preserves_instance_identity_overrides_interactions_and_und
             {"op":"set_interaction","id":nodes["$instance"],"trigger":"click","action":{"type":"back"}}
         ]));
         execute(w,&edit,window,cx).unwrap();
-        let before=w.snapshot_page(cx).0;
+        let before=w.snapshot_page(cx);
         let switch=apply(w,json!([{"op":"switch_variant","id":nodes["$instance"],"component":defs["$active"]}]));
         execute(w,&switch,window,cx).unwrap();
-        let after=w.snapshot_page(cx).0;
+        let after=w.snapshot_page(cx);
         assert_eq!(after.node_ids()[&instance],uuids[&instance]);
         assert_eq!(after.node_ids()[&label],uuids[&label]);
         assert_eq!(after.texts.iter().find(|t|t.id==label).unwrap().content,"Custom label");
@@ -104,9 +104,9 @@ fn switching_variants_preserves_instance_identity_overrides_interactions_and_und
         let noop=apply(w,switch.params["operations"].clone());
         assert_eq!(execute(w,&noop,window,cx).unwrap()["changed"],false);
         w.undo_redo(false,window,cx);
-        assert!(w.snapshot_page(cx).0==before);
+        assert!(w.snapshot_page(cx)==before);
         w.undo_redo(true,window,cx);
-        assert!(w.snapshot_page(cx).0==after);
+        assert!(w.snapshot_page(cx)==after);
         let list=request(w,"components.list",json!({}));
         let listed=execute(w,&list,window,cx).unwrap();
         assert_eq!(listed["sets"][0]["variants"].as_array().unwrap().len(),2);
@@ -118,10 +118,10 @@ fn switching_variants_preserves_instance_identity_overrides_interactions_and_und
         assert_eq!(loaded.component_sets,w.components.sets);
         assert_eq!(loaded.pages[0].hierarchy.components[&instance].component,defs["$active"].as_str().unwrap());
         w.shapes.iter_mut().find(|s|s.id==background).unwrap().layer.locked=true;
-        let protected=w.snapshot_page(cx).0;
+        let protected=w.snapshot_page(cx);
         let blocked=apply(w,json!([{"op":"switch_variant","id":nodes["$instance"],"component":defs["$default"]}]));
         assert_eq!(execute(w,&blocked,window,cx).unwrap_err().code,"LOCKED");
-        assert!(w.snapshot_page(cx).0==protected);
+        assert!(w.snapshot_page(cx)==protected);
     }).unwrap();
 }
 
@@ -133,7 +133,7 @@ fn variant_metadata_is_undoable_and_invalid_batches_roll_back(cx: &mut TestAppCo
         let result=execute(w,&setup,window,cx).unwrap();
         let set=result["created_variant_sets"]["$set"].clone();
         let defs=&result["created_components"];
-        let before=w.snapshot_page(cx).0;
+        let before=w.snapshot_page(cx);
         let original_sets=w.components.sets.clone();
         let rename=apply(w,json!([
             {"op":"rename_variant_set","id":set,"name":"Controls"},
@@ -142,7 +142,7 @@ fn variant_metadata_is_undoable_and_invalid_batches_roll_back(cx: &mut TestAppCo
         let renamed=execute(w,&rename,window,cx).unwrap();
         assert_eq!(renamed["changed"],true);
         assert_eq!(renamed["changed_pages"],json!([]));
-        assert!(w.snapshot_page(cx).0==before);
+        assert!(w.snapshot_page(cx)==before);
         assert_eq!(execute(w,&rename,window,cx).unwrap(),renamed);
         w.undo_redo(false,window,cx);
         assert_eq!(w.components.sets,original_sets);
@@ -159,7 +159,7 @@ fn variant_metadata_is_undoable_and_invalid_batches_roll_back(cx: &mut TestAppCo
             let edit=apply(w,json!([{"op":"rename_variant_set","id":set,"name":"Must roll back"},invalid]));
             assert_eq!(execute(w,&edit,window,cx).unwrap_err().operation,Some(1));
             assert_eq!(w.document_revision(),revision);
-            assert!(w.snapshot_page(cx).0==before);
+            assert!(w.snapshot_page(cx)==before);
             assert_eq!(w.components.sets,sets);
             assert!(w.components.definitions==definitions);
         }
@@ -207,7 +207,7 @@ fn background_variant_switches_preserve_view_and_locked_masters_block_metadata_e
                 w.agent_page(&other_id, cx).hierarchy.components[&root].component,
                 defs["$active"].as_str().unwrap()
             );
-            let original = w.snapshot_page(cx).0;
+            let original = w.snapshot_page(cx);
             let master = id(&original, &result["created"]["$master"]);
             w.hierarchy.groups.get_mut(&master).unwrap().layer.locked = true;
             let sets = w.components.sets.clone();

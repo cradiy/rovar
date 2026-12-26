@@ -181,7 +181,7 @@ impl Workspace {
         let Some(Action::SetProperty { target, .. }) = self.prototype_action(id, trigger) else {
             return false;
         };
-        if !property.supports(&self.snapshot_page(cx).0, target) {
+        if !property.supports(&self.snapshot_page(cx), target) {
             return false;
         }
         let before = self.snapshot_hierarchy();

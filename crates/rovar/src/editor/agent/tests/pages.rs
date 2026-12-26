@@ -18,7 +18,7 @@ fn page_batches_preserve_identity_rollback_and_undo_as_one_edit(cx: &mut TestApp
             {"op":"create_component","id":"$shape","ref":"$component","name":"Card"}
         ]));
         execute(w, &setup, window, cx).unwrap();
-        let original = w.snapshot_page(cx).0;
+        let original = w.snapshot_page(cx);
         let before_revision = w.document_revision();
         let edit = edit_pages(w, json!([
             {"op":"duplicate","id":original_id,"ref":"$copy","name":"Copy"},
@@ -49,7 +49,7 @@ fn page_batches_preserve_identity_rollback_and_undo_as_one_edit(cx: &mut TestApp
         assert!(w.agent_pages(cx) == snapshot);
         w.undo_redo(false, window, cx);
         assert_eq!(w.pages.entries.len(), 1);
-        assert!(w.snapshot_page(cx).0 == original);
+        assert!(w.snapshot_page(cx) == original);
         assert_eq!(execute(w, &edit, window, cx).unwrap(), result);
         assert_eq!(w.pages.entries.len(), 1, "retries acknowledge history without reapplying it");
         w.undo_redo(true, window, cx);
@@ -87,7 +87,7 @@ fn inactive_page_edits_and_captures_leave_live_content_selection_and_view_intact
         w.set_selection([shape].into(), cx);
         w.view.zoom = 0.75;
         w.view.pan = point(123., 456.);
-        let live = w.snapshot_page(cx).0;
+        let live = w.snapshot_page(cx);
         let view = w.view_state();
         let selection = w.selection_ids();
         let edit = request(w, "document.apply", json!({"page_id":other,
@@ -99,7 +99,7 @@ fn inactive_page_edits_and_captures_leave_live_content_selection_and_view_intact
         let edited = execute(w, &edit, window, cx).unwrap();
         let node = edited["created"]["$frame"].clone();
         assert_eq!(w.pages.active, active);
-        assert!(w.snapshot_page(cx).0 == live);
+        assert!(w.snapshot_page(cx) == live);
         assert_eq!(w.view_state(), view);
         assert_eq!(w.selection_ids(), selection);
         let read = request(w, "nodes.get", json!({"page_id":other,"revision":w.document_revision().to_string()}));
@@ -120,12 +120,12 @@ fn inactive_page_edits_and_captures_leave_live_content_selection_and_view_intact
         execute(w, &back, window, cx).unwrap();
         assert_eq!(w.view_state(), view);
         assert_eq!(w.selection_ids(), selection);
-        assert!(w.snapshot_page(cx).0 == live);
+        assert!(w.snapshot_page(cx) == live);
         execute(w, &activate, window, cx).unwrap();
         assert_eq!(w.pages.active, active, "an activation retry must not switch again");
         w.undo_redo(false, window, cx);
         assert!(w.agent_page(&other, cx).node_ids().is_empty());
-        assert!(w.snapshot_page(cx).0 == live);
+        assert!(w.snapshot_page(cx) == live);
         w.undo_redo(true, window, cx);
         assert_eq!(w.agent_page(&other, cx).node_ids().len(), 3);
     }).unwrap();

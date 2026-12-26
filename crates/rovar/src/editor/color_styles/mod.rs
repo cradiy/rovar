@@ -207,7 +207,7 @@ impl Workspace {
         } else {
             self.seal_text_edits(cx);
             let before = self.page_edit(std::slice::from_ref(&self.pages.active), cx);
-            let mut page = self.snapshot_page(cx).0;
+            let mut page = self.snapshot_page(cx);
             if let Some(shape) = page
                 .shapes
                 .iter_mut()
