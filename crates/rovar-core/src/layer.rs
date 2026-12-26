@@ -1,3 +1,4 @@
+use std::collections::{BTreeSet, HashMap};
 pub mod order;
 
 #[derive(Clone, Copy, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
@@ -35,5 +36,269 @@ impl LayerState {
     }
     pub fn editable(self) -> bool {
         !self.locked && !self.hidden
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[cfg_attr(any(unix, windows), derive(schemars::JsonSchema))]
+#[serde(rename_all = "snake_case")]
+pub enum Operation {
+    Union,
+    Subtract,
+    Intersect,
+    Exclude,
+}
+
+impl Operation {
+    pub const ALL: [Self; 4] = [Self::Union, Self::Subtract, Self::Intersect, Self::Exclude];
+    pub fn key(self) -> &'static str {
+        match self {
+            Self::Union => "boolean-union",
+            Self::Subtract => "boolean-subtract",
+            Self::Intersect => "boolean-intersect",
+            Self::Exclude => "boolean-exclude",
+        }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct LayerGroup {
+    /// Direct child whose closed contour clips the other children.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub mask: Option<usize>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub boolean: Option<Operation>,
+    #[serde(default, skip_serializing_if = "uuid::Uuid::is_nil")]
+    pub uid: uuid::Uuid,
+    pub name: String,
+    pub board: Option<usize>,
+    pub layer: LayerState,
+}
+
+/// Group membership is independent of the board coordinate system.
+#[derive(Clone, Default, PartialEq, serde::Serialize, serde::Deserialize)]
+#[serde(bound(deserialize = "I: serde::Deserialize<'de>, E: serde::de::DeserializeOwned"))]
+pub struct Hierarchy<I, E> {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub start: Option<usize>,
+    #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    pub interactions: std::collections::BTreeMap<usize, I>,
+    #[serde(
+        default,
+        alias = "shadows",
+        deserialize_with = "deserialize_list",
+        skip_serializing_if = "std::collections::BTreeMap::is_empty"
+    )]
+    pub effects: std::collections::BTreeMap<usize, Vec<E>>,
+    #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    pub exports: std::collections::BTreeMap<usize, Vec<crate::export::Preset>>,
+    #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    pub components: std::collections::BTreeMap<usize, crate::components::Binding>,
+    #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    pub layouts: std::collections::BTreeMap<usize, crate::auto_layout::Container>,
+    #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    pub sizing: std::collections::BTreeMap<usize, crate::auto_layout::Sizing>,
+    pub groups: std::collections::BTreeMap<usize, LayerGroup>,
+    pub parents: std::collections::BTreeMap<usize, usize>,
+    pub names: std::collections::BTreeMap<usize, String>,
+    /// Bottom to top; newly created objects not in this list sort above it.
+    pub order: Vec<usize>,
+}
+
+pub trait InteractionTargets: Sized {
+    fn retain_targets(&self, ids: &BTreeSet<usize>) -> Option<Self>;
+}
+
+pub type Children = HashMap<Option<usize>, Vec<usize>>;
+
+pub fn descendants(children: &Children, roots: impl IntoIterator<Item = usize>) -> BTreeSet<usize> {
+    let mut pending: Vec<_> = roots.into_iter().collect();
+    let mut visited = BTreeSet::new();
+    while let Some(id) = pending.pop() {
+        if visited.insert(id) {
+            pending.extend(children.get(&Some(id)).into_iter().flatten().copied());
+        }
+    }
+
+    visited
+}
+
+impl<I, E> Hierarchy<I, E> {
+    /// Objects supply their board; explicit group membership takes precedence.
+    pub fn children(&self, objects: impl IntoIterator<Item = (usize, Option<usize>)>) -> Children {
+        let mut children = Children::new();
+        for (id, board) in objects
+            .into_iter()
+            .chain(self.groups.iter().map(|(id, g)| (*id, g.board)))
+        {
+            let parent = self.parents.get(&id).copied().or(board);
+            children.entry(parent).or_default().push(id);
+        }
+        children
+    }
+
+    /// Remove empty branches bottom-up. Layout frames can exist without children.
+    pub fn prune_empty_groups(&mut self, mut children: Children) {
+        let mut empty: Vec<_> = self
+            .groups
+            .keys()
+            .copied()
+            .filter(|id| !self.layouts.contains_key(id) && !children.contains_key(&Some(*id)))
+            .collect();
+        while let Some(id) = empty.pop() {
+            self.groups.remove(&id);
+            if let Some(parent) = self.parents.remove(&id)
+                && let Some(siblings) = children.get_mut(&Some(parent))
+            {
+                // Only the count matters while pruning.
+                siblings.pop();
+                if siblings.is_empty()
+                    && self.groups.contains_key(&parent)
+                    && !self.layouts.contains_key(&parent)
+                {
+                    empty.push(parent);
+                }
+            }
+        }
+    }
+
+    /// Replace the topmost selected sibling with the new group in bottom-to-top order.
+    pub fn group(
+        &mut self,
+        id: usize,
+        group: LayerGroup,
+        parent: Option<usize>,
+        selected: &BTreeSet<usize>,
+        mut siblings: Vec<usize>,
+    ) -> Vec<usize> {
+        let top = siblings
+            .iter()
+            .rposition(|item| selected.contains(item))
+            .expect("group requires selected siblings");
+        siblings[top] = id;
+        siblings.retain(|item| !selected.contains(item));
+        if let Some(parent) = parent.filter(|p| self.groups.contains_key(p)) {
+            self.parents.insert(id, parent);
+        }
+        self.groups.insert(id, group);
+        self.parents
+            .extend(selected.iter().map(|child| (*child, id)));
+        siblings
+    }
+
+    pub fn ungroup(
+        &mut self,
+        id: usize,
+        children: &[usize],
+        mut siblings: Vec<usize>,
+    ) -> Vec<usize> {
+        let at = siblings
+            .iter()
+            .position(|item| *item == id)
+            .expect("group must be a sibling");
+        siblings.splice(at..=at, children.iter().copied());
+        let parent = self.parents.remove(&id);
+        for child in children {
+            if let Some(parent) = parent {
+                self.parents.insert(*child, parent);
+            } else {
+                self.parents.remove(child);
+            }
+        }
+        self.groups.remove(&id);
+        self.components.remove(&id);
+        self.order.retain(|item| *item != id);
+        self.layouts.remove(&id);
+        self.sizing.remove(&id);
+        self.exports.remove(&id);
+        self.effects.remove(&id);
+        self.interactions.remove(&id);
+        siblings
+    }
+}
+
+impl<I: InteractionTargets, E> Hierarchy<I, E> {
+    pub fn retain_layers(&mut self, ids: &BTreeSet<usize>) {
+        self.groups.retain(|id, _| ids.contains(id));
+        self.parents
+            .retain(|id, p| ids.contains(id) && ids.contains(p));
+        self.names.retain(|id, _| ids.contains(id));
+        self.order.retain(|id| ids.contains(id));
+        self.layouts.retain(|id, _| ids.contains(id));
+        self.sizing.retain(|id, _| ids.contains(id));
+        self.exports.retain(|id, _| ids.contains(id));
+        self.effects.retain(|id, _| ids.contains(id));
+        self.retain_interactions(ids);
+        self.components.retain(|id, _| ids.contains(id));
+    }
+
+    pub fn retain_interactions(&mut self, ids: &BTreeSet<usize>) {
+        self.start = self.start.filter(|id| ids.contains(id));
+        self.interactions.retain(|id, interaction| {
+            if let Some(value) = interaction.retain_targets(ids) {
+                *interaction = value;
+                ids.contains(id)
+            } else {
+                false
+            }
+        });
+    }
+}
+
+fn upgrade_published_shadow(value: &mut serde_json::Value) {
+    if let Some(fields) = value.as_object_mut()
+        && !fields.contains_key("type")
+        && !fields.contains_key("kind")
+    {
+        fields.insert("type".into(), "shadow".into());
+        fields.insert("kind".into(), "drop".into());
+    }
+}
+
+fn deserialize_list<'de, Effect: serde::de::DeserializeOwned, D: serde::Deserializer<'de>>(
+    deserializer: D,
+) -> Result<std::collections::BTreeMap<usize, Vec<Effect>>, D::Error> {
+    use serde::Deserialize;
+    let mut map =
+        std::collections::BTreeMap::<usize, Vec<serde_json::Value>>::deserialize(deserializer)?;
+    for effects in map.values_mut() {
+        for effect in effects {
+            upgrade_published_shadow(effect);
+        }
+    }
+    map.into_iter()
+        .map(|(id, effects)| {
+            effects
+                .into_iter()
+                .map(|v| serde_json::from_value(v).map_err(serde::de::Error::custom))
+                .collect::<Result<Vec<_>, _>>()
+                .map(|effects| (id, effects))
+        })
+        .collect()
+}
+
+/// Normalize published shadow lists in component and synchronization baselines.
+pub fn upgrade_json_effects(value: &mut serde_json::Value) {
+    if !["boards", "shapes", "texts"]
+        .iter()
+        .all(|key| value.get(*key).is_some())
+    {
+        return;
+    }
+    let Some(hierarchy) = value.get_mut("hierarchy").and_then(|h| h.as_object_mut()) else {
+        return;
+    };
+    if hierarchy.contains_key("effects") {
+        return;
+    }
+    if let Some(mut effects) = hierarchy.remove("shadows") {
+        if let Some(map) = effects.as_object_mut() {
+            for list in map.values_mut().filter_map(|list| list.as_array_mut()) {
+                for effect in list {
+                    upgrade_published_shadow(effect);
+                }
+            }
+        }
+        hierarchy.insert("effects".into(), effects);
     }
 }

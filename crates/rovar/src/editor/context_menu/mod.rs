@@ -256,7 +256,7 @@ impl Workspace {
                     for operation in crate::scene::boolean::Operation::ALL {
                         menu = menu.item(item(
                             operation.key(),
-                            operation.label(),
+                            crate::i18n::t(operation.key()),
                             GpuiIcons::LucideLayers,
                             "",
                             Command::Boolean(operation),

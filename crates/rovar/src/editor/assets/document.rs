@@ -56,25 +56,10 @@ impl Workspace {
                 text.board = None;
             }
         }
-        document
-            .hierarchy
-            .groups
-            .retain(|id, _| included.contains(id));
+        document.hierarchy.retain_layers(&included);
         for group in document.hierarchy.groups.values_mut() {
             group.board = group.board.filter(|id| boards.contains(id));
         }
-        document
-            .hierarchy
-            .layouts
-            .retain(|id, _| included.contains(id));
-        document
-            .hierarchy
-            .sizing
-            .retain(|id, _| included.contains(id));
-        document
-            .hierarchy
-            .exports
-            .retain(|id, _| included.contains(id));
         for (id, layout) in &mut document.hierarchy.layouts {
             if document
                 .hierarchy
@@ -87,16 +72,6 @@ impl Workspace {
                 layout.frame.y -= bounds.y;
             }
         }
-        document
-            .hierarchy
-            .parents
-            .retain(|id, parent| included.contains(id) && included.contains(parent));
-        document
-            .hierarchy
-            .names
-            .retain(|id, _| included.contains(id));
-        document.hierarchy.retain_interactions(&included);
-        document.hierarchy.order.retain(|id| included.contains(id));
         if roots.len() > 1 {
             let id = document.next_id;
             document.next_id += 1;

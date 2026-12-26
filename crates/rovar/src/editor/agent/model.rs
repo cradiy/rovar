@@ -441,19 +441,9 @@ pub(super) fn apply(
             page.shapes.retain(|n| !removed.contains(&n.id));
             page.texts.retain(|n| !removed.contains(&n.id));
             page.assets.retain(|n| !removed.contains(&n.object));
-            let h = &mut page.hierarchy;
-            h.groups.retain(|id, _| !removed.contains(id));
-            h.components.retain(|id, _| !removed.contains(id));
-            h.parents
-                .retain(|id, parent| !removed.contains(id) && !removed.contains(parent));
-            h.order.retain(|id| !removed.contains(id));
-            h.names.retain(|id, _| !removed.contains(id));
-            h.layouts.retain(|id, _| !removed.contains(id));
-            h.sizing.retain(|id, _| !removed.contains(id));
-            h.effects.retain(|id, _| !removed.contains(id));
-            h.exports.retain(|id, _| !removed.contains(id));
+            page.hierarchy.groups.retain(|id, _| !removed.contains(id));
             let remaining = components::ids(page);
-            page.hierarchy.retain_interactions(&remaining);
+            page.hierarchy.retain_layers(&remaining);
         }
     }
     Ok(())

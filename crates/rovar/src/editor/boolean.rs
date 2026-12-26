@@ -93,8 +93,11 @@ impl Workspace {
             }
             let before = self.snapshot_hierarchy();
             let group = self.hierarchy.groups.get_mut(&id).unwrap();
-            if Operation::ALL.iter().any(|op| group.name == op.label()) {
-                group.name = operation.label().to_owned();
+            if Operation::ALL
+                .iter()
+                .any(|op| group.name == crate::i18n::t(op.key()))
+            {
+                group.name = crate::i18n::t(operation.key()).to_owned();
             }
             group.boolean = Some(operation);
             self.history.borrow_mut().record(vec![before], None);
@@ -162,7 +165,7 @@ impl Workspace {
                             .min_w_0()
                             .when(!toolbar, |el| el.flex_1())
                             .truncate()
-                            .child(selected.map_or(t("boolean-operations"), Operation::label)),
+                            .child(selected.map_or(t("boolean-operations"), |op| t(op.key()))),
                     )
                     .child(icon(GpuiIcons::LucideChevronDown, 12.).flex_shrink_0()),
             )
@@ -195,7 +198,7 @@ impl Workspace {
                                         .debug_selector(|| "boolean-current-option".into()),
                                 )
                             }))
-                            .child(operation.label())
+                            .child(crate::i18n::t(operation.key()))
                             .on_click(cx.listener(move |this, _, window, cx| {
                                 this.apply_boolean(operation, window, cx)
                             }))

@@ -51,19 +51,13 @@ impl Workspace {
     }
 
     fn hierarchy_children_unordered(&self) -> HashMap<Option<usize>, Vec<usize>> {
-        let mut children: HashMap<Option<usize>, Vec<usize>> = HashMap::new();
-        for (id, board) in self
-            .boards
-            .iter()
-            .map(|b| (b.id, None))
-            .chain(self.shapes.iter().map(|s| (s.id, s.board)))
-            .chain(self.texts.iter().map(|t| (t.id, t.board)))
-            .chain(self.hierarchy.groups.iter().map(|(id, g)| (*id, g.board)))
-        {
-            let parent = self.hierarchy.parents.get(&id).copied().or(board);
-            children.entry(parent).or_default().push(id);
-        }
-        children
+        self.hierarchy.children(
+            self.boards
+                .iter()
+                .map(|b| (b.id, None))
+                .chain(self.shapes.iter().map(|s| (s.id, s.board)))
+                .chain(self.texts.iter().map(|t| (t.id, t.board))),
+        )
     }
 
     pub(super) fn ordered_children(&self, parent: Option<usize>) -> Vec<usize> {
@@ -168,13 +162,7 @@ impl Workspace {
 
     pub(super) fn descendants(&self, roots: &BTreeSet<usize>) -> BTreeSet<usize> {
         let children = self.hierarchy_children_unordered();
-        let mut pending: Vec<_> = roots.iter().copied().collect();
-        let mut visited = BTreeSet::new();
-        while let Some(id) = pending.pop() {
-            if visited.insert(id) {
-                pending.extend(children.get(&Some(id)).into_iter().flatten().copied());
-            }
-        }
+        let mut visited = rovar_core::layer::descendants(&children, roots.iter().copied());
         for id in roots {
             if !self.hierarchy.groups.contains_key(id) && self.object_info(*id).is_none() {
                 visited.remove(id);
@@ -322,10 +310,6 @@ impl Workspace {
         }
         self.seal_text_edits(cx);
         let before = self.snapshot_hierarchy();
-        let mut order = self.ordered_children(parent);
-        let at = order.iter().rposition(|id| ids.contains(id)).unwrap();
-        let above = order[at + 1..].to_vec();
-        order.retain(|id| !ids.contains(id));
         let id = self.next_id;
         self.next_id += 1;
         let board = parent.and_then(|p| {
@@ -335,7 +319,8 @@ impl Workspace {
                 self.hierarchy.groups.get(&p).and_then(|g| g.board)
             }
         });
-        self.hierarchy.groups.insert(
+        let order = self.ordered_children(parent);
+        let order = self.hierarchy.group(
             id,
             LayerGroup {
                 boolean: operation,
@@ -343,24 +328,18 @@ impl Workspace {
                 uid: uuid::Uuid::new_v4(),
                 name: operation.map_or_else(
                     || crate::i18n::message("group-name", &[("id", id.to_string())]),
-                    |op| op.label().to_owned(),
+                    |op| crate::i18n::t(op.key()).to_owned(),
                 ),
                 board,
                 layer: LayerState::default(),
             },
+            parent,
+            &ids,
+            order,
         );
-        if let Some(p) = parent.filter(|p| self.hierarchy.groups.contains_key(p)) {
-            self.hierarchy.parents.insert(id, p);
-        }
         for child in ids {
-            self.hierarchy.parents.insert(child, id);
             self.refresh_constraints(child);
         }
-        let at = order
-            .iter()
-            .position(|id| above.contains(id))
-            .unwrap_or(order.len());
-        order.insert(at, id);
         self.set_sibling_order(&order);
         self.set_selection(BTreeSet::from([id]), cx);
         self.history.borrow_mut().record(vec![before], None);
@@ -382,26 +361,12 @@ impl Workspace {
         for id in groups {
             let parent = self.layer_parent(id);
             let children = self.ordered_children(Some(id));
-            let mut order = self.ordered_children(parent);
-            let at = order.iter().position(|i| *i == id).unwrap();
-            order.splice(at..=at, children.iter().copied());
+            let order = self.ordered_children(parent);
+            let order = self.hierarchy.ungroup(id, &children, order);
             for child in &children {
-                self.hierarchy.parents.remove(child);
-                if let Some(p) = parent.filter(|p| self.hierarchy.groups.contains_key(p)) {
-                    self.hierarchy.parents.insert(*child, p);
-                }
                 self.refresh_constraints(*child);
             }
-            self.hierarchy.groups.remove(&id);
-            self.hierarchy.components.remove(&id);
             self.shape_paths.borrow_mut().remove(&id);
-            self.hierarchy.parents.remove(&id);
-            self.hierarchy.order.retain(|i| *i != id);
-            self.hierarchy.layouts.remove(&id);
-            self.hierarchy.sizing.remove(&id);
-            self.hierarchy.exports.remove(&id);
-            self.hierarchy.effects.remove(&id);
-            self.hierarchy.interactions.remove(&id);
             self.set_sibling_order(&order);
             selected.remove(&id);
             selected.extend(children);
@@ -471,37 +436,10 @@ impl Workspace {
     }
 
     pub(super) fn prune_hierarchy(&mut self) {
-        loop {
-            let empty: Vec<_> = self
-                .hierarchy
-                .groups
-                .keys()
-                .copied()
-                .filter(|id| {
-                    !self.hierarchy.layouts.contains_key(id)
-                        && self.ordered_children(Some(*id)).is_empty()
-                })
-                .collect();
-            if empty.is_empty() {
-                break;
-            }
-            for id in empty {
-                self.hierarchy.groups.remove(&id);
-                self.hierarchy.parents.remove(&id);
-            }
-        }
+        let children = self.hierarchy_children_unordered();
+        self.hierarchy.prune_empty_groups(children);
         let ids: BTreeSet<_> = self.layer_ids().into_iter().collect();
-        self.hierarchy
-            .parents
-            .retain(|id, p| ids.contains(id) && ids.contains(p));
-        self.hierarchy.names.retain(|id, _| ids.contains(id));
-        self.hierarchy.order.retain(|id| ids.contains(id));
-        self.hierarchy.layouts.retain(|id, _| ids.contains(id));
-        self.hierarchy.sizing.retain(|id, _| ids.contains(id));
-        self.hierarchy.exports.retain(|id, _| ids.contains(id));
-        self.hierarchy.effects.retain(|id, _| ids.contains(id));
-        self.hierarchy.retain_interactions(&ids);
-        self.hierarchy.components.retain(|id, _| ids.contains(id));
+        self.hierarchy.retain_layers(&ids);
         self.prune_masks();
         self.boolean_cache.borrow_mut().retain(&self.hierarchy);
         self.shape_paths

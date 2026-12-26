@@ -1,5 +1,5 @@
 use crate::{document::Page, scene::artboard::Rect};
-use serde::{Deserialize, Serialize};
+use rovar_core::components::{merge_assets, merge_map, merge_objects};
 use std::collections::{BTreeMap, BTreeSet};
 pub(crate) mod variants;
 
@@ -35,22 +35,8 @@ pub(crate) fn sources(page: &Page) -> Vec<crate::document::AssetSource> {
         .collect()
 }
 
-#[derive(Clone, PartialEq, Serialize, Deserialize)]
-pub(crate) struct Definition {
-    pub name: String,
-    pub source: Option<String>,
-    pub root: usize,
-    pub page: Page,
-}
-
-#[derive(Clone, PartialEq, Serialize, Deserialize)]
-pub(crate) struct Binding {
-    pub component: String,
-    pub master: bool,
-    /// Definition object IDs mapped to this page's object IDs.
-    pub nodes: BTreeMap<usize, usize>,
-    pub baseline: serde_json::Value,
-}
+pub(crate) use rovar_core::components::Binding;
+pub(crate) type Definition = rovar_core::components::Definition<Page>;
 
 pub(crate) fn ids(page: &Page) -> BTreeSet<usize> {
     page.boards
@@ -143,19 +129,14 @@ pub(crate) fn bounds(page: &Page, id: usize) -> Option<Rect> {
     })
 }
 pub(crate) fn subtree(page: &Page, root: usize) -> BTreeSet<usize> {
-    let all = ids(page);
-    let mut included = BTreeSet::from([root]);
-    loop {
-        let old = included.len();
-        for id in &all {
-            if parent(page, *id).is_some_and(|p| included.contains(&p)) {
-                included.insert(*id);
-            }
-        }
-        if old == included.len() {
-            return included;
-        }
-    }
+    let children = page.hierarchy.children(
+        page.boards
+            .iter()
+            .map(|b| (b.id, None))
+            .chain(page.shapes.iter().map(|s| (s.id, s.board)))
+            .chain(page.texts.iter().map(|t| (t.id, t.board))),
+    );
+    rovar_core::layer::descendants(&children, [root])
 }
 pub(crate) fn extract(page: &Page, root: usize) -> anyhow::Result<Page> {
     let bounds = bounds(page, root).ok_or_else(|| anyhow::anyhow!("Missing component root"))?;
@@ -195,19 +176,10 @@ pub(crate) fn extract(page: &Page, root: usize) -> anyhow::Result<Page> {
             g.board = None;
         }
     }
-    out.hierarchy
-        .parents
-        .retain(|id, p| included.contains(id) && included.contains(p));
-    out.hierarchy.names.retain(|id, _| included.contains(id));
-    out.hierarchy.layouts.retain(|id, _| included.contains(id));
-    out.hierarchy.sizing.retain(|id, _| included.contains(id));
+    out.hierarchy.retain_layers(&included);
     if let Some(sizing) = out.hierarchy.sizing.get_mut(&root) {
         sizing.constraints = None;
     }
-    out.hierarchy.exports.retain(|id, _| included.contains(id));
-    out.hierarchy.effects.retain(|id, _| included.contains(id));
-    out.hierarchy.retain_interactions(&included);
-    out.hierarchy.order.retain(|id| included.contains(id));
     out.hierarchy.components.clear();
     out.assets.retain(|a| included.contains(&a.object));
     Ok(out)
@@ -328,63 +300,6 @@ pub(crate) fn place(
     }
     out.next_id = nodes.values().max().copied().unwrap_or(0) + 1;
     out
-}
-
-fn merge(
-    old: &serde_json::Value,
-    new: &serde_json::Value,
-    current: &serde_json::Value,
-) -> serde_json::Value {
-    if old == current {
-        return new.clone();
-    }
-    if let (Some(old), Some(new), Some(current)) =
-        (old.as_object(), new.as_object(), current.as_object())
-    {
-        let mut result = current.clone();
-        for key in old.keys().chain(new.keys()).collect::<BTreeSet<_>>() {
-            let value = merge(
-                old.get(key).unwrap_or(&serde_json::Value::Null),
-                new.get(key).unwrap_or(&serde_json::Value::Null),
-                current.get(key).unwrap_or(&serde_json::Value::Null),
-            );
-            if value.is_null() {
-                result.remove(key);
-            } else {
-                result.insert(key.clone(), value);
-            }
-        }
-        return result.into();
-    }
-    current.clone()
-}
-
-fn merge_objects<T: Serialize + serde::de::DeserializeOwned + Clone>(
-    current: &mut Vec<T>,
-    old: &[T],
-    new: &[T],
-    id: impl Fn(&T) -> usize,
-) -> anyhow::Result<()> {
-    let old: BTreeMap<_, _> = old.iter().map(|x| (id(x), x)).collect();
-    let next: BTreeMap<_, _> = new.iter().map(|x| (id(x), x)).collect();
-    current.retain(|x| !old.contains_key(&id(x)) || next.contains_key(&id(x)));
-    for (key, new) in next {
-        if let Some(item) = current.iter_mut().find(|x| id(x) == key) {
-            if let Some(old) = old.get(&key) {
-                let mut before = serde_json::to_value(old)?;
-                let after = serde_json::to_value(new)?;
-                let now = serde_json::to_value(&*item)?;
-                // Text overrides own their style ranges as well as their bytes.
-                if before.get("content") != now.get("content") {
-                    before["styles"] = serde_json::Value::Null;
-                }
-                *item = serde_json::from_value(merge(&before, &after, &now))?;
-            }
-        } else if !old.contains_key(&key) {
-            current.push(new.clone());
-        }
-    }
-    Ok(())
 }
 
 pub(crate) fn reset_instance(
@@ -529,17 +444,9 @@ pub(crate) fn synchronize(pages: &mut [Page], definitions: &mut Definitions) -> 
             merge_objects(&mut page.boards, &previous.boards, &next.boards, |x| x.id)?;
             merge_objects(&mut page.shapes, &previous.shapes, &next.shapes, |x| x.id)?;
             merge_objects(&mut page.texts, &previous.texts, &next.texts, |x| x.id)?;
-            macro_rules! maps { ($($field:ident),*) => {$({
-                let keys: BTreeSet<_>=previous.hierarchy.$field.keys().chain(next.hierarchy.$field.keys()).copied().collect();
-                for id in keys {
-                    let before=serde_json::to_value(previous.hierarchy.$field.get(&id))?;
-                    let after=serde_json::to_value(next.hierarchy.$field.get(&id))?;
-                    let now=serde_json::to_value(page.hierarchy.$field.get(&id))?;
-                    let value=merge(&before,&after,&now);
-                    if value.is_null() { page.hierarchy.$field.remove(&id); }
-                    else { page.hierarchy.$field.insert(id,serde_json::from_value(value)?); }
-                }
-            })*}; }
+            macro_rules! maps { ($($field:ident),*) => {
+                $(merge_map(&mut page.hierarchy.$field, &previous.hierarchy.$field, &next.hierarchy.$field)?;)*
+            }; }
             maps!(
                 groups,
                 parents,
@@ -565,31 +472,7 @@ pub(crate) fn synchronize(pages: &mut [Page], definitions: &mut Definitions) -> 
             }
             let removed: BTreeSet<_> = ids(&previous).difference(&ids(&next)).copied().collect();
             page.hierarchy.groups.retain(|id, _| !removed.contains(id));
-            let old_assets: BTreeMap<_, _> = previous
-                .assets
-                .iter()
-                .map(|a| ((a.object, a.fill), &a.hash))
-                .collect();
-            page.assets.retain(|a| {
-                old_assets.get(&(a.object, a.fill)) != Some(&&a.hash)
-                    || next
-                        .assets
-                        .iter()
-                        .any(|n| n.object == a.object && n.fill == a.fill)
-            });
-            for a in &next.assets {
-                let current = page
-                    .assets
-                    .iter()
-                    .position(|x| x.object == a.object && x.fill == a.fill);
-                if let Some(i) = current {
-                    if old_assets.get(&(a.object, a.fill)) == Some(&&page.assets[i].hash) {
-                        page.assets[i] = a.clone();
-                    }
-                } else if !old_assets.contains_key(&(a.object, a.fill)) {
-                    page.assets.push(a.clone());
-                }
-            }
+            merge_assets(&mut page.assets, &previous.assets, &next.assets);
             let live = ids(page);
             page.hierarchy.parents.retain(|id, parent| {
                 live.contains(id) && page.hierarchy.groups.contains_key(parent)

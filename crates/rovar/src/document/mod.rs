@@ -12,7 +12,7 @@ use std::{
     sync::Arc,
 };
 
-pub(crate) mod export;
+pub(crate) use rovar_core::export;
 pub(crate) mod library;
 mod preview;
 pub(crate) use preview::cache as cache_document_preview;

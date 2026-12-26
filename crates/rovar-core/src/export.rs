@@ -2,7 +2,7 @@
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "snake_case")]
-pub(crate) enum Format {
+pub enum Format {
     #[default]
     Png,
     Svg,
@@ -22,7 +22,7 @@ impl Format {
     }
 }
 #[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
-pub(crate) struct Preset {
+pub struct Preset {
     pub format: Format,
     pub scale: u32,
     pub suffix: String,

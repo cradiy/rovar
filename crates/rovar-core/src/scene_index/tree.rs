@@ -1,7 +1,7 @@
 use super::{Kind, Node};
 use crate::geometry::{Rect, bounds};
+use crate::layer::Children;
 use std::collections::{BTreeMap, HashMap};
-type Children = HashMap<Option<usize>, Vec<usize>>;
 
 pub fn sort_children(children: &mut Children, order: &[usize]) {
     crate::layer::order::sort_siblings(children.values_mut(), order);

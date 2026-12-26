@@ -15,7 +15,7 @@ impl Workspace {
                         .first()
                         .and_then(|id| self.hierarchy.groups.get(id))
                         .and_then(|g| g.boolean)
-                        .map_or(t("group-selection"), |op| op.label())
+                        .map_or(t("group-selection"), |op| crate::i18n::t(op.key()))
                 } else {
                     t("multi-selection")
                 },

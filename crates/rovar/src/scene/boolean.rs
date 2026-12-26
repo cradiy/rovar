@@ -15,36 +15,13 @@ use std::{
     sync::Arc,
 };
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
-#[cfg_attr(any(unix, windows), derive(schemars::JsonSchema))]
-#[serde(rename_all = "snake_case")]
-pub(crate) enum Operation {
-    Union,
-    Subtract,
-    Intersect,
-    Exclude,
-}
-
-impl Operation {
-    pub const ALL: [Self; 4] = [Self::Union, Self::Subtract, Self::Intersect, Self::Exclude];
-    pub fn label(self) -> &'static str {
-        crate::i18n::t(self.key())
-    }
-    pub fn key(self) -> &'static str {
-        match self {
-            Self::Union => "boolean-union",
-            Self::Subtract => "boolean-subtract",
-            Self::Intersect => "boolean-intersect",
-            Self::Exclude => "boolean-exclude",
-        }
-    }
-    fn rule(self) -> OverlayRule {
-        match self {
-            Self::Union => OverlayRule::Union,
-            Self::Subtract => OverlayRule::Difference,
-            Self::Intersect => OverlayRule::Intersect,
-            Self::Exclude => OverlayRule::Xor,
-        }
+pub(crate) use rovar_core::layer::Operation;
+fn rule(operation: Operation) -> OverlayRule {
+    match operation {
+        Operation::Union => OverlayRule::Union,
+        Operation::Subtract => OverlayRule::Difference,
+        Operation::Intersect => OverlayRule::Intersect,
+        Operation::Exclude => OverlayRule::Xor,
     }
 }
 
@@ -138,7 +115,7 @@ fn evaluate(input: &Input) -> Option<(Shape, Polygons)> {
                 .collect();
             for (_, operand) in children {
                 result = result
-                    .overlay(&operand, operation.rule(), FillRule::EvenOdd)
+                    .overlay(&operand, rule(*operation), FillRule::EvenOdd)
                     .into_iter()
                     .flatten()
                     .collect();

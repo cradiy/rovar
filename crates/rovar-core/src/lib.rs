@@ -1,7 +1,9 @@
 pub mod auto_layout;
 pub mod bezier;
 pub mod blend;
+pub mod components;
 pub mod document;
+pub mod export;
 pub mod geometry;
 pub mod history;
 pub mod layer;

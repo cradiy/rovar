@@ -3,32 +3,7 @@ use super::*;
 pub(crate) use rovar_core::document::{ComponentSet, Sets};
 
 pub(crate) fn validate(sets: &Sets, definitions: &Definitions) -> anyhow::Result<()> {
-    let mut members = BTreeSet::new();
-    let valid_name = |name: &str| !name.trim().is_empty() && name.chars().count() <= 200;
-    for (id, set) in sets {
-        anyhow::ensure!(
-            uuid::Uuid::parse_str(id).is_ok() && valid_name(&set.name),
-            "Invalid component set"
-        );
-        anyhow::ensure!(!set.variants.is_empty(), "Empty component set");
-        let mut names = BTreeSet::new();
-        let mut root_kind = None;
-        for (id, name) in &set.variants {
-            let definition = definitions
-                .get(id)
-                .ok_or_else(|| anyhow::anyhow!("Missing variant definition"))?;
-            anyhow::ensure!(members.insert(id), "Component belongs to multiple sets");
-            let kind = node_kind(&definition.page, definition.root);
-            anyhow::ensure!(
-                root_kind.is_none_or(|previous| previous == kind),
-                "Variant roots must have the same type"
-            );
-            root_kind = Some(kind);
-            anyhow::ensure!(valid_name(name), "Invalid variant name");
-            anyhow::ensure!(names.insert(name), "Duplicate variant name");
-        }
-    }
-    Ok(())
+    rovar_core::components::validate_sets(sets, definitions, node_kind)
 }
 
 pub(crate) fn node_kind(page: &Page, id: usize) -> u8 {

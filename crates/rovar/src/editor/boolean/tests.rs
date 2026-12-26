@@ -112,11 +112,11 @@ fn disjoint_boolean_results_show_current_names_bounds_and_empty_state(cx: &mut T
             this.apply_boolean(Operation::Subtract, window, cx);
             assert_eq!(this.field_value(3, cx).as_deref(), Some("100"));
             this.apply_boolean(Operation::Union, window, cx);
-            assert_eq!(this.layer_name(3, cx), Operation::Union.label());
+            assert_eq!(this.layer_name(3, cx), t(Operation::Union.key()));
             assert_eq!(this.field_value(3, cx).as_deref(), Some("200"));
             assert_eq!(this.boolean_geometry(3).unwrap().contours.len(), 2);
             this.apply_boolean(Operation::Exclude, window, cx);
-            assert_eq!(this.layer_name(3, cx), Operation::Exclude.label());
+            assert_eq!(this.layer_name(3, cx), t(Operation::Exclude.key()));
             assert_eq!(this.boolean_geometry(3).unwrap().contours.len(), 2);
             this.apply_boolean(Operation::Intersect, window, cx);
             assert!(this.boolean_result_empty());
@@ -133,7 +133,7 @@ fn disjoint_boolean_results_show_current_names_bounds_and_empty_state(cx: &mut T
     handle
         .update(&mut visual.cx, |this, window, cx| {
             this.undo_redo(false, window, cx);
-            assert_eq!(this.layer_name(3, cx), Operation::Exclude.label());
+            assert_eq!(this.layer_name(3, cx), t(Operation::Exclude.key()));
             assert!(!this.boolean_result_empty());
             this.hierarchy.groups.get_mut(&3).unwrap().name = "Custom icon".into();
             this.apply_boolean(Operation::Union, window, cx);

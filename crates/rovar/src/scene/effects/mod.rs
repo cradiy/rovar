@@ -11,63 +11,7 @@ pub(crate) const MAX_EFFECTS: usize = 8;
 pub(crate) const MAX_RADIUS: f32 = 256.;
 pub(crate) const MAX_OFFSET: f32 = 4096.;
 
-fn upgrade_published_shadow(value: &mut serde_json::Value) {
-    if let Some(fields) = value.as_object_mut()
-        && !fields.contains_key("type")
-        && !fields.contains_key("kind")
-    {
-        fields.insert("type".into(), "shadow".into());
-        fields.insert("kind".into(), "drop".into());
-    }
-}
-
-pub(crate) fn deserialize_list<'de, D: serde::Deserializer<'de>>(
-    deserializer: D,
-) -> Result<std::collections::BTreeMap<usize, Vec<Effect>>, D::Error> {
-    use serde::Deserialize;
-    let mut map =
-        std::collections::BTreeMap::<usize, Vec<serde_json::Value>>::deserialize(deserializer)?;
-    for effects in map.values_mut() {
-        for effect in effects {
-            upgrade_published_shadow(effect);
-        }
-    }
-    map.into_iter()
-        .map(|(id, effects)| {
-            effects
-                .into_iter()
-                .map(|v| serde_json::from_value(v).map_err(serde::de::Error::custom))
-                .collect::<Result<Vec<_>, _>>()
-                .map(|effects| (id, effects))
-        })
-        .collect()
-}
-
-/// Normalize published shadow lists in component and synchronization baselines.
-pub(crate) fn upgrade_json_effects(value: &mut serde_json::Value) {
-    if !["boards", "shapes", "texts"]
-        .iter()
-        .all(|key| value.get(*key).is_some())
-    {
-        return;
-    }
-    let Some(hierarchy) = value.get_mut("hierarchy").and_then(|h| h.as_object_mut()) else {
-        return;
-    };
-    if hierarchy.contains_key("effects") {
-        return;
-    }
-    if let Some(mut effects) = hierarchy.remove("shadows") {
-        if let Some(map) = effects.as_object_mut() {
-            for list in map.values_mut().filter_map(|list| list.as_array_mut()) {
-                for effect in list {
-                    upgrade_published_shadow(effect);
-                }
-            }
-        }
-        hierarchy.insert("effects".into(), effects);
-    }
-}
+pub(crate) use rovar_core::layer::upgrade_json_effects;
 
 #[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
