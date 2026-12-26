@@ -80,7 +80,7 @@ impl Workspace {
                 value: Some(Self::snapshot_text(&text, cx)),
             });
         }
-        for (index, shape) in take_layers(&mut self.shapes, |s| included(s.id, s.board)) {
+        for (index, shape) in take_layers(&mut self.model.shapes, |s| included(s.id, s.board)) {
             self.shape_paths.borrow_mut().remove(&shape.id);
             changes.push(Change::Shape {
                 id: shape.id,

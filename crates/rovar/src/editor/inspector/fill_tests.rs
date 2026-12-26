@@ -26,7 +26,12 @@ fn point_gradient_controls_drag_undo_and_cancel_on_rotated_zoomed_shapes(cx: &mu
         let (original, undo, rect) = window
             .update(&mut visual.cx, |w, _, cx| {
                 let id = w.selected_shape.or(w.selected).unwrap();
-                if let Some(s) = w.shapes.iter_mut().find(|s| Some(s.id) == w.selected_shape) {
+                if let Some(s) = w
+                    .model
+                    .shapes
+                    .iter_mut()
+                    .find(|s| Some(s.id) == w.model.selected_shape)
+                {
                     s.layer.rotation = angle;
                 }
                 w.view.zoom = zoom;

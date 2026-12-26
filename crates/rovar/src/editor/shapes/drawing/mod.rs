@@ -113,7 +113,7 @@ impl Workspace {
         self.draft
             .as_mut()
             .unwrap()
-            .sample(local(p), self.view.zoom);
+            .sample(local(p), self.model.view.zoom);
     }
     pub(in crate::editor) fn finish_drawing(
         &mut self,

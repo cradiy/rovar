@@ -103,8 +103,8 @@ impl Workspace {
     fn refresh_component_previews(&mut self, cx: &mut Context<Self>) {
         self.components
             .previews
-            .retain(|id, _| self.pages.components.contains_key(id));
-        for (id, definition) in &self.pages.components {
+            .retain(|id, _| self.model.pages.components.contains_key(id));
+        for (id, definition) in &self.model.pages.components {
             let signature = serde_json::to_vec(&definition.page).unwrap();
             if self
                 .components
@@ -160,42 +160,7 @@ impl Workspace {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        self.boards = page.boards;
-        self.shapes = page.shapes;
-        self.hierarchy = page.hierarchy;
-        self.next_id = page.next_id;
-        let incoming: BTreeSet<_> = page.texts.iter().map(|text| text.id).collect();
-        self.texts.retain(|text| incoming.contains(&text.id));
-        let mut positions: std::collections::HashMap<_, _> = self
-            .texts
-            .iter()
-            .enumerate()
-            .map(|(i, text)| (text.id, i))
-            .collect();
-        for text in page.texts {
-            let position = if let Some(&position) = positions.get(&text.id) {
-                position
-            } else {
-                let item = self.make_text(text.id, text.board, text.rect, window, cx);
-                let position = self.texts.len();
-                self.texts.push(item);
-                positions.insert(text.id, position);
-                position
-            };
-            let item = &mut self.texts[position];
-            let changed = !item.editor.read(cx).matches_document(&text);
-            item.uid = text.uid;
-            item.rect = text.rect;
-            item.board = text.board;
-            item.layer = text.layer;
-            if changed {
-                item.editor.update(cx, |editor, cx| {
-                    editor.restore(crate::scene::text::Snapshot::from_document(text));
-                    cx.notify();
-                });
-            }
-        }
-        self.auto_layout.revision = None;
+        self.apply_page(page, true, window, cx);
         self.reflow_layout(cx);
         let selected = self
             .selection_ids()

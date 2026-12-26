@@ -4,54 +4,6 @@ use crate::scene::layer::LayerState;
 use crate::ui::theme::Color;
 
 impl Workspace {
-    pub(in crate::editor) fn layer_info(&self, id: usize) -> Option<(LayerState, Option<usize>)> {
-        let (own, board) = self
-            .hierarchy
-            .groups
-            .get(&id)
-            .map(|g| (g.layer, g.board))
-            .or_else(|| self.object_info(id).map(|(board, _, layer)| (layer, board)))?;
-        Some((own, self.hierarchy.parents.get(&id).copied().or(board)))
-    }
-
-    pub(in crate::editor) fn layer_state_mut(&mut self, id: usize) -> Option<&mut LayerState> {
-        if let Some(group) = self.hierarchy.groups.get_mut(&id) {
-            return Some(&mut group.layer);
-        }
-        if let Some(board) = self.boards.iter_mut().find(|b| b.id == id) {
-            return Some(&mut board.layer);
-        }
-        if let Some(shape) = self.shapes.iter_mut().find(|s| s.id == id) {
-            return Some(&mut shape.layer);
-        }
-        self.texts
-            .iter_mut()
-            .find(|t| t.id == id)
-            .map(|t| &mut t.layer)
-    }
-
-    pub(in crate::editor) fn effective_layer(
-        &self,
-        mut own: LayerState,
-        parent: Option<usize>,
-    ) -> LayerState {
-        let mut parent = parent;
-        while let Some(id) = parent {
-            let Some((state, next)) = self.layer_info(id) else {
-                break;
-            };
-            own.hidden |= state.hidden;
-            own.locked |= state.locked;
-            parent = next;
-        }
-        own
-    }
-
-    pub(in crate::editor) fn layer_editable(&self, id: usize) -> bool {
-        self.layer_info(id)
-            .is_some_and(|(own, parent)| self.effective_layer(own, parent).editable())
-    }
-
     fn toggle_layer(
         &mut self,
         id: usize,

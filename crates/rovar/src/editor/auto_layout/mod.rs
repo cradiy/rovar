@@ -347,18 +347,21 @@ impl Workspace {
         if !self.layer_editable(id) {
             return;
         }
-        let group = self.hierarchy.groups.get(&id);
-        if group.is_none() && !self.boards.iter().any(|b| b.id == id) {
+        let group = self.model.hierarchy.groups.get(&id);
+        if group.is_none() && !self.model.boards.iter().any(|b| b.id == id) {
             return;
         }
-        if self.hierarchy.layouts.remove(&id).is_none() {
+        if self.model.hierarchy.layouts.remove(&id).is_none() {
             let mut rect = self.world_rect(id).unwrap();
             let origin = self.parent_origin(group.and_then(|g| g.board));
             rect.x -= origin.x;
             rect.y -= origin.y;
             rect.width = rect.width.max(1.);
             rect.height = rect.height.max(1.);
-            self.hierarchy.layouts.insert(id, Container::new(rect));
+            self.model
+                .hierarchy
+                .layouts
+                .insert(id, Container::new(rect));
             if group.is_some() {
                 let width = if self.sizing_enabled(id, 0, Mode::Hug) {
                     Mode::Hug
@@ -370,22 +373,28 @@ impl Workspace {
                 } else {
                     Mode::Fixed
                 };
-                self.hierarchy.sizing.insert(
+                self.model.hierarchy.sizing.insert(
                     id,
                     Sizing {
                         width,
                         height,
-                        ..self.hierarchy.sizing.get(&id).copied().unwrap_or_default()
+                        ..self
+                            .model
+                            .hierarchy
+                            .sizing
+                            .get(&id)
+                            .copied()
+                            .unwrap_or_default()
                     },
                 );
             }
         } else {
             if group.is_some()
-                && let Some(interaction) = self.hierarchy.interactions.get_mut(&id)
+                && let Some(interaction) = self.model.hierarchy.interactions.get_mut(&id)
             {
                 interaction.scroll = crate::scene::presentation::ScrollAxis::None;
                 if interaction.is_empty() {
-                    self.hierarchy.interactions.remove(&id);
+                    self.model.hierarchy.interactions.remove(&id);
                 }
             }
             if let Some(sizing) = self.hierarchy.sizing.get_mut(&id) {
@@ -430,17 +439,17 @@ impl Workspace {
             return;
         };
         let before = self.snapshot_hierarchy();
-        if let Some(layout) = self.hierarchy.layouts.get_mut(&id) {
+        if let Some(layout) = self.model.hierarchy.layouts.get_mut(&id) {
             let previous = layout.clone();
             edit(layout);
             if *layout != previous {
                 if layout.axis == Axis::Grid && layout.column_width.is_none() {
-                    let sizing = self.hierarchy.sizing.entry(id).or_default();
+                    let sizing = self.model.hierarchy.sizing.entry(id).or_default();
                     if sizing.width == Mode::Hug {
                         sizing.width = Mode::Fixed;
                     }
                 } else if layout.wrap && layout.axis != Axis::Grid {
-                    let sizing = self.hierarchy.sizing.entry(id).or_default();
+                    let sizing = self.model.hierarchy.sizing.entry(id).or_default();
                     let main = if layout.axis == Axis::Horizontal {
                         &mut sizing.width
                     } else {

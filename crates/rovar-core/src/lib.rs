@@ -7,6 +7,7 @@ pub mod boolean;
 pub mod components;
 pub mod document;
 pub mod drawing;
+pub mod editor;
 pub mod effects;
 pub mod export;
 pub mod geometry;

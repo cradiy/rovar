@@ -503,9 +503,9 @@ impl Workspace {
             self.texts.push(text);
         }
         copies.insert(
-            &mut self.hierarchy,
+            &mut self.model.hierarchy,
             clipboard.hierarchy,
-            &mut self.next_id,
+            &mut self.model.next_id,
             rename,
         );
         for id in &clipboard.roots {

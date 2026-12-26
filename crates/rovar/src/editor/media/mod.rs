@@ -941,7 +941,8 @@ impl Workspace {
 
     pub(super) fn sync_media_visibility(&mut self, cx: &mut Context<Self>) {
         self.media.audios.retain(|id, _| {
-            self.shapes
+            self.model
+                .shapes
                 .iter()
                 .any(|s| s.id == *id && s.kind == ShapeKind::Audio)
         });
@@ -957,7 +958,8 @@ impl Workspace {
             }
         }
         self.media.videos.retain(|id, _| {
-            self.shapes
+            self.model
+                .shapes
                 .iter()
                 .any(|s| s.id == *id && s.kind == ShapeKind::Video)
         });

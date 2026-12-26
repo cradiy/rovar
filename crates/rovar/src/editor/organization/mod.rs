@@ -471,8 +471,9 @@ impl Workspace {
             rect.y -= origin.y;
             self.set_object_geometry(id, board, rect);
         }
-        self.hierarchy
-            .rebase_groups(&self.boards, &descendants, board);
+        self.model
+            .hierarchy
+            .rebase_groups(&self.model.boards, &descendants, board);
     }
 }
 

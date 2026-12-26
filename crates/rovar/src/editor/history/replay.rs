@@ -54,8 +54,9 @@ impl ReplayTarget<std::sync::Arc<crate::asset::FileAsset>> for Host<'_, '_> {
                 editor.set_editing(false);
             });
             self.workspace
+                .model
                 .texts
-                .insert(index.min(self.workspace.texts.len()), text);
+                .insert(index.min(self.workspace.model.texts.len()), text);
         }
 
         current

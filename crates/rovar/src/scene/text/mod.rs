@@ -16,14 +16,18 @@ use layout::TextLayout;
 use rovar_core::paint::Rgba;
 use std::ops::Range;
 
-pub struct TextBox {
-    pub uid: uuid::Uuid,
-    pub id: usize,
-    pub layer: crate::scene::layer::LayerState,
-    pub board: Option<usize>,
-    pub rect: Rect,
-    pub editor: Entity<TextEditor>,
+pub(crate) type TextBox = rovar_core::editor::TextBox<TextBinding>;
+
+pub(crate) struct TextBinding {
+    pub entity: Entity<TextEditor>,
     pub _subscription: Subscription,
+}
+
+impl std::ops::Deref for TextBinding {
+    type Target = Entity<TextEditor>;
+    fn deref(&self) -> &Self::Target {
+        &self.entity
+    }
 }
 
 pub(crate) use rovar_core::text::VerticalAlign;

@@ -312,8 +312,8 @@ fn boolean_mask_holes_nested_masks_and_component_instances(cx: &mut TestAppConte
             assert!(!this.mask_hit(4, point(90., 10.)));
             this.sync_components(window, cx);
             assert_eq!(this.group_bounds(instance).unwrap().width, 80.);
-            this.shapes.push(Shape::new(
-                this.next_id,
+            this.model.shapes.push(Shape::new(
+                this.model.next_id,
                 None,
                 ShapeKind::Ellipse,
                 rect(0., 0., 100., 100.),

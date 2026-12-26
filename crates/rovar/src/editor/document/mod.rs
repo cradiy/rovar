@@ -213,36 +213,13 @@ impl Workspace {
         self.components.rename = None;
         self.components.revision = None;
         self.suspend(window, cx);
-        self.history.borrow_mut().mark_changed();
-        let id = self.pages.load(document);
-        self.history
-            .borrow_mut()
-            .set_page(self.pages.active.clone());
+        let id = self.model.prepare_document(document);
         self.load_page(self.pages.current().page.clone(), window, cx);
         id
     }
 
     pub(super) fn snapshot_page_state(&self, cx: &gpui::App) -> Page {
-        let mut page = Page {
-            id: self.pages.active.clone(),
-            name: self.pages.current().page.name.clone(),
-            boards: self.boards.clone(),
-            shapes: self.shapes.clone(),
-            texts: self
-                .texts
-                .iter()
-                .map(|t| {
-                    t.editor
-                        .read(cx)
-                        .document_text(t.id, t.uid, t.board, t.rect, t.layer)
-                })
-                .collect(),
-            hierarchy: self.hierarchy.clone(),
-            next_id: self.next_id,
-            assets: Vec::new(),
-        };
-        page.refresh_asset_index();
-        page
+        self.model.capture_page(|text| text.read(cx))
     }
 
     pub(super) fn snapshot_page(&self, cx: &gpui::App) -> Page {
@@ -259,60 +236,46 @@ impl Workspace {
     }
 
     pub(super) fn load_page(&mut self, page: Page, window: &mut Window, cx: &mut Context<Self>) {
-        let changed_media: Vec<_> = self
-            .shapes
-            .iter()
-            .filter(|old| old.kind.is_playable())
-            .filter(|old| {
-                !page.shapes.iter().any(|new| {
-                    new.id == old.id
-                        && new.kind == old.kind
-                        && match (&old.asset, &new.asset) {
-                            (Some(old), Some(new)) => std::sync::Arc::ptr_eq(old, new),
-                            (None, None) => true,
-                            _ => false,
-                        }
-                })
-            })
-            .map(|shape| shape.id)
-            .collect();
-        for id in changed_media {
-            self.invalidate_media_source(id, cx);
-        }
         self.auto_layout.grid.tracks.borrow_mut().clear();
+        self.apply_page(page, false, window, cx);
+        self.select(None, cx);
+        cx.notify();
+    }
+
+    pub(super) fn apply_page(
+        &mut self,
+        page: Page,
+        sync: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         self.auto_layout.revision = None;
-        self.boards = page.boards;
-        self.shapes = page.shapes;
-        self.hierarchy = page.hierarchy;
-        self.next_id = page.next_id;
-        let mut previous_texts = std::collections::HashMap::new();
-        if self.presentation.playback.is_some() {
-            previous_texts.extend(self.texts.drain(..).map(|item| (item.id, item)));
-        } else {
-            self.texts.clear();
-        }
-        for text in page.texts {
-            if let Some(mut item) = previous_texts.remove(&text.id).filter(|item| {
-                let editor = item.editor.read(cx);
-                item.uid == text.uid && !editor.editing && editor.matches_document(&text)
-            }) {
-                item.board = text.board;
-                item.rect = text.rect;
-                item.layer = text.layer;
-                self.texts.push(item);
-                continue;
+        let history = self.history.clone();
+        let retain = sync || self.presentation.playback.is_some();
+        let invalidated = self.model.install_page(page, retain, |text, previous| {
+            if let Some(binding) = previous {
+                let editor = binding.read(cx);
+                if (sync || !editor.editing) && editor.matches_document(&text) {
+                    return binding;
+                }
+                if sync {
+                    binding.update(cx, |editor, cx| {
+                        editor.load_document_text(text);
+                        cx.notify();
+                    });
+                    return binding;
+                }
             }
-            let mut item = self.make_text(text.id, text.board, text.rect, window, cx);
-            item.uid = text.uid;
-            item.layer = text.layer;
-            item.editor.update(cx, |editor, cx| {
+            let editor = Self::bind_text(text.id, history.clone(), window, cx);
+            editor.update(cx, |editor, cx| {
                 editor.load_document_text(text);
                 cx.notify();
             });
-            self.texts.push(item);
+            editor
+        });
+        for id in invalidated {
+            self.invalidate_media_source(id, cx);
         }
-        self.select(None, cx);
-        cx.notify();
     }
 
     pub(crate) fn suspend(&mut self, window: &mut Window, cx: &mut Context<Self>) {

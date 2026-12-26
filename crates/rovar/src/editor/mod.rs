@@ -66,11 +66,30 @@ use uic::components::{
     input::{InputEvent, TextInput},
 };
 
+type Editor = rovar_core::editor::Editor<
+    std::sync::Arc<crate::asset::FileAsset>,
+    crate::scene::text::TextBinding,
+>;
+
+// The window owns subscriptions and controls. Its editable state lives in the shared model.
+impl std::ops::Deref for Workspace {
+    type Target = Editor;
+    fn deref(&self) -> &Editor {
+        &self.model
+    }
+}
+
+impl std::ops::DerefMut for Workspace {
+    fn deref_mut(&mut self) -> &mut Editor {
+        &mut self.model
+    }
+}
+
 pub(crate) struct Workspace {
+    model: Editor,
     #[cfg(any(unix, windows))]
     agent: agent::State,
     inspector: inspector::State,
-    pages: pages::Pages,
     page_panel: pages::Panel,
     assets: assets::State,
     colors: color_styles::State,
@@ -81,36 +100,19 @@ pub(crate) struct Workspace {
     image_crop: Option<image_crop::State>,
     measure_target: Option<usize>,
     pick_hover: Option<usize>,
-    hierarchy: crate::scene::layer::Hierarchy,
     auto_layout: auto_layout::State,
     components: components::State,
     rename_input: Entity<TextInput>,
     layer_drag: Option<organization::LayerDrag>,
     layer_row_bounds: Rc<std::cell::RefCell<std::collections::HashMap<usize, Bounds<Pixels>>>>,
-    multi_selection: std::collections::BTreeSet<usize>,
     duplicate: Option<selection::Duplicate>,
     selection_resize: Option<selection::Resize>,
     marquee: Option<selection::Marquee>,
     batch_before: Vec<Change>,
     batch_values: Vec<(usize, f32)>,
-    boards: Vec<Artboard>,
-    selected: Option<usize>,
-    texts: Vec<TextBox>,
-    selected_text: Option<usize>,
-    shapes: Vec<Shape>,
-    selected_shape: Option<usize>,
-    selected_node: Option<(usize, usize)>,
-    vector_edit: Option<usize>,
-    vector_hover: Option<(usize, usize)>,
-    vector_bend: bool,
-    vector_segment_t: f32,
     shape_paths: shapes::ShapePaths,
-    scene_index: std::cell::RefCell<scene_index::Cache>,
-    boolean_cache: std::cell::RefCell<crate::scene::boolean::Cache>,
-    mask_cache: std::cell::RefCell<crate::scene::mask::Cache>,
     media: media::State,
     svg: svg::State,
-    tools: rovar_core::tools::Tools,
     box_draft: Option<BoxDraft>,
     toolbar: toolbar::Toolbar,
     sidebar: layers::Sidebar,
@@ -121,11 +123,8 @@ pub(crate) struct Workspace {
     draft: Option<shapes::Draft>,
     path_before: Option<Shape>,
     bezier_draft: Option<shapes::BezierDraft>,
-    next_id: usize,
-    history: SharedHistory,
     #[cfg(test)]
     pub(crate) snapshot_count: Cell<usize>,
-    view: Viewport,
     preview: Option<preview::State>,
     presentation: presentation::State,
     bounds: Rc<Cell<Bounds<Pixels>>>,

@@ -156,10 +156,20 @@ impl Workspace {
         let Some(edit) = self.corner_editor.drag.as_mut() else {
             return;
         };
-        let Some(shape) = self.shapes.iter_mut().find(|s| s.id == edit.target.id) else {
+        let Some(shape) = self
+            .model
+            .shapes
+            .iter_mut()
+            .find(|s| s.id == edit.target.id)
+        else {
             return;
         };
-        edit.drag(shape, model(delta), self.view.zoom, self.snapping.bypass);
+        edit.drag(
+            shape,
+            model(delta),
+            self.model.view.zoom,
+            self.snapping.bypass,
+        );
         self.sync_fields(cx);
     }
 

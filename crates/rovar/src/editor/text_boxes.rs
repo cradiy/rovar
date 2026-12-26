@@ -116,14 +116,6 @@ impl Workspace {
         }
         cx.notify();
     }
-    pub(super) fn selected_text(&self) -> Option<&TextBox> {
-        self.texts.iter().find(|t| Some(t.id) == self.selected_text)
-    }
-    pub(super) fn selected_text_mut(&mut self) -> Option<&mut TextBox> {
-        self.texts
-            .iter_mut()
-            .find(|t| Some(t.id) == self.selected_text)
-    }
     pub(super) fn select_text(&mut self, id: usize, cx: &mut Context<Self>) {
         if !self.layer_editable(id) {
             return;
@@ -179,11 +171,25 @@ impl Workspace {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> TextBox {
-        let history = self.history.clone();
+        TextBox {
+            uid: uuid::Uuid::new_v4(),
+            id,
+            layer: Default::default(),
+            board,
+            rect,
+            editor: Self::bind_text(id, self.history.clone(), window, cx),
+        }
+    }
+    pub(super) fn bind_text(
+        id: usize,
+        history: SharedHistory,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> crate::scene::text::TextBinding {
+        let mut history_revision = history.borrow().revision();
         let editor = cx.new(|cx| TextEditor::new(id, history, window, cx));
         let mut revision = editor.read(cx).content_revision();
         let mut style_range = editor.read(cx).style_range();
-        let mut history_revision = self.history.borrow().revision();
         let subscription = cx.observe_in(&editor, window, move |this, editor, window, cx| {
             let current = editor.read(cx);
             let content_changed = revision != current.content_revision();
@@ -200,7 +206,7 @@ impl Workspace {
             if (content_changed || selection_changed)
                 && this
                     .selected_text()
-                    .is_some_and(|text| text.editor == editor)
+                    .is_some_and(|text| text.editor.entity == editor)
             {
                 this.sync_text_inspector(window, cx);
             }
@@ -208,13 +214,9 @@ impl Workspace {
                 cx.notify();
             }
         });
-        TextBox {
-            uid: uuid::Uuid::new_v4(),
-            id,
-            layer: Default::default(),
-            board,
-            rect,
-            editor,
+
+        crate::scene::text::TextBinding {
+            entity: editor,
             _subscription: subscription,
         }
     }

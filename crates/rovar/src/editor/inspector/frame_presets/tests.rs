@@ -27,13 +27,13 @@ fn frame_menu_resizes_document_and_undoes_in_one_step(cx: &mut TestAppContext) {
                 ShapeKind::Rectangle,
                 rect(500., 20., 50., 30.),
             ));
-            this.hierarchy.sizing.insert(
+            this.model.hierarchy.sizing.insert(
                 2,
                 Sizing {
                     constraints: Some(Constraints {
                         horizontal: Constraint::End,
                         vertical: Constraint::Start,
-                        rect: this.shapes[0].rect,
+                        rect: this.model.shapes[0].rect,
                         parent_size: [600., 400.],
                     }),
                     ..Default::default()

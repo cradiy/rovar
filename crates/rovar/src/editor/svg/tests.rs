@@ -32,7 +32,7 @@ fn svg_import_creates_editable_group_preserves_transforms_and_undo(cx: &mut Test
             assert_eq!(w.shapes.len(), 1);
             assert_eq!(w.shapes[0].kind, ShapeKind::Svg);
             w.undo_redo(false, window, cx);
-            assert!(w.shapes.is_empty());
+            assert!(w.model.shapes.is_empty());
             w.choose_tool(toolbar::Tool::Svg, window, cx);
         })
         .unwrap();
@@ -44,11 +44,17 @@ fn svg_import_creates_editable_group_preserves_transforms_and_undo(cx: &mut Test
     visual.simulate_resize(size(px(1280.), px(1600.)));
     let original = handle
         .update(&mut visual.cx, |w, _, _| {
-            let curve = w.shapes.iter_mut().find(|s| s.name == "curve").unwrap();
+            let curve = w
+                .model
+                .shapes
+                .iter_mut()
+                .find(|s| s.name == "curve")
+                .unwrap();
             let original = curve.stroke.clone();
             curve.stroke.enabled = true;
             curve.stroke.color = rovar_core::paint::rgb(0x0000ff);
-            w.hierarchy
+            w.model
+                .hierarchy
                 .effects
                 .insert(curve.id, vec![Default::default()]);
             original

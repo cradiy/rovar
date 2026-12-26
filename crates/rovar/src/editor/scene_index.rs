@@ -1,70 +1,9 @@
 use super::*;
-pub(super) use rovar_core::scene_index::{Cache, Index};
+pub(super) use rovar_core::scene_index::Index;
 use rovar_core::scene_index::{Kind, Node};
 use std::rc::Rc;
 
 impl Workspace {
-    // Edits may move vector entries before the next render refreshes the index.
-    // Validate cached positions against the live ID and search on a cache miss.
-    pub(super) fn board_by_id(&self, id: usize) -> Option<&Artboard> {
-        self.scene_index
-            .borrow()
-            .current()
-            .and_then(|index| index.boards.get(&id))
-            .and_then(|i| self.boards.get(*i))
-            .filter(|b| b.id == id)
-            .or_else(|| self.boards.iter().find(|b| b.id == id))
-    }
-
-    pub(super) fn object_info(
-        &self,
-        id: usize,
-    ) -> Option<(Option<usize>, Rect, crate::scene::layer::LayerState)> {
-        let cache = self.scene_index.borrow();
-        let cached = cache.current().and_then(|index| {
-            index
-                .boards
-                .get(&id)
-                .and_then(|i| self.boards.get(*i))
-                .filter(|b| b.id == id)
-                .map(|b| (None, b.rect, b.layer))
-                .or_else(|| {
-                    index
-                        .shapes
-                        .get(&id)
-                        .and_then(|i| self.shapes.get(*i))
-                        .filter(|s| s.id == id)
-                        .map(|s| (s.board, s.rect, s.layer))
-                })
-                .or_else(|| {
-                    index
-                        .texts
-                        .get(&id)
-                        .and_then(|i| self.texts.get(*i))
-                        .filter(|t| t.id == id)
-                        .map(|t| (t.board, t.rect, t.layer))
-                })
-        });
-        cached.or_else(|| {
-            self.boards
-                .iter()
-                .find(|b| b.id == id)
-                .map(|b| (None, b.rect, b.layer))
-                .or_else(|| {
-                    self.shapes
-                        .iter()
-                        .find(|s| s.id == id)
-                        .map(|s| (s.board, s.rect, s.layer))
-                })
-                .or_else(|| {
-                    self.texts
-                        .iter()
-                        .find(|t| t.id == id)
-                        .map(|t| (t.board, t.rect, t.layer))
-                })
-        })
-    }
-
     // Compare geometry directly: previews can change it before history is committed.
     // Pan, zoom, selection and paint changes reuse the index without rebuilding maps.
     pub(super) fn scene_index(&self) -> Rc<Index> {

@@ -1128,9 +1128,9 @@ fn resized_handle_uses_world_delta_and_escape_restores_original(cx: &mut TestApp
     create(&mut visual, "add-artboard");
     let (original, zoom) = window
         .update(&mut visual.cx, |this, _, cx| {
-            this.view.zoom_at(
+            this.model.view.zoom_at(
                 rovar_core::geometry::point(400., 350.),
-                this.view.zoom * 0.5,
+                this.model.view.zoom * 0.5,
             );
             cx.notify();
             (this.boards[0].rect, this.view.zoom)

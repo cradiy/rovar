@@ -935,12 +935,9 @@ impl Workspace {
             return;
         }
         let size = self.bounds.get().size;
-        self.view.zoom_center(
-            factor,
-            size.width.into(),
-            size.height.into(),
-            self.canvas_insets(),
-        );
+        let insets = self.canvas_insets();
+        self.view
+            .zoom_center(factor, size.width.into(), size.height.into(), insets);
         cx.notify();
     }
 }

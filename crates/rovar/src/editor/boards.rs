@@ -1,9 +1,6 @@
 use super::*;
 
 impl Workspace {
-    pub(super) fn selected_board(&self) -> Option<&Artboard> {
-        self.boards.iter().find(|b| Some(b.id) == self.selected)
-    }
     pub(super) fn select(&mut self, id: Option<usize>, cx: &mut Context<Self>) {
         if !self.reset_selection(id, cx) {
             return;

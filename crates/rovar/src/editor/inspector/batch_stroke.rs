@@ -28,7 +28,7 @@ impl Workspace {
         }
         let mut targets = Vec::new();
         let mut shared = None;
-        for s in &self.shapes {
+        for s in &self.model.shapes {
             if !ids.contains(&s.id) || s.kind.is_asset() {
                 continue;
             }
@@ -46,7 +46,7 @@ impl Workspace {
         }
         let controls = &mut self.inspector.batch_stroke;
         if controls.as_ref().is_none_or(|c| {
-            c.page != self.pages.active
+            c.page != self.model.pages.active
                 || c.targets != targets
                 || c.shared.is_some() != shared.is_some()
         }) {
@@ -120,7 +120,7 @@ impl Workspace {
                 },
             ));
             *controls = Some(Controls {
-                page: self.pages.active.clone(),
+                page: self.model.pages.active.clone(),
                 targets,
                 shared: None,
                 inputs,

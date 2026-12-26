@@ -220,7 +220,8 @@ impl Workspace {
         }
         if commit
             && self.layer_editable(crop.id)
-            && let Some(change) = crop.commit_primary(&mut self.shapes, &mut self.boards)
+            && let Some(change) =
+                crop.commit_primary(&mut self.model.shapes, &mut self.model.boards)
         {
             self.history.borrow_mut().record(vec![change], None);
         }

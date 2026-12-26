@@ -16,26 +16,6 @@ pub(super) struct Duplicate {
 pub(super) use rovar_core::selection::Marquee;
 
 impl Workspace {
-    pub(super) fn selection_ids(&self) -> BTreeSet<usize> {
-        if !self.multi_selection.is_empty() {
-            self.multi_selection.clone()
-        } else {
-            self.selected_text
-                .or(self.selected_shape)
-                .or(self.selected)
-                .into_iter()
-                .collect()
-        }
-    }
-
-    pub(super) fn is_selected(&self, id: usize) -> bool {
-        if self.multi_selection.is_empty() {
-            self.selected_text.or(self.selected_shape).or(self.selected) == Some(id)
-        } else {
-            self.multi_selection.contains(&id)
-        }
-    }
-
     pub(super) fn set_selection(&mut self, ids: BTreeSet<usize>, cx: &mut Context<Self>) {
         let ids = rovar_core::selection::roots(
             ids,
@@ -115,10 +95,11 @@ impl Workspace {
                 .collect();
             for child in moving {
                 if let Some(frame) = self
+                    .model
                     .hierarchy
                     .layouts
                     .get_mut(&child)
-                    .filter(|_| self.hierarchy.groups.contains_key(&child))
+                    .filter(|_| self.model.hierarchy.groups.contains_key(&child))
                 {
                     frame.frame.x += delta.x;
                     frame.frame.y += delta.y;
@@ -364,15 +345,16 @@ impl Workspace {
             .filter(|b| self.layer_editable(b.id))
             .map(|b| (b.id, b.rect));
         let objects = self
+            .model
             .shapes
             .iter()
             .map(|s| s.id)
-            .chain(self.texts.iter().map(|t| t.id))
+            .chain(self.model.texts.iter().map(|t| t.id))
             .filter(|id| self.layer_editable(*id))
             .filter_map(|id| Some((id, self.world_rect(id)?, self.object_rotation(id))));
         let ids = marquee.update(
             crate::scene::bezier::local(end),
-            self.view.zoom,
+            self.model.view.zoom,
             boards,
             objects,
             |id| self.group_target(id),
@@ -397,7 +379,7 @@ impl Workspace {
                         .get(id)
                         .is_some_and(|g| g.board.is_none_or(|b| !moved.contains(&b)))
                 {
-                    let frame = &mut self.hierarchy.layouts.get_mut(id).unwrap().frame;
+                    let frame = &mut self.model.hierarchy.layouts.get_mut(id).unwrap().frame;
                     frame.x = layout.frame.x + delta.x;
                     frame.y = layout.frame.y + delta.y;
                 }

@@ -12,15 +12,6 @@ mod view;
 pub(super) use crate::scene::history::SavedPage as PageState;
 
 pub(crate) use rovar_core::pages::PageViews;
-pub(super) type Pages = rovar_core::pages::Pages<std::sync::Arc<crate::asset::FileAsset>>;
-
-pub(super) fn initial_pages() -> Pages {
-    Pages::new(Page::empty(message(
-        "page-default-name",
-        &[("id", "1".into())],
-    )))
-}
-
 pub(super) struct Panel {
     expanded: bool,
     pub(super) renaming: Option<String>,
@@ -61,12 +52,8 @@ impl Panel {
 
 impl Workspace {
     fn current_page_state(&self, cx: &gpui::App) -> PageState {
-        PageState {
-            page: self.snapshot_page(cx),
-            view: self.view_state(),
-            selection: self.selection_ids(),
-            folded: self.sidebar.folded.clone(),
-        }
+        self.model
+            .page_state(self.snapshot_page(cx), self.sidebar.folded.clone())
     }
     pub(super) fn park_page(&mut self, cx: &gpui::App) {
         let state = self.current_page_state(cx);
@@ -78,20 +65,10 @@ impl Workspace {
     }
 
     pub(super) fn restore_page(&mut self, id: &str, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(state) = self.pages.activate(id) else {
+        let Some(state) = self.model.begin_page(id) else {
             return;
         };
-        self.history.borrow_mut().set_page(id.into());
-        self.selected = None;
-        self.selected_text = None;
-        self.selected_shape = None;
-        self.multi_selection.clear();
-        self.vector_edit = None;
-        self.selected_node = None;
-        self.vector_hover = None;
-        self.tools.drawing = None;
         self.shape_paths.borrow_mut().clear();
-        *self.boolean_cache.borrow_mut() = Default::default();
         self.media.clear_page();
         self.load_page(state.page, window, cx);
         self.restore_view(state.view);

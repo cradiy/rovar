@@ -63,11 +63,11 @@ fn layers_select_children_fold_without_changing_selection_and_delete_with_undo(
     window
         .update(&mut visual.cx, |this, _, cx| {
             for id in 4..64 {
-                this.shapes.push(Shape::new(
+                this.model.shapes.push(Shape::new(
                     id,
                     Some(1),
                     ShapeKind::Rectangle,
-                    this.shapes[0].rect,
+                    this.model.shapes[0].rect,
                 ));
             }
             for id in [100, 101] {
@@ -188,8 +188,8 @@ fn floating_sidebar_blocks_drawing_and_scroll_and_resources_remain_empty(cx: &mu
                 },
                 cx,
             );
-            this.hierarchy.effects.insert(
-                this.selected.unwrap(),
+            this.model.hierarchy.effects.insert(
+                this.model.selected.unwrap(),
                 vec![crate::scene::effects::Effect::BackgroundBlur {
                     enabled: true,
                     radius: 16.,

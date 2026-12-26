@@ -56,19 +56,20 @@ impl Workspace {
         let workspace = cx.entity().downgrade();
         let scene = cx.new(|_| canvas::CanvasScene::new(workspace.clone()));
         let artwork = cx.new(|_| canvas::ArtworkScene::new(workspace));
-        let pages = pages::initial_pages();
+
         let page_panel = pages::Panel::new(window, cx);
-        let history = SharedHistory::default();
-        history.borrow_mut().set_page(pages.active.clone());
+
         Self {
             #[cfg(any(unix, windows))]
             agent: agent::State::default(),
-            pages,
+            model: Editor::new(crate::i18n::message(
+                "page-default-name",
+                &[("id", "1".into())],
+            )),
             page_panel,
             inspector,
             assets: assets::State::new(window, cx),
             colors: color_styles::State::new(window, cx),
-            hierarchy: Default::default(),
             auto_layout: auto_layout::State::new(window, cx),
             components: components::State::default(),
             snapping: Default::default(),
@@ -81,7 +82,6 @@ impl Workspace {
             rename_input,
             layer_drag: None,
             layer_row_bounds: Default::default(),
-            multi_selection: Default::default(),
             duplicate: None,
             selection_resize: None,
             marquee: None,
@@ -92,34 +92,16 @@ impl Workspace {
             toolbar,
             sidebar: Default::default(),
             panels: Default::default(),
-            boards: Vec::new(),
-            selected: None,
-            texts: Vec::new(),
-            selected_text: None,
-            shapes: Vec::new(),
-            selected_shape: None,
-            selected_node: None,
-            vector_edit: None,
-            vector_hover: None,
-            vector_bend: false,
-            vector_segment_t: 0.5,
             shape_paths: Default::default(),
-            scene_index: Default::default(),
-            boolean_cache: Default::default(),
-            mask_cache: Default::default(),
             media: Default::default(),
             svg: Default::default(),
             zoom_menu,
-            tools: Default::default(),
             box_draft: None,
             draft: None,
             path_before: None,
             bezier_draft: None,
-            next_id: 1,
-            history,
             #[cfg(test)]
             snapshot_count: Cell::new(0),
-            view: Viewport::default(),
             preview: None,
             presentation: presentation::State::new(window, cx),
             bounds: Rc::new(Cell::new(Bounds::default())),

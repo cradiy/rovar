@@ -1,0 +1,104 @@
+use super::*;
+impl<A, T> Editor<A, T> {
+    // Edits may move vector entries before the next render refreshes the index.
+    // Validate cached positions against the live ID and search on a cache miss.
+    pub fn board_by_id(&self, id: usize) -> Option<&Artboard<A>> {
+        self.scene_index
+            .borrow()
+            .current()
+            .and_then(|index| index.boards.get(&id))
+            .and_then(|i| self.boards.get(*i))
+            .filter(|b| b.id == id)
+            .or_else(|| self.boards.iter().find(|b| b.id == id))
+    }
+
+    pub fn object_info(&self, id: usize) -> Option<(Option<usize>, Rect, LayerState)> {
+        let cache = self.scene_index.borrow();
+        let cached = cache.current().and_then(|index| {
+            index
+                .boards
+                .get(&id)
+                .and_then(|i| self.boards.get(*i))
+                .filter(|b| b.id == id)
+                .map(|b| (None, b.rect, b.layer))
+                .or_else(|| {
+                    index
+                        .shapes
+                        .get(&id)
+                        .and_then(|i| self.shapes.get(*i))
+                        .filter(|s| s.id == id)
+                        .map(|s| (s.board, s.rect, s.layer))
+                })
+                .or_else(|| {
+                    index
+                        .texts
+                        .get(&id)
+                        .and_then(|i| self.texts.get(*i))
+                        .filter(|t| t.id == id)
+                        .map(|t| (t.board, t.rect, t.layer))
+                })
+        });
+        cached.or_else(|| {
+            self.boards
+                .iter()
+                .find(|b| b.id == id)
+                .map(|b| (None, b.rect, b.layer))
+                .or_else(|| {
+                    self.shapes
+                        .iter()
+                        .find(|s| s.id == id)
+                        .map(|s| (s.board, s.rect, s.layer))
+                })
+                .or_else(|| {
+                    self.texts
+                        .iter()
+                        .find(|t| t.id == id)
+                        .map(|t| (t.board, t.rect, t.layer))
+                })
+        })
+    }
+
+    pub fn layer_info(&self, id: usize) -> Option<(LayerState, Option<usize>)> {
+        let (own, board) = self
+            .hierarchy
+            .groups
+            .get(&id)
+            .map(|g| (g.layer, g.board))
+            .or_else(|| self.object_info(id).map(|(board, _, layer)| (layer, board)))?;
+        Some((own, self.hierarchy.parents.get(&id).copied().or(board)))
+    }
+
+    pub fn layer_state_mut(&mut self, id: usize) -> Option<&mut LayerState> {
+        if let Some(group) = self.hierarchy.groups.get_mut(&id) {
+            return Some(&mut group.layer);
+        }
+        if let Some(board) = self.boards.iter_mut().find(|b| b.id == id) {
+            return Some(&mut board.layer);
+        }
+        if let Some(shape) = self.shapes.iter_mut().find(|s| s.id == id) {
+            return Some(&mut shape.layer);
+        }
+        self.texts
+            .iter_mut()
+            .find(|t| t.id == id)
+            .map(|t| &mut t.layer)
+    }
+
+    pub fn effective_layer(&self, mut own: LayerState, parent: Option<usize>) -> LayerState {
+        let mut parent = parent;
+        while let Some(id) = parent {
+            let Some((state, next)) = self.layer_info(id) else {
+                break;
+            };
+            own.hidden |= state.hidden;
+            own.locked |= state.locked;
+            parent = next;
+        }
+        own
+    }
+
+    pub fn layer_editable(&self, id: usize) -> bool {
+        self.layer_info(id)
+            .is_some_and(|(own, parent)| self.effective_layer(own, parent).editable())
+    }
+}

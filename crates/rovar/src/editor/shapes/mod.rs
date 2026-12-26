@@ -29,11 +29,6 @@ use std::{
 pub(super) type ShapePaths = Rc<RefCell<HashMap<usize, Rc<Geometry>>>>;
 
 impl Workspace {
-    pub(super) fn selected_shape(&self) -> Option<&Shape> {
-        self.shapes
-            .iter()
-            .find(|s| Some(s.id) == self.selected_shape)
-    }
     pub(super) fn edit_shape<R>(&mut self, change: impl FnOnce(&mut Shape) -> R) -> Option<R> {
         let index = self
             .shapes

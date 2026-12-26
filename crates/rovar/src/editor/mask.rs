@@ -32,10 +32,10 @@ impl Workspace {
         })
     }
     pub(super) fn prune_masks(&mut self) {
-        for (id, group) in &mut self.hierarchy.groups {
+        for (id, group) in &mut self.model.hierarchy.groups {
             if group
                 .mask
-                .is_some_and(|source| self.hierarchy.parents.get(&source) != Some(id))
+                .is_some_and(|source| self.model.hierarchy.parents.get(&source) != Some(id))
             {
                 group.mask = None;
             }

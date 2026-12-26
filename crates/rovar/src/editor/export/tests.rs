@@ -163,9 +163,10 @@ fn component_export_dialog_cancellation_and_batch_capture(cx: &mut TestAppContex
         .update(&mut visual.cx, |this, _, cx| {
             assert!(!this.is_exporting());
             assert!(this.export.status.is_none());
-            this.hierarchy
+            this.model
+                .hierarchy
                 .exports
-                .insert(2, this.hierarchy.exports[&1].clone());
+                .insert(2, this.model.hierarchy.exports[&1].clone());
             this.set_selection(BTreeSet::from([1, 2]), cx);
         })
         .unwrap();

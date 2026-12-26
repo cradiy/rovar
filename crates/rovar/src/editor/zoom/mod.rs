@@ -348,13 +348,9 @@ impl Workspace {
 
     pub(super) fn frame_canvas_rect(&mut self, rect: Rect, fit: bool, cx: &mut Context<Self>) {
         let size = self.bounds.get().size;
-        self.view.frame(
-            rect,
-            fit,
-            size.width.into(),
-            size.height.into(),
-            self.canvas_insets(),
-        );
+        let insets = self.canvas_insets();
+        self.view
+            .frame(rect, fit, size.width.into(), size.height.into(), insets);
         cx.notify();
     }
 }

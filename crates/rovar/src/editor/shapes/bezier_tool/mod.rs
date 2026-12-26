@@ -91,7 +91,7 @@ impl Workspace {
             .unwrap_or_else(|| self.board_at(self.board_point(None, position)));
         let p = local(self.board_point(board, position));
         if let Some(draft) = &mut self.bezier_draft {
-            if draft.place(p, self.view.zoom) {
+            if draft.place(p, self.model.view.zoom) {
                 self.finish_bezier(cx);
                 cx.stop_propagation();
                 return;
@@ -125,7 +125,7 @@ impl Workspace {
         };
         let p = local(self.board_point(board, position));
         let draft = self.bezier_draft.as_mut().unwrap();
-        draft.drag_handle(p, shift, self.view.zoom);
+        draft.drag_handle(p, shift, self.model.view.zoom);
     }
     pub(in crate::editor) fn cancel_bezier_place(&mut self) {
         if let Some(draft) = &mut self.bezier_draft {
@@ -194,7 +194,7 @@ impl Workspace {
             .gesture
             .is_some_and(|g| !g.past_threshold(interaction::pointer(position)))
         {
-            if let Some(shape) = self.shapes.iter_mut().find(|s| s.id == id)
+            if let Some(shape) = self.model.shapes.iter_mut().find(|s| s.id == id)
                 && shape != before
             {
                 shape.clone_from(before);
@@ -213,7 +213,7 @@ impl Workspace {
             PathDrag::Handle(part)
         };
         let p = local(self.board_point(before.board, position));
-        if let Some(shape) = self.shapes.iter_mut().find(|s| s.id == id) {
+        if let Some(shape) = self.model.shapes.iter_mut().find(|s| s.id == id) {
             rovar_core::drawing::edit_path(shape, before, index, drag, p, shift);
         }
         self.sync_fields(cx);
