@@ -5,63 +5,26 @@ pub(super) fn shader() -> EffectShader {
     EffectShader::wgsl_two_images(include_str!("blend.wgsl"))
 }
 
-pub(in crate::editor) type Layer = (
-    LayerState,
-    Vec<AnyElement>,
-    Option<crate::scene::effects::backdrop::Filter>,
-);
-
-/// Each non-default layer composites against preceding artwork in its scope.
-/// The editor background and deferred selection controls are outside that scope.
-pub(in crate::editor) fn compose(layers: impl IntoIterator<Item = Layer>) -> Vec<AnyElement> {
-    let mut result = Vec::new();
-    for (state, elements, backdrop) in layers {
-        if let Some(backdrop) = backdrop.filter(|_| !result.is_empty()) {
-            let foreground = div()
-                .absolute()
-                .inset_0()
-                .children(std::mem::take(&mut result))
-                .into_any_element();
-            result.push(
-                Blended {
-                    background: None,
-                    foreground,
-                    state: LayerState::default(),
-                    backdrop: Some(backdrop),
-                }
-                .into_any_element(),
-            );
-        }
-        if elements.is_empty() {
-            continue;
-        }
-        if !state.composited() {
-            result.extend(elements);
-            continue;
-        }
-        let background = (!state.blend.is_normal() && !result.is_empty()).then(|| {
-            div()
-                .absolute()
-                .inset_0()
-                .children(std::mem::take(&mut result))
-                .into_any_element()
-        });
-        let foreground = div()
+pub(in crate::editor) fn composite(
+    background: Vec<AnyElement>,
+    foreground: Vec<AnyElement>,
+    state: LayerState,
+    backdrop: Option<crate::scene::effects::backdrop::Filter>,
+) -> AnyElement {
+    let surface = |elements| {
+        div()
             .absolute()
             .inset_0()
             .children(elements)
-            .into_any_element();
-        result.push(
-            Blended {
-                background,
-                foreground,
-                state,
-                backdrop: None,
-            }
-            .into_any_element(),
-        );
+            .into_any_element()
+    };
+    Blended {
+        background: (!background.is_empty()).then(|| surface(background)),
+        foreground: surface(foreground),
+        state,
+        backdrop,
     }
-    result
+    .into_any_element()
 }
 
 struct Blended {
@@ -140,7 +103,12 @@ impl Element for Blended {
             return;
         }
         if let Some(backdrop) = self.backdrop {
-            let pass = backdrop.pass(bounds.origin, capture, window.raster_scale_factor());
+            let pass = crate::scene::effects::backdrop::pass(
+                backdrop,
+                bounds.origin,
+                capture,
+                window.raster_scale_factor(),
+            );
             window.with_subtree_effect_chain(capture, &[pass], 1., |window| {
                 self.foreground.paint(window, cx)
             });

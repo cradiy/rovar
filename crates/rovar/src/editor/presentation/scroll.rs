@@ -21,10 +21,6 @@ impl Workspace {
         self.presentation.scroll.refresh(&self.model, roots);
     }
 
-    pub(in crate::editor) fn playback_scroll_offset(&self, id: usize) -> Point<f32> {
-        ui(self.presentation.scroll.offset(id))
-    }
-
     pub(in crate::editor::presentation) fn scroll_by(
         &mut self,
         containers: &[usize],

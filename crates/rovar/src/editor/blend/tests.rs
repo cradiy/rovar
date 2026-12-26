@@ -2,6 +2,7 @@ use super::*;
 use crate::{
     document::{Page, export::Format},
     editor::tests::{click, draw, open},
+    scene::layer::LayerState,
 };
 use gpui::{TestAppContext, VisualTestContext};
 use std::collections::BTreeSet;

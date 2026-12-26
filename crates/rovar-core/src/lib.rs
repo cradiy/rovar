@@ -4,6 +4,7 @@ pub mod auto_layout;
 pub mod bezier;
 pub mod blend;
 pub mod boolean;
+pub mod canvas;
 pub mod components;
 pub mod document;
 pub mod drawing;

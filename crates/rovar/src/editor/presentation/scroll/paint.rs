@@ -5,16 +5,10 @@ use rovar_core::presentation::scroll::Bar;
 impl Workspace {
     pub(in crate::editor) fn playback_scrolled_element(
         &self,
-        id: usize,
+        node: Option<&rovar_core::presentation::scroll::Node>,
         element: gpui::AnyElement,
     ) -> gpui::AnyElement {
-        let Some(node) = self
-            .presentation
-            .scroll
-            .nodes
-            .get(&id)
-            .filter(|_| self.presentation.scroll.active)
-        else {
+        let Some(node) = node else {
             return element;
         };
         if node.offset == Default::default() && node.clip.is_none() {

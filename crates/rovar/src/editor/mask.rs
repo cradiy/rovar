@@ -65,14 +65,16 @@ impl Workspace {
     }
 
     pub(super) fn mask_element(
-        &self,
         id: usize,
-        element: gpui::AnyElement,
+        view: Viewport,
+        children: Vec<gpui::AnyElement>,
         outline: Rc<mask::Outline>,
     ) -> gpui::AnyElement {
-        let mut view = self.view;
-        let offset = self.playback_scroll_offset(mask::source(&self.hierarchy, id).unwrap_or(id));
-        view.pan -= crate::scene::bezier::local(offset) * view.zoom;
+        let element = div()
+            .absolute()
+            .inset_0()
+            .children(children)
+            .into_any_element();
         paint::Masked {
             id,
             child: element,

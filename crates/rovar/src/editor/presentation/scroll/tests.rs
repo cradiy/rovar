@@ -163,9 +163,18 @@ fn nested_scroll_consumes_remainders_clips_hits_and_keeps_fixed_branches(cx: &mu
                     p.presentation.scroll.offsets[&root],
                     rovar_core::geometry::point(0., 80.)
                 );
-                assert_eq!(p.playback_scroll_offset(item), point(0., 260.));
-                assert_eq!(p.playback_scroll_offset(pinned), point(0., 80.));
-                assert_eq!(p.playback_scroll_offset(fixed), point(0., 0.));
+                assert_eq!(
+                    p.presentation.scroll.offset(item),
+                    rovar_core::geometry::point(0., 260.)
+                );
+                assert_eq!(
+                    p.presentation.scroll.offset(pinned),
+                    rovar_core::geometry::point(0., 80.)
+                );
+                assert_eq!(
+                    p.presentation.scroll.offset(fixed),
+                    rovar_core::geometry::point(0., 0.)
+                );
                 assert_eq!(
                     p.playback_hit(point(25., 45.), Trigger::Click),
                     Some((item, Action::Back))

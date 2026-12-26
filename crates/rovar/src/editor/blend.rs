@@ -1,9 +1,5 @@
 use super::*;
-use crate::{
-    i18n::t,
-    scene::{blend::Mode, layer::LayerState},
-    ui::theme::Color,
-};
+use crate::{i18n::t, scene::blend::Mode, ui::theme::Color};
 use uic::components::dropdown::{DropdownPlacement, dropdown};
 pub(super) mod paint;
 #[cfg(test)]
@@ -163,10 +159,5 @@ impl Workspace {
                     .is_some_and(|s| s.kind.supports_corners()),
                 |el| el.child(self.shape_corner_controls(cx)),
             )
-    }
-
-    pub(super) fn blend_state(&self, id: usize) -> LayerState {
-        self.layer_info(id)
-            .map_or_else(LayerState::default, |(layer, _)| layer)
     }
 }

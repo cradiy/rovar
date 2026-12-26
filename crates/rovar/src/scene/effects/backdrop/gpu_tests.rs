@@ -14,7 +14,8 @@ fn bounds(x: f32, y: f32, width: f32, height: f32) -> Bounds<ScaledPixels> {
 
 fn filtered(source: Scene, filter: Filter) -> Scene {
     let viewport = bounds(0., 0., 512., 512.);
-    let pass = filter.pass(
+    let pass = super::pass(
+        filter,
         point(px(0.), px(0.)),
         Bounds::new(point(px(0.), px(0.)), size(px(512.), px(512.))),
         1.,

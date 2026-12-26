@@ -1,4 +1,5 @@
 use crate::{geometry::Rect, paint::Rgba};
+pub mod backdrop;
 mod edit;
 pub use edit::EffectKind;
 pub mod glow;
