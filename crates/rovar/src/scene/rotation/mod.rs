@@ -7,6 +7,7 @@ use gpui::Point;
 use gpui::{Bounds, Pixels, point, px};
 pub use rovar_core::geometry::{bounds, intersects, normalize};
 
+#[cfg(test)]
 pub fn vector(p: Point<f32>, angle: f32) -> Point<f32> {
     ui(rovar_core::geometry::vector(local(p), angle))
 }

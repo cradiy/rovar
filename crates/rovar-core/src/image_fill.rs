@@ -1,3 +1,4 @@
+pub mod crop;
 use crate::geometry::{Point, Rect, center};
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[cfg_attr(any(unix, windows), derive(schemars::JsonSchema))]

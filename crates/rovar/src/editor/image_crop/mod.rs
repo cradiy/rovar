@@ -1,61 +1,35 @@
 use super::*;
-use crate::scene::image_fill::{ImageFill, ImageFit, Placement};
+use crate::scene::image_fill::{ImageFill, Placement};
 #[cfg(test)]
 mod tests;
 mod view;
 
-pub(super) struct State {
-    action: Option<(
-        usize,
-        usize,
-        crate::scene::presentation::Trigger,
-        crate::scene::presentation::property::Property,
-    )>,
-    id: usize,
-    media: bool,
-    layer: usize,
-    frame: Rect,
-    rotation: f32,
-    pub(super) image: ImageFill,
-}
-
-impl State {
-    fn source(&self) -> [u32; 2] {
-        let asset = self.image.asset.as_ref().unwrap();
-        [asset.width, asset.height]
-    }
-}
+use rovar_core::image_fill::crop::{self, Target};
+type Asset = std::sync::Arc<crate::asset::FileAsset>;
+pub(super) type State = crop::Crop<Asset>;
 
 impl Workspace {
-    fn crop_source(&self, id: usize) -> Option<(ImageFill, bool)> {
+    fn crop_source(&self, id: usize) -> Option<(ImageFill, Target<Asset>)> {
         if self.action_property_target() == Some(id) {
+            let (source, trigger, property) = self.inspector_action()?;
+            let paint = self.action_paint().filter(|p| p.mode == FillMode::Image)?;
+            return Some((
+                paint.image.clone(),
+                Target::Action {
+                    generation: self.pages.generation,
+                    source,
+                    trigger,
+                    property: Box::new(property.clone()),
+                },
+            ));
+        }
+        let layer = self.paint_layer_index(false);
+        if self.selected_shape.or(self.selected) == Some(id) && layer > 0 {
             return self
-                .action_paint()
-                .filter(|p| p.mode == FillMode::Image)
-                .map(|p| (p.image.clone(), false));
+                .current_image_fill()
+                .map(|f| (f.clone(), Target::Fill(layer)));
         }
-        if self.selected_shape.or(self.selected) == Some(id) && self.paint_layer_index(false) > 0 {
-            return self.current_image_fill().map(|f| (f.clone(), false));
-        }
-        if let Some(shape) = self.shapes.iter().find(|s| s.id == id) {
-            if shape.kind == ShapeKind::Image {
-                return Some((
-                    ImageFill {
-                        asset: shape.asset.clone(),
-                        fit: ImageFit::Contain,
-                        placement: shape.media_placement,
-                        ..Default::default()
-                    },
-                    true,
-                ));
-            }
-            return (shape.fill_enabled && shape.can_fill() && shape.fill_mode == FillMode::Image)
-                .then(|| (shape.image_fill.clone(), false));
-        }
-        self.boards
-            .iter()
-            .find(|b| b.id == id && b.fill_mode == FillMode::Image)
-            .map(|b| (b.image_fill.clone(), false))
+        crop::primary(id, &self.shapes, &self.boards)
     }
 
     pub(super) fn start_image_crop(
@@ -64,34 +38,28 @@ impl Workspace {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> bool {
-        let action = self
-            .inspector_action()
-            .filter(|_| self.action_paint().is_some())
-            .map(|(source, trigger, property)| {
-                (self.pages.generation, source, trigger, property.clone())
-            });
-        if self.preview_read_only()
-            || !self.layer_editable(action.as_ref().map_or(id, |a| a.1))
-            || self.gesture.is_some()
-        {
+        if self.preview_read_only() || self.gesture.is_some() {
             return false;
         }
-        let Some((image, media)) = self.crop_source(id) else {
+        let Some((image, target)) = self.crop_source(id) else {
             return false;
         };
-        if image
-            .asset
-            .as_ref()
-            .is_none_or(|a| a.kind().is_playable() || a.width == 0 || a.height == 0)
-        {
+        let owner = match &target {
+            Target::Action { source, .. } => *source,
+            _ => id,
+        };
+        if !self.layer_editable(owner) {
             return false;
         }
         let Some(frame) = self.world_rect(id) else {
             return false;
         };
+        let Some(crop) = State::new(id, target, frame, self.object_rotation(id), image) else {
+            return false;
+        };
         self.finish_bezier(cx);
         self.exit_vector_edit(cx);
-        if action.is_some() {
+        if matches!(crop.target, Target::Action { .. }) {
             self.seal_text_edits(cx);
         } else if self.shapes.iter().any(|s| s.id == id) {
             self.select_shape(id, cx);
@@ -105,15 +73,7 @@ impl Workspace {
         for popover in &self.inspector.paint_popovers {
             popover.update(cx, |p, cx| p.close(window, cx));
         }
-        self.image_crop = Some(State {
-            layer: self.paint_layer_index(false),
-            action,
-            id,
-            media,
-            frame,
-            rotation: self.object_rotation(id),
-            image,
-        });
+        self.image_crop = Some(crop);
         self.focus.focus(window, cx);
         cx.notify();
         true
@@ -130,35 +90,22 @@ impl Workspace {
     ) -> ImageFill {
         self.image_crop
             .as_ref()
-            .filter(|c| c.action.is_none() && c.id == id && !c.media && c.layer == layer)
+            .filter(|c| c.id == id && matches!(c.target, Target::Fill(i) if i == layer))
             .map_or_else(|| fill.clone(), |c| c.image.clone())
     }
 
     pub(super) fn cropped_media(&self, shape: &Shape) -> ImageFill {
         self.image_crop
             .as_ref()
-            .filter(|c| c.action.is_none() && c.id == shape.id && c.media)
-            .map_or_else(
-                || ImageFill {
-                    asset: shape.asset.clone(),
-                    fit: ImageFit::Contain,
-                    placement: shape.media_placement,
-                    ..Default::default()
-                },
-                |c| c.image.clone(),
-            )
+            .filter(|c| c.id == shape.id && matches!(c.target, Target::Media))
+            .map_or_else(|| ImageFill::media(shape), |c| c.image.clone())
     }
 
-    fn crop_pointer(&self, position: Point<Pixels>) -> Option<Point<f32>> {
-        let crop = self.image_crop.as_ref()?;
-        let world = self
-            .view
-            .world((position - self.bounds.get().origin).map(f32::from));
-        Some(crate::scene::rotation::around(
-            world,
-            crate::scene::rotation::center(crop.frame),
-            -crop.rotation,
-        ))
+    fn crop_world_point(&self, position: Point<Pixels>) -> rovar_core::geometry::Point {
+        crate::scene::bezier::local(
+            self.view
+                .world((position - self.bounds.get().origin).map(f32::from)),
+        )
     }
 
     fn begin_image_crop_drag(
@@ -168,15 +115,10 @@ impl Workspace {
         cx: &mut Context<Self>,
     ) {
         let position = window.raw_mouse_position();
-        let Some(p) = self.crop_pointer(position) else {
+        let Some(crop) = self.image_crop.as_ref() else {
             return;
         };
-        let crop = self.image_crop.as_ref().unwrap();
-        if p.x >= crop.frame.x
-            && p.x <= crop.frame.x + crop.frame.width
-            && p.y >= crop.frame.y
-            && p.y <= crop.frame.y + crop.frame.height
-        {
+        if crop.contains(self.crop_world_point(position)) {
             self.begin(
                 GestureKind::ImageCrop {
                     original: crop.image.placement,
@@ -192,15 +134,7 @@ impl Workspace {
 
     pub(super) fn move_image_crop(&mut self, original: Placement, delta: Point<f32>) {
         if let Some(crop) = &mut self.image_crop {
-            let delta = crate::scene::rotation::vector(delta, -crop.rotation);
-            let source = crop.source();
-            crop.image.placement = original;
-            crop.image.placement.pan(
-                rovar_core::geometry::point(delta.x, delta.y),
-                crop.frame,
-                source,
-                crop.image.fit,
-            );
+            crop.pan(original, crate::scene::bezier::local(delta));
         }
     }
 
@@ -213,17 +147,9 @@ impl Workspace {
         if self.gesture.is_some() {
             return;
         }
-        let anchor = position.and_then(|p| self.crop_pointer(p));
+        let anchor = position.map(|p| self.crop_world_point(p));
         if let Some(crop) = &mut self.image_crop {
-            let source = crop.source();
-            let anchor = anchor.unwrap_or_else(|| crate::scene::rotation::center(crop.frame));
-            crop.image.placement.zoom_at(
-                crop.image.placement.zoom * factor,
-                rovar_core::geometry::point(anchor.x, anchor.y),
-                crop.frame,
-                source,
-                crop.image.fit,
-            );
+            crop.zoom(factor, anchor);
             cx.notify();
         }
     }
@@ -250,11 +176,17 @@ impl Workspace {
         let Some(crop) = self.image_crop.take() else {
             return;
         };
-        if let Some((generation, id, trigger, property)) = crop.action {
+        if let Target::Action {
+            generation,
+            source,
+            trigger,
+            ref property,
+        } = crop.target
+        {
             if commit
                 && self.pages.generation == generation
                 && self.action_property_target() == Some(crop.id)
-                && self.inspector_action() == Some((id, trigger, &property))
+                && self.inspector_action() == Some((source, trigger, property.as_ref()))
             {
                 self.history.borrow_mut().break_group();
                 self.edit_action_paint(|b| b.image_fill.placement = crop.image.placement, cx);
@@ -264,10 +196,12 @@ impl Workspace {
             cx.notify();
             return;
         }
-        if !crop.media && crop.layer > 0 {
+        if let Target::Fill(layer) = crop.target
+            && layer > 0
+        {
             if commit
                 && self.selected_shape.or(self.selected) == Some(crop.id)
-                && self.paint_layer_index(false) == crop.layer
+                && self.paint_layer_index(false) == layer
                 && self.layer_editable(crop.id)
                 && self
                     .current_image_fill()
@@ -284,38 +218,11 @@ impl Workspace {
             cx.notify();
             return;
         }
-        let unchanged_source = self
-            .crop_source(crop.id)
-            .is_some_and(|(fill, media)| media == crop.media && fill.asset == crop.image.asset);
-        if commit && unchanged_source && self.layer_editable(crop.id) {
-            let change = if let Some(index) = self.shapes.iter().position(|s| s.id == crop.id) {
-                let before = self.shapes[index].clone();
-                let placement = if crop.media {
-                    &mut self.shapes[index].media_placement
-                } else {
-                    &mut self.shapes[index].image_fill.placement
-                };
-                let changed = *placement != crop.image.placement;
-                *placement = crop.image.placement;
-                changed.then_some(Change::Shape {
-                    id: crop.id,
-                    index,
-                    value: Some(Box::new(before)),
-                })
-            } else if let Some(index) = self.boards.iter().position(|b| b.id == crop.id) {
-                let before = self.boards[index].clone();
-                self.boards[index].image_fill.placement = crop.image.placement;
-                (before != self.boards[index]).then_some(Change::Board {
-                    id: crop.id,
-                    index,
-                    value: Some(before),
-                })
-            } else {
-                None
-            };
-            if let Some(change) = change {
-                self.history.borrow_mut().record(vec![change], None);
-            }
+        if commit
+            && self.layer_editable(crop.id)
+            && let Some(change) = crop.commit_primary(&mut self.shapes, &mut self.boards)
+        {
+            self.history.borrow_mut().record(vec![change], None);
         }
         self.focus.focus(window, cx);
         cx.notify();
