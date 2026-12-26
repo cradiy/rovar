@@ -135,7 +135,7 @@ fn fixture(cx: &mut TestAppContext) -> WindowHandle<Workspace> {
     let window = open(cx);
     window
         .update(cx, |this, window, cx| {
-            this.view.pan = point(300., 80.);
+            this.view.pan = rovar_core::geometry::point(300., 80.);
             this.view.zoom = 1.;
             this.snapping.enabled = true;
             this.shapes.push(Shape::new(

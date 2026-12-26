@@ -30,7 +30,7 @@ fn point_gradient_controls_drag_undo_and_cancel_on_rotated_zoomed_shapes(cx: &mu
                     s.layer.rotation = angle;
                 }
                 w.view.zoom = zoom;
-                w.view.pan = point(100., 100.);
+                w.view.pan = rovar_core::geometry::point(100., 100.);
                 cx.notify();
                 (
                     w.fill_state(cx).unwrap().0,

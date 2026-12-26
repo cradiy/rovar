@@ -124,7 +124,8 @@ fn bezier_creation_and_independent_handles_remain_editable_outside_curve_bounds(
         .unwrap();
     window
         .update(&mut visual.cx, |this, _, cx| {
-            this.view.zoom_at(point(300., 200.), 0.5);
+            this.view
+                .zoom_at(rovar_core::geometry::point(300., 200.), 0.5);
             cx.notify();
         })
         .unwrap();
@@ -290,7 +291,8 @@ fn hover_previews_next_curve_without_committing_and_tracks_closure_zoom_and_undo
     create(&mut visual, "add-artboard");
     window
         .update(&mut visual.cx, |this, _, cx| {
-            this.view.zoom_at(point(300., 200.), 0.5);
+            this.view
+                .zoom_at(rovar_core::geometry::point(300., 200.), 0.5);
             cx.notify();
         })
         .unwrap();
@@ -362,7 +364,8 @@ fn hover_previews_next_curve_without_committing_and_tracks_closure_zoom_and_undo
     draw(&mut visual);
     window
         .update(&mut visual.cx, |this, _, cx| {
-            this.view.zoom_at(point(300., 200.), 1.);
+            this.view
+                .zoom_at(rovar_core::geometry::point(300., 200.), 1.);
             cx.notify();
         })
         .unwrap();

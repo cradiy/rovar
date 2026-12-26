@@ -116,14 +116,10 @@ impl Workspace {
         if self.presentation.playback.is_some() {
             return div();
         }
-        let origin = self.view.world(point(0., 0.));
         let size = window.viewport_size();
-        let viewport = Rect {
-            x: origin.x,
-            y: origin.y,
-            width: f32::from(size.width) / self.view.zoom,
-            height: f32::from(size.height) / self.view.zoom,
-        };
+        let viewport = self
+            .view
+            .visible_rect(size.width.into(), size.height.into());
         let retained = self.selection_ids().into_iter().chain(self.vector_edit);
         let ids = index.visible_order(viewport, self.view.zoom, retained);
         div()
@@ -248,7 +244,7 @@ impl Workspace {
                     if this.space_down {
                         this.begin(
                             GestureKind::Pan {
-                                original: crate::scene::bezier::local(this.view.pan),
+                                original: this.view.pan,
                             },
                             event.position,
                             event.button,
@@ -272,7 +268,7 @@ impl Workspace {
                 cx.listener(|this, event: &gpui::MouseDownEvent, window, cx| {
                     this.begin(
                         GestureKind::Pan {
-                            original: crate::scene::bezier::local(this.view.pan),
+                            original: this.view.pan,
                         },
                         event.position,
                         event.button,
@@ -447,7 +443,7 @@ impl Workspace {
                                 if this.space_down || this.tools.hand {
                                     this.begin(
                                         GestureKind::Pan {
-                                            original: crate::scene::bezier::local(this.view.pan),
+                                            original: this.view.pan,
                                         },
                                         event.position,
                                         event.button,
@@ -501,14 +497,12 @@ impl Workspace {
         if self.gesture.is_none() {
             self.vector_hover = None;
             let delta = event.delta.pixel_delta(px(20.));
-            if event.modifiers.control {
-                let local = event.position - self.bounds.get().origin;
-                let zoom = self.view.zoom * (f32::from(delta.y) * 0.004).exp();
-                self.view
-                    .zoom_at(point(f32::from(local.x), f32::from(local.y)), zoom);
-            } else {
-                self.view.pan += point(f32::from(delta.x), f32::from(delta.y));
-            }
+            let local = event.position - self.bounds.get().origin;
+            self.view.scroll(
+                rovar_core::geometry::point(local.x.into(), local.y.into()),
+                rovar_core::geometry::point(delta.x.into(), delta.y.into()),
+                event.modifiers.control,
+            );
             self.update_measurement(event.position, event.modifiers.alt, window, cx);
             cx.notify();
         }
@@ -529,9 +523,9 @@ impl Workspace {
         if self.gesture.is_none() {
             self.vector_hover = None;
             let local = event.position - self.bounds.get().origin;
-            self.view.zoom_at(
-                point(f32::from(local.x), f32::from(local.y)),
-                self.view.zoom * (1. + event.delta).max(0.01),
+            self.view.pinch(
+                rovar_core::geometry::point(local.x.into(), local.y.into()),
+                event.delta,
             );
             self.update_measurement(event.position, window.modifiers().alt, window, cx);
             cx.notify();
@@ -673,7 +667,7 @@ impl Workspace {
                     if this.space_down {
                         this.begin(
                             GestureKind::Pan {
-                                original: crate::scene::bezier::local(this.view.pan),
+                                original: this.view.pan,
                             },
                             event.position,
                             event.button,
@@ -853,7 +847,7 @@ impl Workspace {
                                 if this.space_down {
                                     this.begin(
                                         GestureKind::Pan {
-                                            original: crate::scene::bezier::local(this.view.pan),
+                                            original: this.view.pan,
                                         },
                                         event.position,
                                         event.button,
@@ -941,13 +935,11 @@ impl Workspace {
             return;
         }
         let size = self.bounds.get().size;
-        let (left, right) = self.canvas_insets();
-        self.view.zoom_at(
-            point(
-                (left + f32::from(size.width) - right) / 2.,
-                f32::from(size.height) / 2.,
-            ),
-            self.view.zoom * factor,
+        self.view.zoom_center(
+            factor,
+            size.width.into(),
+            size.height.into(),
+            self.canvas_insets(),
         );
         cx.notify();
     }

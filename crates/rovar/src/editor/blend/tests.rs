@@ -26,7 +26,7 @@ fn setup(this: &mut Workspace, cx: &mut Context<Workspace>) {
     this.next_id = 3;
     this.set_selection(BTreeSet::from([1, 2]), cx);
     this.view.zoom = 1.;
-    this.view.pan = point(350., 250.);
+    this.view.pan = rovar_core::geometry::point(350., 250.);
 }
 
 fn expected(mode: Mode, b: f32, s: f32) -> f32 {

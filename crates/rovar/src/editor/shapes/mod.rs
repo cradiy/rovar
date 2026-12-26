@@ -137,13 +137,9 @@ impl Workspace {
         // Use this frame's window size: canvas bounds still describe the previous
         // layout when the window is resized. The larger viewport is conservative.
         let viewport_size = window.viewport_size();
-        let origin = self.view.world(point(0., 0.));
-        let viewport = Rect {
-            x: origin.x,
-            y: origin.y,
-            width: f32::from(viewport_size.width) / self.view.zoom,
-            height: f32::from(viewport_size.height) / self.view.zoom,
-        };
+        let viewport = self
+            .view
+            .visible_rect(viewport_size.width.into(), viewport_size.height.into());
         let visible = |mut rect: Rect, board: Option<usize>, rotation: f32, margin: f32| {
             if self.presentation.scroll.scrolling {
                 return true;
@@ -857,7 +853,7 @@ impl Workspace {
                     if this.space_down {
                         this.begin(
                             GestureKind::Pan {
-                                original: crate::scene::bezier::local(this.view.pan),
+                                original: this.view.pan,
                             },
                             event.position,
                             event.button,
@@ -1032,9 +1028,7 @@ impl Workspace {
                                         if this.space_down {
                                             this.begin(
                                                 GestureKind::Pan {
-                                                    original: crate::scene::bezier::local(
-                                                        this.view.pan,
-                                                    ),
+                                                    original: this.view.pan,
                                                 },
                                                 event.position,
                                                 event.button,

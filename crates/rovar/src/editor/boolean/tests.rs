@@ -17,7 +17,7 @@ fn boolean_group_keeps_current_menu_option_and_editable_operands(cx: &mut TestAp
             assert!(this.can_boolean());
             this.apply_boolean(Operation::Subtract, window, cx);
             this.view.zoom = 1.;
-            this.view.pan = point(300., 250.);
+            this.view.pan = rovar_core::geometry::point(300., 250.);
         })
         .unwrap();
     let mut visual = VisualTestContext::from_window(handle.into(), cx);

@@ -7,7 +7,7 @@ fn fixture(cx: &mut TestAppContext, kind: ShapeKind, rotation: f32) -> WindowHan
     let window = open(cx);
     window
         .update(cx, |this, _, cx| {
-            this.view.pan = point(300., 160.);
+            this.view.pan = rovar_core::geometry::point(300., 160.);
             this.view.zoom = 1.25;
             let mut shape = Shape::new(
                 1,

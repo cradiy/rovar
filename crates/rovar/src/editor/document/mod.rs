@@ -364,15 +364,12 @@ impl Workspace {
             && self.bezier_draft.is_none()
     }
     pub(crate) fn view_state(&self) -> [f32; 3] {
-        [self.view.pan.x, self.view.pan.y, self.view.zoom]
+        self.view.state()
     }
     pub(crate) fn document_revision(&self) -> u64 {
         self.history.borrow().revision()
     }
     pub(crate) fn restore_view(&mut self, view: [f32; 3]) {
-        if view.iter().all(|v| v.is_finite()) {
-            self.view.pan = point(view[0], view[1]);
-            self.view.zoom = view[2].clamp(0.1, 256.);
-        }
+        self.view.restore(view);
     }
 }

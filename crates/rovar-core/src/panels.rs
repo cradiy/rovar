@@ -43,6 +43,23 @@ impl Default for Panels {
 }
 
 impl Panels {
+    pub fn canvas_insets(&self, left_collapsed: bool, preview: bool) -> (f32, f32) {
+        if preview {
+            return (16., 16.);
+        }
+        let left = if left_collapsed {
+            46.
+        } else {
+            self.width(Side::Left)
+        };
+        let right = if self.right_collapsed {
+            46.
+        } else {
+            self.width(Side::Right)
+        };
+        (left + FLOATING_GAPS / 2., right + FLOATING_GAPS / 2.)
+    }
+
     pub fn preferred(&self, side: Side) -> f32 {
         match side {
             Side::Left => self.left,

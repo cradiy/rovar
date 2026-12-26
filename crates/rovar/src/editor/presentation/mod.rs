@@ -280,12 +280,8 @@ impl Workspace {
         };
         let transition = playback.transition;
         let available = stage.get().size;
-        let zoom = ((f32::from(available.width) - 32.).max(1.) / rect.width.max(1.))
-            .min((f32::from(available.height) - 32.).max(1.) / rect.height.max(1.));
-        self.view = Viewport {
-            zoom,
-            pan: point(-rect.x * zoom, -rect.y * zoom),
-        };
+        self.view = Viewport::presentation(rect, available.width.into(), available.height.into());
+        let zoom = self.view.zoom;
         self.load_playback_media(frame.board, cx);
         if let Some(overlay) = frame.overlay {
             self.load_playback_media(overlay.target, cx);

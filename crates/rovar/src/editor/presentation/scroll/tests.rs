@@ -68,7 +68,7 @@ fn playback_input_blocks_siblings_bubbles_to_parents_and_cancels_drag_clicks(
                 ));
                 p.view = Viewport {
                     zoom: 1.,
-                    pan: point(0., 0.),
+                    pan: rovar_core::geometry::point(0., 0.),
                 };
                 p.playback_press(point(px(30.), px(30.)), window_cx);
                 p.playback_drag(point(px(50.), px(30.)), window, window_cx);

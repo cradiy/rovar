@@ -176,7 +176,7 @@ fn floating_sidebar_blocks_drawing_and_scroll_and_resources_remain_empty(cx: &mu
     window
         .update(&mut visual.cx, |this, _, cx| {
             this.tools.drawing = None;
-            this.view.pan = point(0., 0.);
+            this.view.pan = rovar_core::geometry::point(0., 0.);
             this.view.zoom = 1.;
             let position = covered_corner - this.bounds.get().origin;
             this.add_artboard(

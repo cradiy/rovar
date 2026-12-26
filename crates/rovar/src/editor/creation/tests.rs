@@ -115,7 +115,7 @@ fn reverse_drag_zoom_square_cancel_and_creation_history(cx: &mut TestAppContext)
     window
         .update(&mut visual.cx, |this, _, cx| {
             this.view.zoom = 0.5;
-            this.view.pan = point(100., 60.);
+            this.view.pan = rovar_core::geometry::point(100., 60.);
             cx.notify();
         })
         .unwrap();

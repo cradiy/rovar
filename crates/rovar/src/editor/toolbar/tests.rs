@@ -99,7 +99,7 @@ fn hand_tool_pans_over_objects_without_editing_and_shortcuts_leave_text_input_al
     window
         .update(&mut visual.cx, |this, _, _| {
             assert_eq!(this.boards[0].rect, rect);
-            assert_eq!(this.view.pan, pan + point(30., 20.));
+            assert_eq!(this.view.pan, pan + rovar_core::geometry::point(30., 20.));
             assert_eq!(this.history.borrow().undo_len(), history);
         })
         .unwrap();

@@ -86,7 +86,7 @@ fn inactive_page_edits_and_captures_leave_live_content_selection_and_view_intact
         let shape = w.shapes[0].id;
         w.set_selection([shape].into(), cx);
         w.view.zoom = 0.75;
-        w.view.pan = point(123., 456.);
+        w.view.pan = rovar_core::geometry::point(123., 456.);
         let live = w.snapshot_page(cx);
         let view = w.view_state();
         let selection = w.selection_ids();
@@ -204,7 +204,7 @@ fn inactive_master_edits_refresh_visible_instances_without_switching_pages(
         execute(w, &activate, window, cx).unwrap();
         let id = w.shapes[0].id;
         w.set_selection([id].into(), cx);
-        w.view.pan = point(100., 200.);
+        w.view.pan = rovar_core::geometry::point(100., 200.);
         let view = w.view_state();
         let before = w.agent_pages(cx);
         let edit = request(w, "document.apply", json!({"page_id":master_page,

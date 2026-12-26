@@ -17,7 +17,7 @@ fn prototype_wire_to_main_variant_creates_state_change(cx: &mut TestAppContext) 
             w.set_selection(BTreeSet::from([1]), cx);
             w.set_presentation_tab(true, window, cx);
             w.view = Viewport {
-                pan: point(300., 100.),
+                pan: rovar_core::geometry::point(300., 100.),
                 zoom: 0.7,
             };
             (target, binding.component)

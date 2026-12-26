@@ -33,13 +33,13 @@ fn mask_outline_cache_tracks_curve_edits_undo_and_board_movement(cx: &mut TestAp
             setup(this, cx);
             this.create_mask(window, cx);
             let original = this.mask_outline(1);
-            this.view.pan = point(200., 300.);
+            this.view.pan = rovar_core::geometry::point(200., 300.);
             this.view.zoom = 0.25;
             assert!(Rc::ptr_eq(&original, &this.mask_outline(1)));
-            this.view.pan = point(10000., 10000.);
+            this.view.pan = rovar_core::geometry::point(10000., 10000.);
             this.set_selection(BTreeSet::new(), cx);
             assert!(this.content_elements(window, cx).is_empty());
-            this.view.pan = point(200., 300.);
+            this.view.pan = rovar_core::geometry::point(200., 300.);
             assert!(original.contains(world_point(85., 15.)));
             this.set_selection(BTreeSet::from([1]), cx);
             let mut nodes = this.shapes[0].editable_nodes();
@@ -78,7 +78,7 @@ fn clipped_content_handles_remain_interactive_outside_the_mask(cx: &mut TestAppC
         .update(cx, |this, window, cx| {
             setup(this, cx);
             this.view.zoom = 1.;
-            this.view.pan = point(350., 250.);
+            this.view.pan = rovar_core::geometry::point(350., 250.);
             this.create_mask(window, cx);
             assert!(!this.mask_hit(2, point(0., 0.)));
             assert!(this.mask_hit(2, point(50., 50.)));
@@ -165,7 +165,7 @@ fn mask_controls_preserve_sources_history_and_duplicate_references(cx: &mut Test
             setup(this, cx);
             this.sidebar.collapsed = false;
             this.view.zoom = 1.;
-            this.view.pan = point(300., 250.);
+            this.view.pan = rovar_core::geometry::point(300., 250.);
         })
         .unwrap();
     let mut visual = VisualTestContext::from_window(handle.into(), cx);

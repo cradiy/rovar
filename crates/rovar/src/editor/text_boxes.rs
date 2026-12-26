@@ -261,7 +261,7 @@ impl Workspace {
                     if this.space_down {
                         this.begin(
                             GestureKind::Pan {
-                                original: crate::scene::bezier::local(this.view.pan),
+                                original: this.view.pan,
                             },
                             event.position,
                             event.button,

@@ -47,7 +47,7 @@ use inspector::PROPERTY_COUNT;
 use interaction::{Gesture, GestureKind, resize_cursor};
 pub(crate) use pages::PageViews;
 
-use crate::scene::artboard::{Artboard, FillMode, Handle, Rect, Viewport};
+use crate::scene::artboard::{Artboard, FillMode, Handle, Rect, Viewport, ViewportExt};
 use crate::scene::history::{Change, Group, SharedHistory};
 use crate::scene::property::{Property, TextProperty};
 use crate::scene::shape::{Shape, ShapeExt, ShapeKind};

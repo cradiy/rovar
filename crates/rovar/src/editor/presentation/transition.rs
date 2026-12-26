@@ -98,15 +98,9 @@ impl Workspace {
         let Some(rect) = self.boards.iter().find(|b| b.id == board).map(|b| b.rect) else {
             return div();
         };
-        let zoom = ((f32::from(available.width) - 32.).max(1.) / rect.width.max(1.))
-            .min((f32::from(available.height) - 32.).max(1.) / rect.height.max(1.));
-        let view = std::mem::replace(
-            &mut self.view,
-            Viewport {
-                zoom,
-                pan: point(-rect.x * zoom, -rect.y * zoom),
-            },
-        );
+        let frame = Viewport::presentation(rect, available.width.into(), available.height.into());
+        let zoom = frame.zoom;
+        let view = std::mem::replace(&mut self.view, frame);
         let elements = self.content_elements_in_frame(window, cx, Some(board));
         let bars = self.playback_scrollbars(board);
         self.view = view;
@@ -142,13 +136,7 @@ impl Workspace {
                         );
                         let view = std::mem::replace(
                             &mut self.view,
-                            Viewport {
-                                zoom: overlay_zoom,
-                                pan: point(
-                                    -overlay_rect.x * overlay_zoom,
-                                    -overlay_rect.y * overlay_zoom,
-                                ),
-                            },
+                            Viewport::board(overlay_rect, overlay_zoom),
                         );
                         let elements =
                             self.content_elements_in_frame(window, cx, Some(overlay.target));

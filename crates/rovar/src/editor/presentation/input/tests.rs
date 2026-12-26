@@ -119,7 +119,7 @@ fn revealed_containers_cover_sibling_hotspots_without_reordering_the_document(
                     .set(Bounds::new(point(px(0.), px(0.)), size(px(240.), px(240.))));
                 p.view = Viewport {
                     zoom: 1.,
-                    pan: point(0., 0.),
+                    pan: rovar_core::geometry::point(0., 0.),
                 };
                 p.playback_pointer(point(px(60.), px(85.)), window, cx);
                 assert_eq!(

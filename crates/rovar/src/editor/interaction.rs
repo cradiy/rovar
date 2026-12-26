@@ -259,7 +259,7 @@ impl Workspace {
                 self.move_line_endpoint(id, end, position, shift, cx)
             }
             GestureKind::Pan { original } => {
-                self.view.pan = crate::scene::bezier::ui(original) + delta
+                self.view.pan = original + crate::scene::bezier::local(delta)
             }
             GestureKind::Text {
                 id,
@@ -374,7 +374,7 @@ impl Workspace {
                         *shape = before;
                     }
                 }
-                GestureKind::Pan { original } => self.view.pan = crate::scene::bezier::ui(original),
+                GestureKind::Pan { original } => self.view.pan = original,
                 GestureKind::Text { id, original, .. } => {
                     if let Some(text) = self.texts.iter_mut().find(|t| t.id == id) {
                         text.rect = original;

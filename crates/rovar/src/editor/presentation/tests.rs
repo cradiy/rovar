@@ -2129,7 +2129,7 @@ fn prototype_wire_drag_commit_cancel_and_undo(cx: &mut TestAppContext) {
             w.set_selection(BTreeSet::from([button]), cx);
             w.set_presentation_tab(true, window, cx);
             w.view = Viewport {
-                pan: point(350., 100.),
+                pan: rovar_core::geometry::point(350., 100.),
                 zoom: 0.7,
             };
             (second, button)
@@ -2455,7 +2455,7 @@ fn presentation_click_back_restart_and_exit_preserve_editor(cx: &mut TestAppCont
             w.texts.push(label);
             w.set_selection(BTreeSet::from([second]), cx);
             w.view = Viewport {
-                pan: point(50., 80.),
+                pan: rovar_core::geometry::point(50., 80.),
                 zoom: 2.,
             };
             let values = (

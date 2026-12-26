@@ -169,7 +169,7 @@ fn small_image_import_keeps_intrinsic_size_and_survives_copy_delete_and_source_r
     window
         .update(cx, |this, _, cx| {
             this.view.zoom = 2.;
-            this.view.pan = point(83., -42.);
+            this.view.pan = rovar_core::geometry::point(83., -42.);
             this.add_artboard(
                 Rect {
                     x: 100.,
@@ -251,7 +251,7 @@ fn large_image_fits_visible_canvas_and_corner_edits_survive_undo(cx: &mut TestAp
             .update(&mut visual.cx, |this, _, cx| {
                 this.view.zoom = zoom;
                 this.sidebar.collapsed = false;
-                this.view.pan = point(-240., 125.);
+                this.view.pan = rovar_core::geometry::point(-240., 125.);
                 cx.notify();
             })
             .unwrap();
@@ -517,7 +517,7 @@ fn reopening_displays_scene_before_decoding_only_visible_media(cx: &mut TestAppC
     window
         .update(cx, |this, window, cx| {
             this.load_document(loaded, window, cx).unwrap();
-            this.view.pan = point(0., 0.);
+            this.view.pan = rovar_core::geometry::point(0., 0.);
             this.view.zoom = 1.;
             assert_eq!(this.shapes.len(), 2);
             assert!(

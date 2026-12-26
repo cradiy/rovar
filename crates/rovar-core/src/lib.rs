@@ -28,3 +28,4 @@ pub mod shape;
 pub mod snapping;
 pub mod text;
 pub mod tools;
+pub mod viewport;

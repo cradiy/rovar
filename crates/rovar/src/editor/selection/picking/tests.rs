@@ -6,7 +6,7 @@ fn fixture(cx: &mut TestAppContext) -> WindowHandle<Workspace> {
     let window = open(cx);
     window
         .update(cx, |this, window, cx| {
-            this.view.pan = point(300., 100.);
+            this.view.pan = rovar_core::geometry::point(300., 100.);
             this.view.zoom = 1.;
             for id in 1..=3 {
                 this.shapes.push(Shape::new(
@@ -50,7 +50,7 @@ fn picking_respects_stacking_hidden_ancestors_rotation_and_zoom(cx: &mut TestApp
             this.hierarchy.groups.get_mut(&4).unwrap().layer.hidden = false;
             this.shapes[2].layer.rotation = 45.;
             this.view.zoom = 2.;
-            this.view.pan = point(-40., 70.);
+            this.view.pan = rovar_core::geometry::point(-40., 70.);
             let p = this.bounds.get().origin + this.view.screen(point(90., 80.)).map(px);
             assert!(!this.layers_at(p).contains(&3));
             let p = this.bounds.get().origin + this.view.screen(point(160., 150.)).map(px);

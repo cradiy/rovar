@@ -4,7 +4,7 @@ use std::collections::BTreeSet;
 #[derive(Default)]
 pub(super) struct State {
     editable: bool,
-    pan: Option<(Point<Pixels>, Point<f32>)>,
+    pan: Option<(Point<Pixels>, rovar_core::geometry::Point)>,
 }
 
 impl Workspace {
@@ -153,7 +153,11 @@ impl Workspace {
                         }
                         if let Some((start, pan)) = this.preview.as_ref().unwrap().pan {
                             let delta = event.position - start;
-                            this.view.pan = pan + point(f32::from(delta.x), f32::from(delta.y));
+                            this.view.pan = pan
+                                + rovar_core::geometry::point(
+                                    f32::from(delta.x),
+                                    f32::from(delta.y),
+                                );
                             cx.notify();
                         } else if this.marquee.is_some() {
                             this.move_marquee(event.position, cx);

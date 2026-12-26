@@ -40,7 +40,8 @@ fn line_draw_endpoint_crossing_and_properties_use_board_coordinates_and_one_step
     create(&mut visual, "add-artboard");
     window
         .update(&mut visual.cx, |this, _, cx| {
-            this.view.zoom_at(point(300., 200.), 0.5);
+            this.view
+                .zoom_at(rovar_core::geometry::point(300., 200.), 0.5);
             cx.notify();
         })
         .unwrap();

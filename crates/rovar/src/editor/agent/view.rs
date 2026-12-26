@@ -54,16 +54,7 @@ impl Workspace {
             let rect = targets
                 .iter()
                 .filter_map(|id| self.world_bounds(*id))
-                .reduce(|a, b| {
-                    let x = a.x.min(b.x);
-                    let y = a.y.min(b.y);
-                    Rect {
-                        x,
-                        y,
-                        width: (a.x + a.width).max(b.x + b.width) - x,
-                        height: (a.y + a.height).max(b.y + b.height) - y,
-                    }
-                })
+                .reduce(rovar_core::geometry::union)
                 .ok_or_else(|| Error::invalid("No visible content to frame"))?;
             let size = self.bounds.get().size;
             let (left, right) = self.canvas_insets();

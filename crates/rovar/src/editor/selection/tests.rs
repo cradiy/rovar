@@ -173,7 +173,7 @@ fn fixture(cx: &mut TestAppContext) -> WindowHandle<Workspace> {
     window
         .update(cx, |this, window, cx| {
             this.view.zoom = 0.8;
-            this.view.pan = point(30., 20.);
+            this.view.pan = rovar_core::geometry::point(30., 20.);
             this.shapes.push(Shape::new(
                 1,
                 None,

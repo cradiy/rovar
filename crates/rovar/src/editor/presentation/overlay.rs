@@ -13,29 +13,12 @@ pub(super) fn geometry(
     rect: Rect,
     position: OverlayPosition,
 ) -> (Rect, f32) {
-    let width = f32::from(available.width).max(1.);
-    let height = f32::from(available.height).max(1.);
-    let scale = zoom
-        .min(width / rect.width.max(1.))
-        .min(height / rect.height.max(1.));
-    let w = rect.width * scale;
-    let h = rect.height * scale;
-    (
-        Rect {
-            x: if position == OverlayPosition::Right {
-                width - w
-            } else {
-                (width - w) / 2.
-            },
-            y: if position == OverlayPosition::Bottom {
-                height - h
-            } else {
-                (height - h) / 2.
-            },
-            width: w,
-            height: h,
-        },
-        scale,
+    rovar_core::viewport::overlay(
+        available.width.into(),
+        available.height.into(),
+        zoom,
+        rect,
+        position,
     )
 }
 
@@ -53,10 +36,7 @@ impl Workspace {
                 overlay.settings.position,
             );
             return (
-                Viewport {
-                    zoom,
-                    pan: point(-board.rect.x * zoom, -board.rect.y * zoom),
-                },
+                Viewport::board(board.rect, zoom),
                 Bounds::new(
                     bounds.origin + point(px(rect.x), px(rect.y)),
                     gpui::size(px(rect.width), px(rect.height)),

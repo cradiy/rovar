@@ -23,7 +23,7 @@ fn zoom_reuses_curve_meshes_until_more_precision_or_edited_geometry_is_needed(
             shape.stroke.enabled = true;
             shape.stroke.width = 7.;
             w.shapes.push(shape);
-            w.view.pan = point(300., 200.);
+            w.view.pan = rovar_core::geometry::point(300., 200.);
             cx.notify();
         })
         .unwrap();
@@ -603,7 +603,8 @@ fn shape_resize_uses_world_coordinates_and_board_movement_preserves_local_positi
     create(&mut visual, "add-rectangle");
     let original = window
         .update(&mut visual.cx, |this, _, cx| {
-            this.view.zoom_at(point(320., 240.), 0.5);
+            this.view
+                .zoom_at(rovar_core::geometry::point(320., 240.), 0.5);
             cx.notify();
             this.shapes[0].rect
         })

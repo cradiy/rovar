@@ -1,7 +1,7 @@
 use super::paint::{PaintBackground, PointPaint};
 use super::paint_layers::FillPaint;
 use crate::scene::image_fill::ImagePaint;
-use gpui::{Background, Div, Point, checkerboard, div, point, prelude::*, px, rgb};
+use gpui::{Background, Div, Point, checkerboard, div, prelude::*, px, rgb};
 
 pub use rovar_core::paint::{FillMode, LinearGradient, default_seam_width};
 
@@ -104,43 +104,20 @@ impl ArtboardPaint for Artboard {
     }
 }
 
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub struct Viewport {
-    pub pan: Point<f32>,
-    pub zoom: f32,
+use super::bezier::{local, ui};
+pub use rovar_core::viewport::Viewport;
+
+pub(crate) trait ViewportExt {
+    fn screen(&self, world: Point<f32>) -> Point<f32>;
+    fn world(&self, screen: Point<f32>) -> Point<f32>;
 }
 
-impl Default for Viewport {
-    fn default() -> Self {
-        Self {
-            pan: point(0., 0.),
-            zoom: 1.,
-        }
+impl ViewportExt for Viewport {
+    fn screen(&self, world: Point<f32>) -> Point<f32> {
+        ui(self.project(local(world)))
     }
-}
-
-impl Viewport {
-    pub fn screen(&self, world: Point<f32>) -> Point<f32> {
-        point(
-            world.x * self.zoom + self.pan.x,
-            world.y * self.zoom + self.pan.y,
-        )
-    }
-
-    pub fn world(&self, screen: Point<f32>) -> Point<f32> {
-        point(
-            (screen.x - self.pan.x) / self.zoom,
-            (screen.y - self.pan.y) / self.zoom,
-        )
-    }
-
-    pub fn zoom_at(&mut self, anchor: Point<f32>, zoom: f32) {
-        let world = self.world(anchor);
-        self.zoom = zoom.clamp(0.1, 256.);
-        self.pan = point(
-            anchor.x - world.x * self.zoom,
-            anchor.y - world.y * self.zoom,
-        );
+    fn world(&self, screen: Point<f32>) -> Point<f32> {
+        ui(self.unproject(local(screen)))
     }
 }
 
@@ -219,29 +196,5 @@ mod tests {
         assert!(gradient.remove_stop(inserted));
         assert!(!gradient.remove_stop(0));
         assert_eq!(gradient.stops().len(), 2);
-    }
-
-    #[test]
-    fn zoom_preserves_world_point_under_pointer_even_at_limits() {
-        let mut view = Viewport {
-            pan: point(-370., 54.),
-            zoom: 0.7,
-        };
-        let anchor = point(233., 410.);
-        let before = view.world(anchor);
-        for (zoom, expected) in [
-            (2.5, 2.5),
-            (16., 16.),
-            (1024., 256.),
-            (0.001, 0.1),
-            (1., 1.),
-        ] {
-            view.zoom_at(anchor, zoom);
-            assert_eq!(view.zoom, expected);
-            let after = view.screen(before);
-            // At maximum zoom, f32 screen coordinates still stay within 0.05 px.
-            assert!((after.x - anchor.x).abs() < 0.05);
-            assert!((after.y - anchor.y).abs() < 0.05);
-        }
     }
 }

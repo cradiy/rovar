@@ -85,20 +85,8 @@ pub(super) fn empty_state(glyph: GpuiIcons, message: &'static str) -> Div {
 pub(super) use rovar_core::panels::{Panels, Side};
 impl Workspace {
     pub(super) fn canvas_insets(&self) -> (f32, f32) {
-        if self.preview.is_some() {
-            return (16., 16.);
-        }
-        let left = if self.sidebar.collapsed {
-            46.
-        } else {
-            self.panels.width(Side::Left)
-        };
-        let right = if self.panels.right_collapsed {
-            46.
-        } else {
-            self.panels.width(Side::Right)
-        };
-        (left + 28., right + 28.)
+        self.panels
+            .canvas_insets(self.sidebar.collapsed, self.preview.is_some())
     }
 
     pub(super) fn toggle_properties(&mut self, window: &mut Window, cx: &mut Context<Self>) {

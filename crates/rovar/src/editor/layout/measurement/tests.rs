@@ -41,7 +41,7 @@ fn alt_hover_measures_without_editing_and_overlay_does_not_block_selection(
     let window = open(cx);
     window
         .update(cx, |this, window, cx| {
-            this.view.pan = point(300., 100.);
+            this.view.pan = rovar_core::geometry::point(300., 100.);
             this.view.zoom = 1.;
             for (id, x) in [(1, 0.), (2, 160.)] {
                 this.shapes.push(Shape::new(
@@ -116,7 +116,7 @@ fn measurement_uses_world_coordinates_and_excludes_hidden_layers_and_panels(
     let window = open(cx);
     window
         .update(cx, |this, window, cx| {
-            this.view.pan = point(200., 50.);
+            this.view.pan = rovar_core::geometry::point(200., 50.);
             this.view.zoom = 2.;
             this.add_artboard(
                 Rect {

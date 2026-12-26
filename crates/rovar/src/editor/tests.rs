@@ -118,7 +118,7 @@ fn profile_canvas_document(cx: &mut TestAppContext) {
             .update(&mut visual.cx, |w, window, cx| {
                 w.set_presentation_tab(true, window, cx);
                 w.view.zoom = 0.1;
-                w.view.pan = point(200., 200.);
+                w.view.pan = rovar_core::geometry::point(200., 200.);
                 w.set_selection(Default::default(), cx);
                 eprintln!(
                     "prototype sources={} actions={}",
@@ -149,7 +149,7 @@ fn profile_canvas_document(cx: &mut TestAppContext) {
                         .flatten();
                     w.set_selection(selected.into_iter().collect(), cx);
                     w.view.zoom = 0.1;
-                    w.view.pan = point(200., 200.);
+                    w.view.pan = rovar_core::geometry::point(200., 200.);
                     cx.notify();
                 })
                 .unwrap();
@@ -159,7 +159,10 @@ fn profile_canvas_document(cx: &mut TestAppContext) {
                     handle
                         .update(&mut visual.cx, |w, _, cx| {
                             if zooming {
-                                w.view.zoom_at(point(640., 400.), 0.08 + i as f32 * 0.005);
+                                w.view.zoom_at(
+                                    rovar_core::geometry::point(640., 400.),
+                                    0.08 + i as f32 * 0.005,
+                                );
                             } else {
                                 w.view.pan.x += 2.;
                             }
@@ -194,7 +197,7 @@ fn profile_canvas_document(cx: &mut TestAppContext) {
         handle
             .update(&mut visual.cx, |w, _, cx| {
                 w.view.zoom = zoom;
-                w.view.pan = point(0., 0.);
+                w.view.pan = rovar_core::geometry::point(0., 0.);
                 let started = std::time::Instant::now();
                 let order = w.canvas_layer_order();
                 eprintln!("zoom={zoom} order={} {:?}", order.len(), started.elapsed());
@@ -252,7 +255,8 @@ fn profile_canvas_document(cx: &mut TestAppContext) {
         let zoom = 0.08 * 10_f32.powf(if phase <= 1. { phase } else { 2. - phase });
         handle
             .update(&mut visual.cx, |w, _, cx| {
-                w.view.zoom_at(point(640., 400.), zoom);
+                w.view
+                    .zoom_at(rovar_core::geometry::point(640., 400.), zoom);
                 cx.notify();
             })
             .unwrap();
@@ -318,7 +322,7 @@ fn canvas_culls_offscreen_artwork_but_preserves_edges_and_editing(cx: &mut TestA
     handle
         .update(cx, |this, window, cx| {
             this.view.zoom = 1.;
-            this.view.pan = point(0., 0.);
+            this.view.pan = rovar_core::geometry::point(0., 0.);
             this.bounds.set(Bounds::new(
                 point(px(0.), px(0.)),
                 size(px(1280.), px(800.)),
@@ -341,9 +345,9 @@ fn canvas_culls_offscreen_artwork_but_preserves_edges_and_editing(cx: &mut TestA
                 "Offscreen blended artwork must not allocate an empty capture"
             );
             this.shapes[0].layer.blend = Default::default();
-            this.view.pan = point(-10000., -10000.);
+            this.view.pan = rovar_core::geometry::point(-10000., -10000.);
             assert_eq!(this.content_elements(window, cx).len(), 1);
-            this.view.pan = point(0., 0.);
+            this.view.pan = rovar_core::geometry::point(0., 0.);
             let mut rotated = Shape::new(
                 2,
                 None,
@@ -545,7 +549,11 @@ fn canvas_tools_allow_pointer_anchored_wheel_zoom_and_pan(cx: &mut TestAppContex
         draw(&mut visual);
         window
             .update(&mut visual.cx, |this, _, _| {
-                assert_eq!(this.view.pan, pan + point(15., -30.), "{tool}");
+                assert_eq!(
+                    this.view.pan,
+                    pan + rovar_core::geometry::point(15., -30.),
+                    "{tool}"
+                );
                 assert!((this.view.zoom - zoom * 0.4_f32.exp()).abs() < 0.001);
             })
             .unwrap();
@@ -564,7 +572,9 @@ fn high_zoom_keeps_pointer_anchor_and_grid_allows_object_selection(cx: &mut Test
             let local = pointer - this.bounds.get().origin;
             let local = point(f32::from(local.x), f32::from(local.y));
             this.view.zoom = 4.;
-            this.view.pan = local - crate::scene::rotation::center(shape.rect) * this.view.zoom;
+            this.view.pan = crate::scene::bezier::local(
+                local - crate::scene::rotation::center(shape.rect) * this.view.zoom,
+            );
             (shape.id, shape.rect, this.view.world(local))
         })
         .unwrap();
@@ -796,7 +806,7 @@ pub(super) fn create(visual: &mut VisualTestContext, selector: &'static str) {
                     this.view.zoom = ((width - 96.) / rect.width)
                         .min((height - 120.) / rect.height)
                         .clamp(0.1, 1.);
-                    this.view.pan = point(
+                    this.view.pan = rovar_core::geometry::point(
                         width / 2. - (rect.x + rect.width / 2.) * this.view.zoom,
                         height / 2. - (rect.y + rect.height / 2.) * this.view.zoom,
                     );
@@ -1047,7 +1057,8 @@ fn text_selection_survives_zoom_and_multiple_text_boxes_keep_independent_content
     visual.simulate_keystrokes("secondary-a");
     window
         .update(&mut visual.cx, |this, _, cx| {
-            this.view.zoom_at(point(400., 300.), 0.75);
+            this.view
+                .zoom_at(rovar_core::geometry::point(400., 300.), 0.75);
             cx.notify();
         })
         .unwrap();
@@ -1117,7 +1128,10 @@ fn resized_handle_uses_world_delta_and_escape_restores_original(cx: &mut TestApp
     create(&mut visual, "add-artboard");
     let (original, zoom) = window
         .update(&mut visual.cx, |this, _, cx| {
-            this.view.zoom_at(point(400., 350.), this.view.zoom * 0.5);
+            this.view.zoom_at(
+                rovar_core::geometry::point(400., 350.),
+                this.view.zoom * 0.5,
+            );
             cx.notify();
             (this.boards[0].rect, this.view.zoom)
         })
@@ -1165,7 +1179,7 @@ fn artboard_edges_resize_away_from_midpoints_with_only_four_visible_corners(
         .update(&mut visual.cx, |this, _, cx| {
             this.boards[0].rect = original;
             this.view.zoom = 1.5;
-            this.view.pan = point(100., 80.);
+            this.view.pan = rovar_core::geometry::point(100., 80.);
             this.sync_fields(cx);
         })
         .unwrap();

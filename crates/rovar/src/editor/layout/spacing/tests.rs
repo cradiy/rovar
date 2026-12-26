@@ -7,7 +7,7 @@ fn vertical_gap_moves_layout_group_as_a_unit_and_undo_restores_its_frame(cx: &mu
     let window = open(cx);
     window
         .update(cx, |this, window, cx| {
-            this.view.pan = point(300., 80.);
+            this.view.pan = rovar_core::geometry::point(300., 80.);
             this.view.zoom = 1.;
             for (id, y) in [(1, 0.), (2, 100.), (3, 170.)] {
                 this.shapes.push(Shape::new(
@@ -53,7 +53,7 @@ fn fixture(cx: &mut TestAppContext) -> WindowHandle<Workspace> {
     let window = open(cx);
     window
         .update(cx, |this, window, cx| {
-            this.view.pan = point(300., 100.);
+            this.view.pan = rovar_core::geometry::point(300., 100.);
             this.view.zoom = 2.;
             for (id, x, width) in [(1, 0., 40.), (2, 60., 60.), (3, 150., 40.)] {
                 this.shapes.push(Shape::new(

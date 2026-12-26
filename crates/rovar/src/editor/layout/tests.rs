@@ -6,7 +6,7 @@ pub(in crate::editor) fn fixture(cx: &mut TestAppContext) -> WindowHandle<Worksp
     let window = open(cx);
     window
         .update(cx, |this, window, cx| {
-            this.view.pan = point(300., 100.);
+            this.view.pan = rovar_core::geometry::point(300., 100.);
             this.view.zoom = 1.;
             for (id, x, y, w, h) in [
                 (1, 0., 0., 40., 60.),

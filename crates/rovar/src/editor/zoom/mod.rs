@@ -75,17 +75,7 @@ impl ZoomMenu {
     }
 }
 
-fn parse_percentage(value: &str) -> Option<f32> {
-    let value = value.trim();
-    value
-        .strip_suffix('%')
-        .unwrap_or(value)
-        .trim()
-        .parse::<f32>()
-        .ok()
-        .filter(|value| value.is_finite() && *value > 0.)
-        .map(|value| (value / 100.).clamp(0.1, 256.))
-}
+use rovar_core::viewport::parse_percentage;
 
 #[derive(Clone, Copy)]
 enum ZoomAction {
@@ -349,16 +339,7 @@ impl Workspace {
             .into_iter()
             .filter(|id| !selection || selected.contains(id))
             .filter_map(|id| self.world_bounds(id))
-            .reduce(|a, b| {
-                let x = a.x.min(b.x);
-                let y = a.y.min(b.y);
-                Rect {
-                    x,
-                    y,
-                    width: (a.x + a.width).max(b.x + b.width) - x,
-                    height: (a.y + a.height).max(b.y + b.height) - y,
-                }
-            });
+            .reduce(rovar_core::geometry::union);
         let Some(rect) = rect else {
             return;
         };
@@ -367,17 +348,12 @@ impl Workspace {
 
     pub(super) fn frame_canvas_rect(&mut self, rect: Rect, fit: bool, cx: &mut Context<Self>) {
         let size = self.bounds.get().size;
-        let (left, right) = self.canvas_insets();
-        let width = (f32::from(size.width) - left - right).max(1.);
-        let height = f32::from(size.height);
-        if fit {
-            self.view.zoom = ((width - 48.).max(1.) / rect.width.max(1.))
-                .min((height - 144.).max(1.) / rect.height.max(1.))
-                .clamp(0.1, 1.);
-        }
-        self.view.pan = point(
-            left + width / 2. - (rect.x + rect.width / 2.) * self.view.zoom,
-            height / 2. - 16. - (rect.y + rect.height / 2.) * self.view.zoom,
+        self.view.frame(
+            rect,
+            fit,
+            size.width.into(),
+            size.height.into(),
+            self.canvas_insets(),
         );
         cx.notify();
     }

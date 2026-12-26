@@ -13,7 +13,7 @@ fn crop_preview_keeps_document_unchanged_then_commits_once_and_undoes(cx: &mut T
     let window = open(cx);
     window
         .update(cx, |this, window, cx| {
-            this.view.pan = point(300., 100.);
+            this.view.pan = rovar_core::geometry::point(300., 100.);
             this.view.zoom = 2.;
             let mut shape = Shape::new(
                 1,
@@ -111,7 +111,7 @@ fn double_click_image_fill_enters_crop_and_locked_layers_cannot_enter(cx: &mut T
     let window = open(cx);
     window
         .update(cx, |this, window, cx| {
-            this.view.pan = point(300., 100.);
+            this.view.pan = rovar_core::geometry::point(300., 100.);
             this.view.zoom = 1.;
             let mut shape = Shape::new(
                 1,

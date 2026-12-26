@@ -134,7 +134,7 @@ impl Workspace {
     ) -> gpui::AnyElement {
         let mut view = self.view;
         let offset = self.playback_scroll_offset(mask::source(&self.hierarchy, id).unwrap_or(id));
-        view.pan -= offset * view.zoom;
+        view.pan -= crate::scene::bezier::local(offset) * view.zoom;
         paint::Masked {
             id,
             child: element,
