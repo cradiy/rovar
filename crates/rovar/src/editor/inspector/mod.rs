@@ -26,7 +26,7 @@ mod view;
 
 use super::*;
 use crate::i18n::t;
-use crate::scene::artboard::{LinearGradient, MAX_SIZE, MIN_SIZE};
+use crate::scene::artboard::LinearGradient;
 pub(super) use state::State;
 use uic::components::{
     color_picker::{ColorPicker, ColorPickerAppearance},

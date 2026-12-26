@@ -1,3 +1,6 @@
+mod fields;
+pub use fields::{apply_board_field, apply_shape_field};
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum TextProperty {
     Family,
