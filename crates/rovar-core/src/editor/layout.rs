@@ -132,3 +132,17 @@ impl<A: Clone + PartialEq, T> Editor<A, T> {
         }
     }
 }
+
+impl<A, T> Editor<A, T> {
+    /// Layout preserves text order and identity. Keep the live input bindings.
+    pub fn apply_layout(&mut self, page: Page<A>) {
+        self.boards = page.boards;
+        self.shapes = page.shapes;
+        self.hierarchy = page.hierarchy;
+        debug_assert_eq!(self.texts.len(), page.texts.len());
+        for (live, text) in self.texts.iter_mut().zip(page.texts) {
+            debug_assert_eq!(live.id, text.id);
+            live.rect = text.rect;
+        }
+    }
+}

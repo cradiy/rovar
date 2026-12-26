@@ -30,8 +30,7 @@ fluent-bundle = "0.16"
 fluent-syntax = "0.12"
 fluent-langneg = "0.14"
 unic-langid = "0.9"
-# Component baselines contain JSON numbers and must survive save/load unchanged.
-serde_json = { version = "1", features = ["float_roundtrip"] }
+serde_json = "1"
 serde = { version = "1", features = ["derive", "rc"] }
 rovar-format = { path = "../rovar-format" }
 rovar-core = { path = "../rovar-core" }

@@ -172,14 +172,7 @@ impl Workspace {
         let selected = self.layout_target();
         let before = selected.and_then(|id| self.world_rect(id));
         let page = self.snapshot_page(cx);
-        self.boards = page.boards;
-        self.shapes = page.shapes;
-        for text in page.texts {
-            if let Some(item) = self.texts.iter_mut().find(|t| t.id == text.id) {
-                item.rect = text.rect;
-            }
-        }
-        self.hierarchy = page.hierarchy;
+        self.model.apply_layout(page);
         self.refresh_layout_inputs(cx);
         if selected.and_then(|id| self.world_rect(id)) != before {
             for index in 1..=4 {

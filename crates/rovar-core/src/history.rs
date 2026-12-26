@@ -147,6 +147,15 @@ impl<Change, Group: Clone + PartialEq> History<Change, Group> {
             .or(group)
             .map(|g| (g, Instant::now()));
     }
+    pub(crate) fn pending(&self, redo: bool) -> Option<(&str, &[Change])> {
+        let entry = if redo {
+            self.redo.last()
+        } else {
+            self.undo.last()
+        }?;
+        Some((&entry.page, &entry.changes))
+    }
+
     pub fn take(&mut self, redo: bool) -> Option<(String, Vec<Change>)> {
         self.break_group();
         let entry = if redo {

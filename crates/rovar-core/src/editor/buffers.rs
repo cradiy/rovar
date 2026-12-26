@@ -1,0 +1,168 @@
+//! Document editing with directly owned text buffers. Layout still uses the
+//! host's font measurement so saved geometry agrees with the canvas.
+use super::*;
+use crate::{
+    auto_layout::resolve_page,
+    document::{Document, Text},
+    history::TextHistory,
+    presentation::paint::ImageAsset,
+    text::Snapshot,
+};
+use anyhow::{Result, ensure};
+
+struct Buffers;
+
+impl TextHistory<TextBuffer> for Buffers {
+    fn bind(&mut self, _id: usize, value: Snapshot) -> TextBuffer {
+        let mut buffer = TextBuffer::default();
+        buffer.restore(value);
+        buffer.editing = false;
+        buffer
+    }
+    fn snapshot(&self, text: &TextBuffer) -> Snapshot {
+        text.snapshot()
+    }
+    fn swap(&mut self, text: &mut TextBuffer, value: Snapshot) -> Snapshot {
+        let current = text.snapshot();
+        text.restore(value);
+        current
+    }
+}
+
+impl<A: Clone + PartialEq> Editor<A> {
+    /// Open a validated document, returning its stable ID alongside its editor.
+    pub fn open_document(document: Document<A>) -> (String, Self) {
+        let mut editor = Self::new(document.first_page().name.clone());
+        let id = editor.prepare_document(document);
+        editor.restore_buffers(&editor.pages.active.clone());
+        (id, editor)
+    }
+
+    fn restore_buffers(&mut self, id: &str) {
+        let (page, selection) = self.begin_page(id).expect("existing page");
+        self.install_page(page, false, |text, _| {
+            let mut buffer = TextBuffer::default();
+            buffer.load_document_text(text);
+            buffer
+        });
+        self.select_layers(selection);
+    }
+
+    pub fn seal_text_edits(&mut self) {
+        let mut history = self.history.borrow_mut();
+        for item in &mut self.texts {
+            history.finish_composition(item.id, &mut item.editor);
+        }
+        history.break_group();
+    }
+}
+
+impl<A: Clone + PartialEq + ImageAsset> Editor<A> {
+    pub fn resolved_page(&self, measure: impl FnMut(&Text, f32) -> [f32; 2]) -> Result<Page<A>> {
+        let mut page = self.capture_page(|text| text);
+        resolve_page(&mut page, measure)?;
+        Ok(page)
+    }
+
+    fn park_page(&mut self, measure: impl FnMut(&Text, f32) -> [f32; 2]) -> Result<()> {
+        self.seal_text_edits();
+        let mut page = self.resolved_page(measure)?;
+        if !self.pages.components.is_empty() {
+            if page.hierarchy.components.is_empty() {
+                self.pages.sync_components(None)?;
+            } else {
+                self.pages.sync_components(Some(page))?;
+                page = self.pages.current().page.clone();
+            }
+        }
+        self.pages.park(self.page_state(page));
+        Ok(())
+    }
+
+    pub fn insert_page(
+        &mut self,
+        after: &str,
+        page: Page<A>,
+        measure: impl FnMut(&Text, f32) -> [f32; 2],
+    ) -> Result<bool> {
+        self.park_page(measure)?;
+        let Some(before) = self.pages.insert_after(after, page) else {
+            return Ok(false);
+        };
+        self.restore_buffers(&self.pages.active.clone());
+        self.record_page_edit(before);
+        Ok(true)
+    }
+
+    pub fn remove_page(
+        &mut self,
+        id: &str,
+        measure: impl FnMut(&Text, f32) -> [f32; 2],
+    ) -> Result<bool> {
+        let active = id == self.pages.active;
+        self.park_page(measure)?;
+        let Some(before) = self.pages.remove(id) else {
+            return Ok(false);
+        };
+        if active {
+            self.restore_buffers(&self.pages.active.clone());
+        }
+        self.record_page_edit(before);
+        Ok(true)
+    }
+
+    pub fn switch_page(
+        &mut self,
+        id: &str,
+        measure: impl FnMut(&Text, f32) -> [f32; 2],
+    ) -> Result<bool> {
+        if self.pages.active == id || self.pages.index(id).is_none() {
+            return Ok(false);
+        }
+        self.park_page(measure)?;
+        self.restore_buffers(id);
+        Ok(true)
+    }
+
+    pub fn replay_history(
+        &mut self,
+        redo: bool,
+        measure: impl FnMut(&Text, f32) -> [f32; 2],
+    ) -> Result<bool> {
+        self.seal_text_edits();
+        // Resolve the outgoing page before consuming history. A failed layout
+        // must leave the undo and redo stacks untouched.
+        let park = {
+            let history = self.history.borrow();
+            let Some((id, changes)) = history.pending(redo) else {
+                return Ok(false);
+            };
+            let pages = matches!(changes, [Change::Pages { .. }]);
+            ensure!(
+                pages || self.pages.index(id).is_some(),
+                "Missing history page"
+            );
+            pages || id != self.pages.active
+        };
+        if park {
+            self.park_page(measure)?;
+        }
+        let (id, mut changes) = self
+            .history
+            .borrow_mut()
+            .take(redo)
+            .expect("pending history entry");
+        if let [Change::Pages { value }] = changes.as_mut_slice() {
+            self.pages.replay(value);
+            self.restore_buffers(&self.pages.active.clone());
+            self.history.borrow_mut().finish_replay(changes, redo);
+        } else {
+            if id != self.pages.active {
+                self.restore_buffers(&id);
+            }
+            let replay = self.replay_changes(changes, redo, &mut Buffers);
+            self.restore_replay_selection(replay);
+        }
+        Ok(true)
+    }
+}
