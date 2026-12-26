@@ -1,3 +1,5 @@
+mod buffer;
+pub use buffer::{EditOutcome, Snapshot, TextBuffer, TextFormat};
 mod style;
 use std::ops::Range;
 pub use style::{SYSTEM_FONT, StyleChange, TextAlign, TextStyle};

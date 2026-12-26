@@ -135,7 +135,7 @@ fn changes(page: &Page, style: &dto::Style) -> Result<Vec<StyleChange>> {
 fn apply_changes(text: &mut Text, range: Range<usize>, changes: &[StyleChange], whole: bool) {
     for change in changes {
         let range = if change.is_paragraph() && !whole {
-            crate::scene::text::styles::paragraph_range(&text.content, range.clone())
+            rovar_core::text::paragraph_range(&text.content, range.clone())
         } else {
             range.clone()
         };

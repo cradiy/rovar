@@ -431,7 +431,7 @@ fn layout_edits_protect_locked_descendants_and_preserve_text(cx: &mut TestAppCon
         let delete=apply(this,json!([{"op":"delete","id":result["created"]["$group"]}]));
         assert_eq!(execute(this,&delete,window,cx).unwrap_err().code,"LOCKED");
         assert_eq!(this.history.borrow().undo_len(),1);
-        this.texts[0].editor.update(cx,|text,_|text.editing=true);
+        this.texts[0].editor.update(cx,|text,_|text.set_editing(true));
         assert_eq!(execute(this,&delete,window,cx).unwrap_err().code,"BUSY");
     }).unwrap();
 }

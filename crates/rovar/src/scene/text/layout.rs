@@ -1,6 +1,8 @@
 use super::*;
+use crate::scene::artboard::{FillMode, LinearGradient};
 use crate::scene::paint::PaintBackground;
 use std::{rc::Rc, sync::Arc};
+use unicode_segmentation::UnicodeSegmentation;
 
 #[derive(Clone)]
 pub(crate) struct TextFragment {

@@ -26,7 +26,8 @@ impl Workspace {
         self.seal_text_edits(cx);
         for text in &self.texts {
             if text.editor.read(cx).editing {
-                text.editor.update(cx, |editor, _| editor.editing = false);
+                text.editor
+                    .update(cx, |editor, _| editor.set_editing(false));
             }
         }
         self.selected_text = None;

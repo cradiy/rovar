@@ -566,7 +566,7 @@ impl Workspace {
                         text.layer = saved.layer;
                         text.editor.update(cx, |editor, _| {
                             editor.restore(saved.text);
-                            editor.editing = false;
+                            editor.set_editing(false);
                         });
                         self.texts.insert(index.min(self.texts.len()), text);
                     }
@@ -669,7 +669,7 @@ impl Workspace {
         }
         for text in &self.texts {
             text.editor.update(cx, |editor, _| {
-                editor.editing = Some(text.id) == text_id && (editor.editing || was_text_focus);
+                editor.set_editing(Some(text.id) == text_id && (editor.editing || was_text_focus));
             });
         }
         if was_text_focus {

@@ -3,19 +3,18 @@ pub(crate) use layout::TextFragment;
 pub(crate) use layout::export_fragments;
 pub(crate) use layout::measure_content;
 pub(crate) mod styles;
+pub(crate) use rovar_core::text::TextFormat;
 pub(crate) use styles::StyleChange;
 use styles::StyledText;
-pub(crate) use styles::TextFormat;
 #[cfg(test)]
 mod tests;
 
-use crate::scene::artboard::{FillMode, LinearGradient, Rect};
+use crate::scene::artboard::Rect;
 use crate::scene::history::{Change, Group, SharedHistory};
 use gpui::{prelude::*, *};
 use layout::TextLayout;
 use rovar_core::paint::Rgba;
 use std::ops::Range;
-use unicode_segmentation::UnicodeSegmentation;
 
 pub struct TextBox {
     pub uid: uuid::Uuid,
@@ -29,91 +28,36 @@ pub struct TextBox {
 
 pub(crate) use rovar_core::text::VerticalAlign;
 
+pub(crate) use rovar_core::text::Snapshot;
 pub use rovar_core::text::TextStyle;
-#[derive(Clone, PartialEq)]
-pub(crate) struct Snapshot {
-    content: String,
-    editing: bool,
-    anchor: usize,
-    cursor: usize,
-    styles: StyledText,
-}
-
-impl Snapshot {
-    pub(crate) fn visit_color_styles(
-        &mut self,
-        mut f: impl FnMut(&mut Option<String>, &mut Rgba, &mut FillMode, &mut LinearGradient),
-    ) {
-        for style in std::iter::once(&mut self.styles.default)
-            .chain(self.styles.runs.iter_mut().map(|r| &mut r.style))
-        {
-            f(
-                &mut style.color_style,
-                &mut style.color,
-                &mut style.fill_mode,
-                &mut style.gradient,
-            );
-        }
-    }
-    pub(crate) fn from_document(text: crate::document::Text) -> Self {
-        Self {
-            content: text.content,
-            styles: text.styles,
-            editing: false,
-            anchor: 0,
-            cursor: 0,
-        }
-    }
-}
-
+use rovar_core::text::{EditOutcome, TextBuffer};
 pub struct TextEditor {
     pub focus: FocusHandle,
-    pub(crate) content: String,
-    styles: StyledText,
-    pub editing: bool,
+    buffer: TextBuffer,
     id: usize,
     history: SharedHistory,
-    anchor: usize,
-    cursor: usize,
-    marked: Option<Range<usize>>,
-    composition: Option<Snapshot>,
     selecting: bool,
     layout: Option<TextLayout>,
-    layout_dirty: bool,
-    content_revision: u64,
+    layout_revision: u64,
     layout_zoom: f32,
     _blur: Subscription,
 }
 
-impl TextEditor {
-    pub(crate) fn matches_document(&self, text: &crate::document::Text) -> bool {
-        self.content == text.content && self.styles == text.styles
+// Read access is shared with the inspector. Mutations go through the editor for undo and notifications.
+impl std::ops::Deref for TextEditor {
+    type Target = TextBuffer;
+    fn deref(&self) -> &TextBuffer {
+        &self.buffer
     }
-    pub(crate) fn document_text(
-        &self,
-        id: usize,
-        uid: uuid::Uuid,
-        board: Option<usize>,
-        rect: Rect,
-        layer: crate::scene::layer::LayerState,
-    ) -> crate::document::Text {
-        crate::document::Text {
-            uid,
-            id,
-            board,
-            rect,
-            layer,
-            content: self.content.clone(),
-            styles: self.styles.clone(),
-        }
+}
+
+impl TextEditor {
+    pub fn set_editing(&mut self, editing: bool) {
+        self.buffer.editing = editing;
     }
     pub(crate) fn load_document_text(&mut self, text: crate::document::Text) {
-        self.content = text.content;
-        self.styles = text.styles;
-        self.anchor = 0;
-        self.cursor = 0;
-        self.editing = false;
-        self.invalidate_layout();
+        self.buffer.load_document_text(text);
+        self.selecting = false;
     }
     pub fn new(
         id: usize,
@@ -130,31 +74,15 @@ impl TextEditor {
         });
         Self {
             focus,
-            content: String::new(),
-            styles: StyledText::default(),
-            editing: true,
+            buffer: TextBuffer::new(),
             id,
             history,
-            anchor: 0,
-            cursor: 0,
-            marked: None,
-            composition: None,
             selecting: false,
             layout: None,
-            layout_dirty: true,
-            content_revision: 0,
+            layout_revision: 0,
             layout_zoom: 0.,
             _blur: blur,
         }
-    }
-
-    pub(crate) fn content_revision(&self) -> u64 {
-        self.content_revision
-    }
-
-    fn invalidate_layout(&mut self) {
-        self.layout_dirty = true;
-        self.content_revision = self.content_revision.wrapping_add(1);
     }
 
     fn layout_for_bounds(
@@ -163,7 +91,7 @@ impl TextEditor {
         bounds: Bounds<Pixels>,
         window: &Window,
     ) -> TextLayout {
-        if self.layout_dirty
+        if self.layout_revision != self.content_revision()
             || self.layout_zoom != zoom
             || self
                 .layout
@@ -178,7 +106,7 @@ impl TextEditor {
                 window,
             ));
             self.layout_zoom = zoom;
-            self.layout_dirty = false;
+            self.layout_revision = self.content_revision();
         }
         // Moving or resizing the height changes clipping and hit coordinates only.
         let layout = self.layout.as_mut().unwrap();
@@ -186,33 +114,6 @@ impl TextEditor {
         layout.clone()
     }
 
-    fn selection(&self) -> Range<usize> {
-        self.anchor.min(self.cursor)..self.anchor.max(self.cursor)
-    }
-    pub fn style_range(&self) -> Range<usize> {
-        if self.editing && !self.selection().is_empty() {
-            self.selection()
-        } else {
-            0..self.content.len()
-        }
-    }
-    pub fn has_style_selection(&self) -> bool {
-        self.editing && !self.selection().is_empty()
-    }
-    pub fn effective_style(&self) -> &TextStyle {
-        self.styles.at(self.style_range().start)
-    }
-    pub fn mixed(&self, property: crate::scene::property::TextProperty) -> bool {
-        let effective = self.effective_style();
-        self.styles
-            .in_range(self.style_range())
-            .any(|style| !style.same_property(effective, property))
-    }
-    pub fn format_active(&self, format: TextFormat) -> bool {
-        self.styles
-            .in_range(self.style_range())
-            .all(|style| format.enabled(style))
-    }
     pub fn toggle_format(&mut self, format: TextFormat, cx: &mut Context<Self>) {
         self.history.borrow_mut().break_group();
         self.apply_style(format.change(!self.format_active(format)), cx);
@@ -224,151 +125,54 @@ impl TextEditor {
         alpha_only: bool,
         cx: &mut Context<Self>,
     ) {
-        if self.effective_style().fill_mode == FillMode::Linear {
-            let mut gradient = self.effective_style().gradient.clone();
-            let stop = if gradient.stop(stop).is_some() {
-                stop
-            } else {
-                gradient.stops()[0].id
-            };
-            let target = &mut gradient.stop_mut(stop).unwrap().color;
-            if alpha_only {
-                target.a = color.a;
-            } else {
-                target.r = color.r;
-                target.g = color.g;
-                target.b = color.b;
-            }
-            self.apply_style(StyleChange::Gradient(gradient), cx);
-        } else {
-            self.apply_style(
-                if alpha_only {
-                    StyleChange::Opacity(color.a)
-                } else {
-                    StyleChange::Color(color)
-                },
-                cx,
-            );
-        }
+        self.apply_style(self.color_change(color, stop, alpha_only), cx);
     }
     pub fn apply_style(&mut self, change: StyleChange, cx: &mut Context<Self>) {
         self.finish_composition();
-        let whole = !self.has_style_selection();
-        let mut range = self.style_range();
-        if change.is_paragraph() && !whole {
-            range = styles::paragraph_range(&self.content, range);
-        }
+        let range = self.change_range(&change);
         let group = Group::Style(self.id, change.key(), range.clone());
-        let before = (!self.history.borrow().can_merge(Some(&group))).then(|| self.snapshot());
-        let old_styles = self.styles.clone();
-        self.styles.apply(range, &change, whole);
-        if self.styles != old_styles {
-            self.invalidate_layout();
-            let changes = before
-                .map(|value| Change::Text { id: self.id, value })
-                .into_iter()
-                .collect();
-            self.history.borrow_mut().record(changes, Some(group));
+        let merge = self.history.borrow().can_merge(Some(&group));
+        let result = self.buffer.apply_style(range, &change, merge);
+        if result.before.is_some() || result.merged {
+            self.record_edit(result, Some(group));
             cx.notify();
         }
     }
     // The caller records one atomic history entry for all selected objects.
     pub(crate) fn apply_batch_style(&mut self, change: StyleChange, cx: &mut Context<Self>) {
-        self.styles.apply(0..self.content.len(), &change, true);
-        self.invalidate_layout();
+        self.buffer.apply_batch_style(&change);
         cx.notify();
     }
-    pub(crate) fn snapshot(&self) -> Snapshot {
-        Snapshot {
-            content: self.content.clone(),
-            editing: self.editing,
-            anchor: self.anchor,
-            cursor: self.cursor,
-            styles: self.styles.clone(),
-        }
-    }
     pub(crate) fn restore(&mut self, snapshot: Snapshot) {
-        self.invalidate_layout();
-        self.content = snapshot.content;
-        self.editing = snapshot.editing;
-        self.anchor = snapshot.anchor;
-        self.cursor = snapshot.cursor;
-        self.styles = snapshot.styles;
-        self.marked = None;
-        self.composition = None;
+        self.buffer.restore(snapshot);
         self.selecting = false;
     }
-    pub(crate) fn is_composing(&self) -> bool {
-        self.marked.is_some()
-    }
     pub(crate) fn finish_composition(&mut self) {
-        if let Some(before) = self.composition.take() {
-            if before.content != self.content {
-                self.history.borrow_mut().record(
-                    vec![Change::Text {
-                        id: self.id,
-                        value: before,
-                    }],
-                    None,
-                );
-            } else {
-                self.invalidate_layout();
-                self.styles = before.styles;
-            }
+        if let Some(value) = self.buffer.finish_composition() {
+            self.history
+                .borrow_mut()
+                .record(vec![Change::Text { id: self.id, value }], None);
         }
-        self.marked = None;
+    }
+    fn record_edit(&self, result: EditOutcome, group: Option<Group>) {
+        let changes = if let Some(value) = result.before {
+            vec![Change::Text { id: self.id, value }]
+        } else if result.merged {
+            Vec::new()
+        } else {
+            return;
+        };
+        self.history.borrow_mut().record(changes, group);
     }
     fn edit(&mut self, range: Range<usize>, text: &str, group: bool) {
-        let composition = self.composition.take();
-        let composing = composition.is_some();
-        let changed = &self.content[range.clone()] != text;
-        if !composing && !changed {
-            // A no-op replacement must not flatten mixed styles or discard redo.
-            self.cursor = range.start + text.len();
-            self.anchor = self.cursor;
-            self.marked = None;
-            return;
-        }
-        let group = (group && !composing).then_some(Group::Typing(self.id));
-        // During a typing group only the first edit needs a content snapshot.
-        let before = composition.or_else(|| {
-            (changed && !self.history.borrow().can_merge(group.as_ref())).then(|| self.snapshot())
-        });
-        self.invalidate_layout();
-        self.styles.replace(range.clone(), text.len());
-        self.content.replace_range(range.clone(), text);
-        if let Some(before) = before {
-            if before.content != self.content {
-                self.history.borrow_mut().record(
-                    vec![Change::Text {
-                        id: self.id,
-                        value: before,
-                    }],
-                    group,
-                );
-            } else if composing {
-                self.styles = before.styles;
-            }
-        } else if changed {
-            // Refresh the grouping deadline without duplicating the first snapshot.
-            self.history.borrow_mut().record(Vec::new(), group);
-        }
-        self.cursor = range.start + text.len();
-        self.anchor = self.cursor;
-        self.marked = None;
-    }
-    fn previous(&self) -> usize {
-        rovar_core::text::previous(&self.content, self.cursor)
-    }
-    fn next(&self) -> usize {
-        rovar_core::text::next(&self.content, self.cursor)
+        let group = (group && !self.is_composing()).then_some(Group::Typing(self.id));
+        let merge = self.history.borrow().can_merge(group.as_ref());
+        let result = self.buffer.replace(range, text, merge);
+        self.record_edit(result, group);
     }
     fn move_cursor(&mut self, offset: usize, extend: bool) {
         self.history.borrow_mut().break_group();
-        self.cursor = offset.min(self.content.len());
-        if !extend {
-            self.anchor = self.cursor;
-        }
+        self.buffer.move_cursor(offset, extend);
     }
     fn mouse_index(&self, position: Point<Pixels>) -> usize {
         self.layout.as_ref().map_or(0, |l| l.index(position))
@@ -381,10 +185,10 @@ impl TextEditor {
             return;
         }
         // Let the platform input method consume composition keys first.
-        if self.marked.is_some() {
+        if self.is_composing() {
             return;
         }
-        if let Some(format) = TextFormat::for_keystroke(&event.keystroke) {
+        if let Some(format) = styles::for_keystroke(&event.keystroke) {
             self.toggle_format(format, cx);
             cx.stop_propagation();
             return;
@@ -393,8 +197,7 @@ impl TextEditor {
             match key {
                 "a" => {
                     self.history.borrow_mut().break_group();
-                    self.anchor = 0;
-                    self.cursor = self.content.len();
+                    self.buffer.select_all();
                 }
                 "c" | "x" => {
                     let selection = self.selection();
@@ -419,14 +222,7 @@ impl TextEditor {
         } else {
             match key {
                 "backspace" | "delete" => {
-                    let mut range = self.selection();
-                    if range.is_empty() {
-                        range = if key == "backspace" {
-                            self.previous()..self.cursor
-                        } else {
-                            self.cursor..self.next()
-                        };
-                    }
+                    let range = self.deletion_range(key == "backspace");
                     if !range.is_empty() {
                         self.edit(range, "", false);
                     }
@@ -434,28 +230,17 @@ impl TextEditor {
                 "enter" => self.edit(self.selection(), "\n", false),
                 "tab" => self.edit(self.selection(), "    ", false),
                 "left" | "right" => {
-                    let range = self.selection();
-                    let offset = if !modifiers.shift && !range.is_empty() {
-                        if key == "left" {
-                            range.start
-                        } else {
-                            range.end
-                        }
-                    } else if key == "left" {
-                        self.previous()
-                    } else {
-                        self.next()
-                    };
+                    let offset = self.horizontal_offset(key == "left", modifiers.shift);
                     self.move_cursor(offset, modifiers.shift);
                 }
                 "up" | "down" | "home" | "end" => {
                     if let Some(layout) = &self.layout {
-                        let offset = layout.navigate(self.cursor, key);
+                        let offset = layout.navigate(self.cursor(), key);
                         self.move_cursor(offset, modifiers.shift);
                     }
                 }
                 "escape" => {
-                    self.editing = false;
+                    self.set_editing(false);
                     self.selecting = false;
                     window.blur();
                 }
@@ -478,8 +263,8 @@ impl EntityInputHandler for TextEditor {
         _: &mut Window,
         _: &mut Context<Self>,
     ) -> Option<String> {
-        let range = from_utf16(&self.content, range.start)..from_utf16(&self.content, range.end);
-        *actual = Some(to_utf16(&self.content, range.start)..to_utf16(&self.content, range.end));
+        let range = self.input_range(Some(range));
+        *actual = Some(self.utf16_range(range.clone()));
         Some(self.content[range].to_owned())
     }
     fn selected_text_range(
@@ -490,14 +275,12 @@ impl EntityInputHandler for TextEditor {
     ) -> Option<UTF16Selection> {
         let range = self.selection();
         Some(UTF16Selection {
-            range: to_utf16(&self.content, range.start)..to_utf16(&self.content, range.end),
-            reversed: self.cursor < self.anchor,
+            range: self.utf16_range(range),
+            reversed: self.reversed(),
         })
     }
     fn marked_text_range(&self, _: &mut Window, _: &mut Context<Self>) -> Option<Range<usize>> {
-        self.marked
-            .as_ref()
-            .map(|r| to_utf16(&self.content, r.start)..to_utf16(&self.content, r.end))
+        self.marked().map(|r| self.utf16_range(r))
     }
     fn unmark_text(&mut self, _: &mut Window, cx: &mut Context<Self>) {
         self.finish_composition();
@@ -510,12 +293,8 @@ impl EntityInputHandler for TextEditor {
         _: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let range = range
-            .map(|r| from_utf16(&self.content, r.start)..from_utf16(&self.content, r.end))
-            .or(self.marked.clone())
-            .unwrap_or_else(|| self.selection());
-        let group =
-            range.is_empty() && !text.contains(['\n', '\r']) && text.graphemes(true).count() == 1;
+        let range = self.input_range(range);
+        let group = TextBuffer::groups_typing(&range, text);
         self.edit(range, &normalize_newlines(text), group);
         cx.notify();
     }
@@ -527,30 +306,12 @@ impl EntityInputHandler for TextEditor {
         _: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let range = range
-            .map(|r| from_utf16(&self.content, r.start)..from_utf16(&self.content, r.end))
-            .or(self.marked.clone())
-            .unwrap_or_else(|| self.selection());
-        if text.is_empty() {
-            // Empty preedit ends composition. Keeping Some(start..start) here
-            // would make key_down keep yielding Backspace to an inactive IME.
-            self.edit(range, "", false);
-            cx.notify();
-            return;
-        }
-        if self.composition.is_none() {
+        let range = self.input_range(range);
+        if !text.is_empty() && !self.is_composing() {
             self.history.borrow_mut().break_group();
-            self.composition = Some(self.snapshot());
         }
-        self.invalidate_layout();
-        self.styles.replace(range.clone(), text.len());
-        self.content.replace_range(range.clone(), text);
-        self.marked = Some(range.start..range.start + text.len());
-        let selected = selected
-            .map(|r| from_utf16(text, r.start)..from_utf16(text, r.end))
-            .unwrap_or(text.len()..text.len());
-        self.anchor = range.start + selected.start;
-        self.cursor = range.start + selected.end;
+        let result = self.buffer.preedit(range, text, selected);
+        self.record_edit(result, None);
         cx.notify();
     }
     fn bounds_for_range(
@@ -607,7 +368,7 @@ pub fn element(
         .track_focus(&focus)
         .key_context("CanvasText")
         .on_key_down(move |event, window, cx| {
-            let exit = event.keystroke.key == "escape" && key.read(cx).marked.is_none();
+            let exit = event.keystroke.key == "escape" && !key.read(cx).is_composing();
             key.update(cx, |text, cx| text.key_down(event, window, cx));
             if exit {
                 exit_focus.focus(window, cx);
@@ -637,8 +398,8 @@ pub fn element(
                     let focus = text.focus.clone();
                     let focused = focus.is_focused(window);
                     let selection = if text.editing { text.selection() } else { 0..0 };
-                    let cursor = text.cursor;
-                    let marked = text.marked.clone();
+                    let cursor = text.cursor();
+                    let marked = text.marked();
                     crate::scene::effects::paint_effects(
                         bounds,
                         &effects,
@@ -677,7 +438,7 @@ pub fn element(
                             if text.selecting {
                                 if event.pressed_button == Some(MouseButton::Left) {
                                     let index = text.mouse_index(event.position);
-                                    if text.cursor == index {
+                                    if text.cursor() == index {
                                         return;
                                     }
                                     text.move_cursor(index, true);

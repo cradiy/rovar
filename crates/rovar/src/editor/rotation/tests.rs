@@ -248,7 +248,7 @@ fn rotated_text_input_uses_source_geometry_and_displayed_pointer(cx: &mut TestAp
             let editor = text.editor.clone();
             this.texts.push(text);
             this.set_selection(BTreeSet::from([2]), cx);
-            editor.update(cx, |e, _| e.editing = true);
+            editor.update(cx, |e, _| e.set_editing(true));
             editor.read(cx).focus.clone().focus(window, cx);
             editor
         })

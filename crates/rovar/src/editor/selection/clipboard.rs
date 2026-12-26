@@ -535,7 +535,7 @@ impl Workspace {
             text.layer = saved.layer;
             text.editor.update(cx, |editor, _| {
                 editor.restore(saved.text);
-                editor.editing = false;
+                editor.set_editing(false);
             });
             changes.push(Change::TextBox {
                 id: text.id,

@@ -130,7 +130,8 @@ impl Workspace {
             player.components.sets = sets;
             player.set_selection(BTreeSet::new(), cx);
             for text in &player.texts {
-                text.editor.update(cx, |editor, _| editor.editing = false);
+                text.editor
+                    .update(cx, |editor, _| editor.set_editing(false));
             }
             player.presentation.playback = Some(Playback {
                 owner,

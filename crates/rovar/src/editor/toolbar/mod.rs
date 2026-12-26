@@ -151,7 +151,8 @@ impl Workspace {
                 self.draw_tool = None;
                 self.seal_text_edits(cx);
                 for text in &self.texts {
-                    text.editor.update(cx, |editor, _| editor.editing = false);
+                    text.editor
+                        .update(cx, |editor, _| editor.set_editing(false));
                 }
                 self.focus.focus(window, cx);
             }

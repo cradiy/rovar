@@ -292,7 +292,7 @@ impl Workspace {
                 if this.gesture.is_none()
                     && this.selected_text().is_some()
                     && let Some(format) =
-                        crate::scene::text::TextFormat::for_keystroke(&event.keystroke)
+                        crate::scene::text::styles::for_keystroke(&event.keystroke)
                 {
                     this.toggle_text_format(format, cx);
                     cx.stop_propagation();

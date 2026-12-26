@@ -169,7 +169,7 @@ impl Workspace {
             .last()
             .unwrap()
             .editor
-            .update(cx, |editor, _| editor.editing = true);
+            .update(cx, |editor, _| editor.set_editing(true));
     }
     pub(super) fn make_text(
         &self,
@@ -282,7 +282,7 @@ impl Workspace {
                     this.select_text(id, cx);
                     if event.click_count >= 2 {
                         if let Some(text) = this.selected_text() {
-                            text.editor.update(cx, |editor, _| editor.editing = true);
+                            text.editor.update(cx, |editor, _| editor.set_editing(true));
                             text.editor.read(cx).focus.clone().focus(window, cx);
                         }
                         cx.stop_propagation();

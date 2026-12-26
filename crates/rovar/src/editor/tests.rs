@@ -410,7 +410,7 @@ fn canvas_culls_offscreen_artwork_but_preserves_edges_and_editing(cx: &mut TestA
     handle
         .update(&mut visual.cx, |this, _, cx| {
             this.texts[0].editor.update(cx, |text, cx| {
-                text.editing = false;
+                text.set_editing(false);
                 cx.notify();
             });
         })
