@@ -122,58 +122,12 @@ impl Workspace {
         cx: &mut Context<Self>,
     ) {
         self.inspector.row_scrub = None;
-        let changes = self.history.borrow_mut().end_preview(commit);
-        for change in changes {
-            match change {
-                Change::Hierarchy { value, .. } => self.hierarchy = value,
-                Change::Strokes { mut values, .. } => {
-                    for shape in &mut self.shapes {
-                        if let Some((stroke, layers)) = values.remove(&shape.id) {
-                            shape.stroke = stroke;
-                            shape.stroke_layers = layers;
-                        }
-                    }
-                }
-                Change::Layer { id, value } => {
-                    if let Some(layer) = self.layer_state_mut(id) {
-                        *layer = value;
-                    }
-                }
-                Change::Board {
-                    id,
-                    value: Some(before),
-                    ..
-                } => {
-                    if let Some(board) = self.boards.iter_mut().find(|b| b.id == id) {
-                        *board = before;
-                    }
-                }
-                Change::Shape {
-                    id,
-                    value: Some(before),
-                    ..
-                } => {
-                    if let Some(shape) = self.shapes.iter_mut().find(|s| s.id == id) {
-                        *shape = *before;
-                    }
-                }
-                Change::TextRect { id, board, value } => {
-                    if let Some(text) = self.texts.iter_mut().find(|t| t.id == id) {
-                        text.rect = value;
-                        text.board = board;
-                    }
-                }
-                Change::Text { id, value } => {
-                    if let Some(text) = self.texts.iter().find(|t| t.id == id) {
-                        text.editor.update(cx, |editor, cx| {
-                            editor.restore(value);
-                            cx.notify();
-                        });
-                    }
-                }
-                _ => unreachable!("numeric scrubbing only edits the selected object"),
-            }
-        }
+        self.finish_property_preview(commit, |binding, value| {
+            binding.update(cx, |editor, cx| {
+                editor.restore(value);
+                cx.notify();
+            });
+        });
         self.auto_layout.revision = None;
         self.reflow_layout(cx);
         self.sync_fields(cx);
