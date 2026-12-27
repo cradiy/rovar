@@ -9,10 +9,10 @@ pub(super) struct Catalogs {
 }
 
 impl Catalogs {
-    pub fn load(directories: &[PathBuf]) -> Self {
+    pub fn load(files: impl IntoIterator<Item = (PathBuf, String)>) -> Self {
         let mut resources: BTreeMap<String, Vec<FluentResource>> = [
-            ("en-US", include_str!("../../locales/en-US.ftl")),
-            ("zh-CN", include_str!("../../locales/zh-CN.ftl")),
+            ("en-US", include_str!("../locales/en-US.ftl")),
+            ("zh-CN", include_str!("../locales/zh-CN.ftl")),
         ]
         .into_iter()
         .map(|(id, source)| {
@@ -25,43 +25,24 @@ impl Catalogs {
             )
         })
         .collect();
-        for directory in directories {
-            let entries = match rovar_storage::fs::read_dir(directory) {
-                Ok(entries) => entries,
-                Err(error) if error.kind() == std::io::ErrorKind::NotFound => continue,
-                Err(error) => {
-                    log::warn!(
-                        "Could not read language directory {}: {error}",
-                        directory.display()
-                    );
-                    continue;
-                }
+        for (path, source) in files {
+            if path.extension().and_then(|ext| ext.to_str()) != Some("ftl") {
+                continue;
+            }
+            let Some(language) = path
+                .file_stem()
+                .and_then(|name| name.to_str())
+                .and_then(|id| id.parse::<LanguageIdentifier>().ok())
+            else {
+                continue;
             };
-            let mut paths: Vec<_> = entries
-                .filter_map(|entry| entry.ok().map(|entry| entry.path()))
-                .collect();
-            paths.sort();
-            for path in paths {
-                if path.extension().and_then(|ext| ext.to_str()) != Some("ftl") {
-                    continue;
-                }
-                let Some(language) = path
-                    .file_stem()
-                    .and_then(|name| name.to_str())
-                    .and_then(|id| id.parse::<LanguageIdentifier>().ok())
-                else {
-                    continue;
-                };
-                match rovar_storage::fs::read_to_string(&path)
-                    .map_err(|e| e.to_string())
-                    .and_then(|source| {
-                        FluentResource::try_new(source).map_err(|(_, errors)| format!("{errors:?}"))
-                    }) {
-                    Ok(resource) => resources
-                        .entry(language.to_string())
-                        .or_default()
-                        .push(resource),
-                    Err(error) => log::warn!("Skipping language file {}: {error}", path.display()),
+            match FluentResource::try_new(source) {
+                Ok(resource) => resources
+                    .entry(language.to_string())
+                    .or_default()
+                    .push(resource),
+                Err((_, errors)) => {
+                    log::warn!("Skipping language file {}: {errors:?}", path.display())
                 }
             }
         }
@@ -73,7 +54,7 @@ impl Catalogs {
                     (id, catalog)
                 })
                 .collect(),
-            english: Catalog::new("en-US", include_str!("../../locales/en-US.ftl")),
+            english: Catalog::new("en-US", include_str!("../locales/en-US.ftl")),
         }
     }
 

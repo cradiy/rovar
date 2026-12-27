@@ -1,5 +1,5 @@
 mod archive;
-pub use archive::Loaded;
+pub use archive::{Loaded, preview_cache_name};
 pub mod identity;
 pub mod merge;
 mod snapshot;

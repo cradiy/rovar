@@ -31,7 +31,9 @@ pub(crate) fn run() {
         Ok(())
     };
     if let Err(error) = result {
-        eprintln!("{error:#}");
+        let logging = rovar_storage::logging::init();
+        log::error!("{error:#}");
+        drop(logging);
         std::process::exit(1);
     }
 }

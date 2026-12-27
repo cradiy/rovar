@@ -1,0 +1,26 @@
+[package]
+name = "rovar-solor"
+version.workspace = true
+authors.workspace = true
+edition = "2024"
+publish = false
+
+[dependencies]
+anyhow = "1"
+async-channel = "2"
+image = { version = "0.25", default-features = false, features = ["png"] }
+kurbo = "0.13"
+log = "0.4"
+pollster = "0.4"
+rovar-client = { path = "../rovar-client" }
+rovar-core = { path = "../rovar-core" }
+rovar-i18n = { path = "../rovar-i18n" }
+rovar-format = { path = "../rovar-format" }
+rovar-storage = { path = "../rovar-storage", features = ["logging"] }
+serde_json = "1"
+solor = { workspace = true, features = ["image-full"] }
+solor-io.workspace = true
+solor-platform = { workspace = true, features = ["gpu", "system-clipboard"] }
+solor-render-cpu.workspace = true
+solor-widgets.workspace = true
+uuid = { version = "1", features = ["v4"] }

@@ -76,6 +76,10 @@ impl Writer {
     pub fn snapshot(&self) -> Reader {
         self.committed.clone()
     }
+    /// Borrow the latest committed index without copying the block table.
+    pub fn committed(&self) -> &Reader {
+        &self.committed
+    }
     pub fn contains(&self, key: &str) -> bool {
         self.index.contains_key(key)
     }
@@ -178,21 +182,7 @@ impl Writer {
         if self.committed.commit.end.saturating_sub(live) < threshold.max(live) {
             return Ok(());
         }
-        let directory = path.parent().unwrap_or(Path::new("."));
-        let temporary = rovar_storage::tempfile::NamedTempFile::new_in(directory)?.into_temp_path();
-        let mut output = Self::create(&temporary)?;
-        for (key, block) in self.committed.entries() {
-            output.put(
-                key,
-                &block.kind,
-                self.committed.block(key)?.reader(),
-                Some(block.hash),
-            )?;
-        }
-        output.commit()?;
-        drop(output);
-        rovar_storage::fs::rename(&temporary, path)?;
-        crate::sync_parent(path)?;
+        crate::rewrite(&self.committed, path)?;
         self.finish();
         Ok(())
     }

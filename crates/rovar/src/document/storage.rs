@@ -53,7 +53,8 @@ fn write_document(
                 .inspect_err(|error| log::warn!("Could not render document preview: {error:#}"))
                 .ok()
         },
-    )
+    )?;
+    Ok(())
 }
 
 pub(super) fn cache_preview(
@@ -79,17 +80,9 @@ pub(crate) fn save_as(
     sources: &[AssetSource],
     text_system: &Arc<gpui::TextSystem>,
 ) -> Result<()> {
-    let directory = path.parent().context("Invalid save location")?;
-    let temporary = rovar_storage::tempfile::Builder::new()
-        .suffix(".rovar")
-        .tempfile_in(directory)?
-        .into_temp_path();
-    let mut writer = Writer::create(&temporary)?;
-    write_document(&mut writer, json, None, sources, text_system)?;
-    drop(writer);
-    rovar_storage::fs::rename(&temporary, path)?;
-    rovar_format::sync_parent(path)?;
-    Ok(())
+    rovar_format::write_atomic(path, |writer| {
+        write_document(writer, json, None, sources, text_system)
+    })
 }
 
 pub(crate) fn open_reader(path: &Path) -> Result<Reader> {

@@ -1,7 +1,7 @@
 use crate::scene::artboard::Rect;
 #[cfg(test)]
 use crate::scene::{layer::Hierarchy, shape::Shape};
-use anyhow::{Context, Result, ensure};
+use anyhow::{Result, ensure};
 use sha2::{Digest, Sha256};
 use std::{
     collections::BTreeMap,

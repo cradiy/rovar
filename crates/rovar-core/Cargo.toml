@@ -8,6 +8,7 @@ publish = false
 [dependencies]
 anyhow = "1"
 derive_more = { version = "2", features = ["add", "add_assign", "mul"] }
+hex = "0.4"
 i_overlay = "9"
 kurbo = "0.13"
 rovar-format = { path = "../rovar-format" }

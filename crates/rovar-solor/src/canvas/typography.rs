@@ -1,0 +1,315 @@
+use super::render::{
+    color::{ink, rgba},
+    origin, project, size,
+};
+use crate::{app::App, ui::input_style};
+use anyhow::Result;
+use rovar_core::{
+    document::Text,
+    geometry::{Point, Rect},
+    text::{self, SYSTEM_FONT, StyledText, TextStyle},
+};
+use solor::{
+    Context, Div, PaintContext, Rgba, Styled, TextShaper, div,
+    layout::Query,
+    px,
+    style::{FontStyle, TextAlign, TextAttributes, Typography},
+    text::{FontFamily, FontRun, InkRun, StyledParagraph, TextInputState, TextRuns, VerticalAlign},
+};
+use solor_widgets::TextArea;
+use std::{cell::RefCell, collections::HashMap, rc::Rc};
+use uuid::Uuid;
+
+fn family(s: &TextStyle) -> FontFamily {
+    if &*s.family == SYSTEM_FONT {
+        FontFamily::default()
+    } else {
+        FontFamily::from(s.family.to_string())
+    }
+}
+fn slant(s: &TextStyle) -> FontStyle {
+    if s.italic {
+        FontStyle::Italic
+    } else {
+        FontStyle::Normal
+    }
+}
+fn attributes(s: &TextStyle, zoom: f32) -> Typography {
+    Typography {
+        size: px(s.size * zoom),
+        line_height: px(s.size * s.line_height * zoom),
+        letter_spacing: px(s.spacing * zoom),
+        attributes: Some(Rc::new(TextAttributes {
+            font_family: Some(family(s)),
+            font_style: Some(slant(s)),
+            font_weight: Some(s.weight as u16),
+            text_align: Some(match s.align {
+                text::TextAlign::Left => TextAlign::Left,
+                text::TextAlign::Center => TextAlign::Center,
+                text::TextAlign::Right => TextAlign::Right,
+            }),
+            ..Default::default()
+        })),
+        ..Default::default()
+    }
+}
+fn runs(styles: &StyledText, zoom: f32) -> TextRuns {
+    let mut runs = TextRuns::default();
+    for run in &styles.runs {
+        if run.range.is_empty() {
+            continue;
+        }
+        let s = &run.style;
+        let color = InkRun {
+            range: run.range.clone(),
+            ink: ink(s.fill_mode, s.color, &s.gradient, 1.),
+        };
+        runs.fonts.push(FontRun {
+            range: run.range.clone(),
+            family: Some(family(s)),
+            style: Some(slant(s)),
+            weight: Some(s.weight as u16),
+            letter_spacing: Some(px(s.spacing * zoom)),
+            metrics: Some(solor::text::TextStyle {
+                size: px(s.size * zoom),
+                line_height: px(s.size * s.line_height * zoom),
+            }),
+            vertical_align: match s.vertical_align {
+                text::VerticalAlign::Top => VerticalAlign::Top,
+                text::VerticalAlign::Bottom => VerticalAlign::Bottom,
+                text::VerticalAlign::Baseline => VerticalAlign::Baseline,
+                text::VerticalAlign::Center => VerticalAlign::Center,
+            },
+        });
+        if let Some(bg) = s.background {
+            runs.backgrounds.push(InkRun {
+                range: run.range.clone(),
+                ink: rgba(bg).into(),
+            });
+        }
+        if s.underline {
+            runs.underlines.push(color.clone());
+        }
+        if s.strikethrough {
+            runs.strikethroughs.push(color.clone());
+        }
+        runs.foregrounds.push(color);
+    }
+    runs
+}
+
+pub fn measure(shaper: &TextShaper) -> impl FnMut(&Text, f32) -> [f32; 2] + '_ {
+    move |text, width| {
+        let fonts = runs(&text.styles, 1.).fonts;
+        match shaper.measure_text_runs(
+            text.content.clone(),
+            &attributes(&text.styles.default, 1.),
+            &fonts,
+            Query::Exact(px(width.max(1.))),
+        ) {
+            Ok(metrics) => [
+                metrics.size.width.get().max(1.),
+                metrics.size.height.get().max(1.),
+            ],
+            Err(error) => {
+                log::warn!("Could not measure text: {error:#}");
+                [text.rect.width, text.rect.height]
+            }
+        }
+    }
+}
+
+struct Entry {
+    zoom: f32,
+    width: f32,
+    styles: StyledText,
+    paragraph: StyledParagraph,
+}
+
+#[derive(Default)]
+pub struct Cache {
+    entries: RefCell<HashMap<Uuid, Entry>>,
+}
+
+impl Cache {
+    pub fn paint(
+        &self,
+        cx: &mut PaintContext<'_>,
+        text: &rovar_core::editor::TextBox,
+        rect: Rect,
+        zoom: f32,
+    ) -> Result<()> {
+        let t = &text.editor;
+        if t.content.is_empty() {
+            return Ok(());
+        }
+        let mut entries = self.entries.borrow_mut();
+        if !entries.get(&text.uid).is_some_and(|entry| {
+            entry.width == rect.width
+                && entry.zoom == zoom
+                && entry.styles == t.styles
+                && entry.paragraph.paragraph().text.as_str() == t.content
+        }) {
+            let styled = solor::text::StyledText::new(t.content.clone(), runs(&t.styles, zoom))?;
+            let paragraph = cx.shape_styled_text(
+                &styled,
+                &attributes(&t.styles.default, zoom),
+                Query::Exact(px(rect.width.max(1.))),
+            )?;
+            entries.insert(
+                text.uid,
+                Entry {
+                    zoom,
+                    width: rect.width,
+                    styles: t.styles.clone(),
+                    paragraph,
+                },
+            );
+        }
+        let para = &entries[&text.uid].paragraph;
+        let s = &t.styles.default;
+        cx.with_offset(origin(rect.origin()), |cx| {
+            para.paint(
+                cx,
+                size(rect.width, rect.height),
+                ink(s.fill_mode, s.color, &s.gradient, 1.),
+            )
+        })
+    }
+
+    pub fn retain(&self, editor: &crate::document::Canvas) {
+        let mut entries = self.entries.borrow_mut();
+        if entries.len() > editor.texts.len() {
+            let live = editor
+                .texts
+                .iter()
+                .map(|t| t.uid)
+                .collect::<std::collections::HashSet<_>>();
+            entries.retain(|uid, _| live.contains(uid));
+        }
+    }
+}
+
+pub fn label(
+    cx: &mut PaintContext<'_>,
+    name: &str,
+    at: Point,
+    width: f32,
+    color: Rgba,
+) -> Result<()> {
+    let ty = Typography {
+        size: px(11.),
+        line_height: px(16.),
+        ..Default::default()
+    };
+    let paragraph = cx.shape_text(name.to_owned(), &ty, Query::Natural)?;
+    let area = size(width, 16.);
+    cx.with_clip(origin(at), area, |cx| {
+        cx.with_offset(origin(at), |cx| {
+            cx.draw_paragraph(paragraph, area, color);
+            Ok(())
+        })
+    })
+}
+
+fn change(app: App, cx: &mut Context<'_>, id: usize, content: &str) -> Result<()> {
+    app.edit(cx, |e| {
+        let Some(t) = e.texts.iter_mut().find(|t| t.id == id) else {
+            return;
+        };
+        let old = &t.editor.content;
+        if old == content {
+            return;
+        }
+        let common = |a: char, b: char| a == b;
+        let start = old
+            .chars()
+            .zip(content.chars())
+            .take_while(|&(a, b)| common(a, b))
+            .map(|(ch, _)| ch.len_utf8())
+            .sum::<usize>();
+        let suffix = old[start..]
+            .chars()
+            .rev()
+            .zip(content[start..].chars().rev())
+            .take_while(|&(a, b)| common(a, b))
+            .map(|(ch, _)| ch.len_utf8())
+            .sum::<usize>();
+        let range = start..old.len() - suffix;
+        e.history.borrow_mut().replace_text(
+            id,
+            &mut t.editor,
+            range,
+            &content[start..content.len() - suffix],
+            true,
+        );
+    })
+}
+
+pub fn input(app: App, cx: &mut Context<'_>, id: usize) -> Div {
+    let Ok(studio) = cx.read(app.state) else {
+        return div();
+    };
+    let Some(editor) = studio.editor() else {
+        return div();
+    };
+    let Some(t) = editor.texts.iter().find(|t| t.id == id) else {
+        return div();
+    };
+    let rect = project(editor.view, editor.world_rect(id).expect("mounted text"));
+    let zoom = editor.view.zoom;
+    let style = t.editor.styles.default.clone();
+    let mut buffer = TextInputState::new(t.editor.content.clone());
+    if !t.editor.content.is_empty() {
+        buffer
+            .set_runs(.., runs(&t.editor.styles, zoom))
+            .expect("document styles");
+        buffer.select_all();
+    }
+    let input = cx.signal(buffer);
+    let height = rect.height.max(style.size * style.line_height * zoom);
+    div()
+        .absolute()
+        .left(px(rect.x))
+        .top(px(rect.y))
+        .w(px(rect.width.max(1.)))
+        .h(px(height))
+        .on_key_down(move |event, cx| {
+            if event.key == solor::keyboard::Key::Escape {
+                cx.focus(app.focus)?;
+                cx.prevent_default();
+            }
+            Ok(())
+        })
+        .child(
+            TextArea::new(input)
+                .auto_focus(true)
+                .resizable(false)
+                .full_width(true)
+                .on_focus(move |cx| cx.set(app.typing, true))
+                .on_blur(move |cx| {
+                    cx.set(app.typing, false)?;
+                    cx.update_in_place(app.state, |s| {
+                        if s.gesture.text == Some(id) {
+                            s.gesture.text = None;
+                            if let Some(e) = s.editor_mut() {
+                                e.seal_text_edits();
+                                if let Some(t) = e.texts.iter_mut().find(|t| t.id == id) {
+                                    t.editor.editing = false;
+                                }
+                            }
+                        }
+                    })
+                })
+                .on_change(move |value, cx| change(app, cx, id, value))
+                .style_with(move |input, _| {
+                    input_style(input, app.colors);
+                    input.focus_ring = Default::default();
+                    input.height = px(height).into();
+                    input.font_size = px(style.size * zoom);
+                    input.line_height = px(style.size * style.line_height * zoom);
+                    input.text_color = rgba(style.color);
+                    input.font_weight = style.weight as u16;
+                }),
+        )
+}

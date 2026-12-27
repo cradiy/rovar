@@ -21,7 +21,7 @@ pub(super) fn window_options(cx: &gpui::App) -> WindowOptions {
 
 pub(crate) fn start() {
     #[cfg(not(target_family = "wasm"))]
-    let _logging = crate::logging::init();
+    let _logging = rovar_storage::logging::init();
     #[cfg(not(target_family = "wasm"))]
     let application = gpui_platform::application();
     #[cfg(target_family = "wasm")]

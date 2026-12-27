@@ -473,18 +473,12 @@ impl Studio {
             .update(cx, |input, cx| input.set_value("", cx));
         panel.busy = true;
         cx.spawn_in(window, async move |this, cx| {
-            let result = client
-                .json::<rovar_api::ServerInfo>("GET", "info", None)
-                .await;
+            let result = client.server_info().await;
             let _ = this.update_in(cx, |this, window, cx| {
                 if !this.servers.as_ref().is_some_and(|p| p.id == request) {
                     return;
                 }
                 let result = result.and_then(|info| {
-                    anyhow::ensure!(
-                        info.api_version == rovar_api::VERSION,
-                        "Unsupported server API version"
-                    );
                     this.remote.update(cx, |remote, cx| {
                         remote.save_server(client.url.clone(), name, cx)
                     })?;

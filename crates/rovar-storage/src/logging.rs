@@ -3,36 +3,37 @@ use flexi_logger::{
 };
 use std::{backtrace::Backtrace, path::PathBuf};
 
-pub(crate) struct Logging(LoggerHandle);
+pub struct Logging(LoggerHandle);
 
-pub(crate) fn init() -> Option<Logging> {
-    let directory = match gpui::block_on(directory()) {
-        Ok(directory) => directory,
-        Err(error) => {
-            eprintln!("Could not create Rovar log directory: {error:#}");
-            return None;
-        }
+pub fn init() -> Option<Logging> {
+    let logger = || Logger::try_with_env_or_str("off,rovar=info,gpui=info,solor=info");
+    let file = || -> anyhow::Result<_> {
+        let directory = pollster::block_on(directory())?;
+        let handle = logger()?
+            .log_to_file(FileSpec::default().directory(&directory).basename("rovar"))
+            .rotate(
+                Criterion::Size(10 * 1024 * 1024),
+                Naming::TimestampsDirect,
+                Cleanup::KeepLogFiles(5),
+            )
+            .format(flexi_logger::with_thread)
+            .adaptive_format_for_stderr(flexi_logger::AdaptiveFormat::WithThread)
+            .duplicate_to_stderr(Duplicate::Warn)
+            .write_mode(WriteMode::Async)
+            .start()?;
+        Ok((handle, directory.display().to_string()))
     };
-    let result = Logger::try_with_env_or_str("off,rovar=info,gpui=info")
-        .map(|logger| {
-            logger
-                .log_to_file(FileSpec::default().directory(&directory).basename("rovar"))
-                .rotate(
-                    Criterion::Size(10 * 1024 * 1024),
-                    Naming::TimestampsDirect,
-                    Cleanup::KeepLogFiles(5),
-                )
-                .format(flexi_logger::with_thread)
-                .adaptive_format_for_stderr(flexi_logger::AdaptiveFormat::WithThread)
-                .duplicate_to_stderr(Duplicate::Warn)
-                .write_mode(WriteMode::Async)
-        })
-        .and_then(Logger::start);
-    let handle = match result {
-        Ok(handle) => handle,
+    let (handle, directory) = match file() {
+        Ok(file) => file,
         Err(error) => {
-            eprintln!("Could not initialize Rovar logging: {error}");
-            return None;
+            let handle = logger()
+                .ok()?
+                .log_to_stderr()
+                .adaptive_format_for_stderr(flexi_logger::AdaptiveFormat::WithThread)
+                .start()
+                .ok()?;
+            log::warn!("Could not start Rovar file logging: {error:#}");
+            (handle, String::from("stderr"))
         }
     };
     let previous = std::panic::take_hook();
@@ -48,20 +49,16 @@ pub(crate) fn init() -> Option<Logging> {
         std::env::consts::OS,
         std::env::consts::ARCH,
         std::process::id(),
-        directory.display()
+        directory
     );
     Some(Logging(handle))
 }
 
 async fn directory() -> anyhow::Result<PathBuf> {
     use anyhow::Context;
-    use gpui_io::{FileSystem, IoExecutor, LocationHandle, SystemLocation};
+    use solor_io::{FileSystem, IoExecutor, LocationHandle, SystemLocation};
 
-    let executor = IoExecutor::new(|work| {
-        let _ = std::thread::Builder::new()
-            .name("rovar-log-directory".into())
-            .spawn(work);
-    });
+    let executor = IoExecutor::default();
     let directory = if let Some(path) = std::env::var_os("ROVAR_LOG_DIR") {
         let path = PathBuf::from(path);
         let parent = path
@@ -80,7 +77,7 @@ async fn directory() -> anyhow::Result<PathBuf> {
         let root = if let Some(path) = std::env::var_os("ROVAR_DATA_DIR") {
             LocationHandle::from_path(path, executor)
         } else {
-            FileSystem::desktop("rovar", executor)?
+            FileSystem::current("rovar")?
                 .location(SystemLocation::AppData)
                 .await?
         };

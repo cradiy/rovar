@@ -10,7 +10,7 @@ use std::{
 };
 
 impl<A: Clone> Document<A> {
-    /// Commit a validated snapshot. A new container has no expected baseline.
+    /// Commit a validated snapshot and return its encoded cover for the preview cache.
     pub fn write_archive<S, R: Read>(
         writer: &mut Writer,
         json: &[u8],
@@ -18,10 +18,10 @@ impl<A: Clone> Document<A> {
         sources: &[AssetSource<S>],
         open: impl FnMut(&S) -> Result<R>,
         preview: impl FnOnce(&Page<A>) -> Option<Vec<u8>>,
-    ) -> Result<()> {
+    ) -> Result<Option<Vec<u8>>> {
         let document = Self::decode(json)?;
         if let Some(expected) = expected {
-            let previous = Self::read(&writer.snapshot())?;
+            let previous = Self::read(writer.committed())?;
             ensure!(
                 serde_json::to_vec(&previous)? == expected,
                 "The file changed outside this tab. Export your changes separately"
@@ -86,14 +86,18 @@ impl<A: Clone> Document<A> {
         }
 
         let cover = document.first_page();
-        if !(cover.boards.is_empty() && cover.shapes.is_empty() && cover.texts.is_empty())
-            && let Some(png) = preview(cover)
-        {
-            writer.put_bytes("preview", "png", &png)?;
+        let png = if cover.boards.is_empty() && cover.shapes.is_empty() && cover.texts.is_empty() {
+            None
+        } else {
+            preview(cover)
+        };
+        if let Some(bytes) = &png {
+            writer.put_bytes("preview", "png", bytes)?;
             keys.insert("preview".into());
         }
         writer.retain(&keys);
-        writer.commit()
+        writer.commit()?;
+        Ok(png)
     }
 }
 

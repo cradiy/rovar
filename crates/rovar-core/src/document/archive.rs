@@ -5,8 +5,25 @@ use crate::{
 };
 use anyhow::{Context, Result, ensure};
 use rovar_format::Reader;
+use sha2::{Digest, Sha256};
 use std::collections::BTreeMap;
 use std::sync::Arc;
+
+/// An opaque cover can predate the current artwork. Include the live document
+/// blocks so a regenerated transparent preview is shared only by this snapshot.
+pub fn preview_cache_name(snapshot: &Reader) -> Option<String> {
+    snapshot.entry("preview")?;
+    let mut digest = Sha256::new();
+    for (key, block) in snapshot.entries() {
+        digest.update(key.len().to_le_bytes());
+        digest.update(key.as_bytes());
+        digest.update(block.hash);
+    }
+    Some(format!(
+        "{}-transparent.png",
+        hex::encode(digest.finalize())
+    ))
+}
 
 pub struct Loaded<A> {
     pub json: Vec<u8>,

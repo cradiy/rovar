@@ -9,16 +9,9 @@ pub(crate) fn cache(
     directory: &Path,
     text_system: &Arc<gpui::TextSystem>,
 ) -> Result<Option<String>> {
-    if snapshot.entry("preview").is_none() {
+    let Some(name) = rovar_core::document::preview_cache_name(snapshot) else {
         return Ok(None);
-    }
-    let mut digest = Sha256::new();
-    for (key, block) in snapshot.entries() {
-        digest.update(key.len().to_le_bytes());
-        digest.update(key.as_bytes());
-        digest.update(block.hash);
-    }
-    let name = format!("{}-transparent.png", hex::encode(digest.finalize()));
+    };
     let output = directory.join(&name);
     if rovar_storage::exists(&output) {
         return Ok(Some(name));

@@ -3,6 +3,9 @@ resolver = "2"
 members = [
   "crates/rovar",
   "crates/rovar-core",
+  "crates/rovar-client",
+  "crates/rovar-i18n",
+  "crates/rovar-solor",
   "crates/rovar-format",
   "crates/rovar-storage",
   "crates/rovar-api",
@@ -15,6 +18,13 @@ default-members = ["crates/rovar"]
 [workspace.package]
 version = "0.5.1"
 authors = ["cradiy <cradiy.rs@gmail.com>"]
+
+[workspace.dependencies]
+solor = { git = "https://github.com/cradiy/solor.git", rev = "157c3ebf2fe6e2aba211221c0d23bc130a07f04f" }
+solor-io = { git = "https://github.com/cradiy/solor.git", rev = "157c3ebf2fe6e2aba211221c0d23bc130a07f04f" }
+solor-platform = { git = "https://github.com/cradiy/solor.git", rev = "157c3ebf2fe6e2aba211221c0d23bc130a07f04f" }
+solor-render-cpu = { git = "https://github.com/cradiy/solor.git", rev = "157c3ebf2fe6e2aba211221c0d23bc130a07f04f" }
+solor-widgets = { git = "https://github.com/cradiy/solor.git", rev = "157c3ebf2fe6e2aba211221c0d23bc130a07f04f" }
 
 [profile.dev]
 debug = 0

@@ -1,0 +1,189 @@
+use std::{
+    collections::BTreeSet,
+    path::{Path, PathBuf},
+};
+
+use anyhow::{Context as _, Result};
+use rovar_core::session::Session;
+use rovar_i18n::t;
+use solor_io::{
+    DirectoryEntryKind, FileHandle, FileSystem, IoExecutor, LocationHandle, SystemLocation,
+    WriteOptions,
+};
+use uuid::Uuid;
+
+pub struct Library {
+    pub directory: PathBuf,
+    pub session: Session,
+    pub config: serde_json::Value,
+    pub settings: PathBuf,
+}
+
+fn location(path: PathBuf) -> LocationHandle {
+    LocationHandle::from_path(path, IoExecutor::default())
+}
+
+async fn path(system: &FileSystem, kind: SystemLocation) -> Result<PathBuf> {
+    let location = system.location(kind).await?;
+    let path = location.path().context("Rovar needs a local workspace")?;
+    // Rovar's macOS workspace predates the separate Data and Config subfolders.
+    #[cfg(target_os = "macos")]
+    let path = path.parent().context("Invalid workspace path")?;
+    Ok(path.into())
+}
+
+pub async fn optional(file: FileHandle) -> Result<Option<Vec<u8>>> {
+    match file.read().await {
+        Ok(data) => Ok(Some(data)),
+        Err(error)
+            if error
+                .downcast_ref::<std::io::Error>()
+                .is_some_and(|e| e.kind() == std::io::ErrorKind::NotFound) =>
+        {
+            Ok(None)
+        }
+        Err(error) => Err(error),
+    }
+}
+
+pub async fn replace(path: PathBuf, bytes: &[u8]) -> Result<()> {
+    let file = FileHandle::from_path(path);
+    let mut out = file.open_write(WriteOptions::atomic_replace()).await?;
+    out.write_all(bytes).await?;
+    out.close().await
+}
+
+async fn locales(parent: &Path, config: &serde_json::Value) -> Vec<(PathBuf, String)> {
+    let mut files = Vec::new();
+    let directories = config["language_directories"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|d| d.as_str());
+    for directory in std::iter::once("locales").chain(directories) {
+        let root = parent.join(directory);
+        let handle = location(root.clone());
+        let Ok(mut entries) = handle.read_dir("").await else {
+            continue;
+        };
+        entries.sort_by(|a, b| a.name.cmp(&b.name));
+        for entry in entries {
+            let file = root.join(entry.name);
+            if entry.kind == DirectoryEntryKind::File
+                && file.extension().is_some_and(|ext| ext == "ftl")
+                && let Ok(bytes) = FileHandle::from_path(file.clone()).read().await
+                && let Ok(source) = String::from_utf8(bytes)
+            {
+                files.push((file, source));
+            }
+        }
+    }
+    files
+}
+
+impl Library {
+    pub async fn open() -> Result<Self> {
+        let system = FileSystem::current("rovar")?;
+        let directory = match std::env::var_os("ROVAR_DATA_DIR") {
+            Some(path) => std::path::absolute(path)?,
+            None => path(&system, SystemLocation::AppData).await?,
+        };
+        let settings = match std::env::var_os("ROVAR_CONFIG") {
+            Some(path) => std::path::absolute(path)?,
+            None => path(&system, SystemLocation::AppConfig)
+                .await?
+                .join("settings.json"),
+        };
+        let config = match optional(FileHandle::from_path(settings.clone())).await? {
+            Some(bytes) => serde_json::from_slice(&bytes)?,
+            None => serde_json::json!({}),
+        };
+        anyhow::ensure!(config.is_object(), "Settings must be a JSON object");
+        let parent = settings.parent().context("Invalid settings path")?;
+        rovar_i18n::init(
+            config["language"].as_str().unwrap_or("system"),
+            if solor::keyboard::uses_command_modifier() {
+                "⌘"
+            } else {
+                "Ctrl"
+            },
+            locales(parent, &config).await,
+        );
+        let root = location(directory.clone());
+        root.create_dir("documents").await?;
+        if let Err(error) = root.create_dir("previews").await {
+            log::warn!("Could not create the preview cache: {error:#}");
+        }
+        let documents: BTreeSet<_> = root
+            .read_dir("documents")
+            .await?
+            .into_iter()
+            .filter(|entry| entry.kind == DirectoryEntryKind::File)
+            .map(|entry| directory.join("documents").join(entry.name))
+            .filter(|path| {
+                path.extension().is_some_and(|ext| ext == "rovar")
+                    && path
+                        .file_stem()
+                        .and_then(|stem| stem.to_str())
+                        .is_some_and(|id| Uuid::parse_str(id).is_ok())
+            })
+            .collect();
+        let mut session = match optional(root.file("session.json")?).await? {
+            Some(bytes) => Session::decode(&bytes, |path| documents.contains(path))?,
+            None => Session::default(),
+        };
+        if session.recent.iter().any(|f| f.preview.is_some()) {
+            let cached: BTreeSet<_> = root
+                .read_dir("previews")
+                .await
+                .unwrap_or_default()
+                .into_iter()
+                .filter(|entry| entry.kind == DirectoryEntryKind::File)
+                .filter_map(|entry| entry.name.into_string().ok())
+                .collect();
+            for file in &mut session.recent {
+                file.preview = file.preview.take().filter(|name| cached.contains(name));
+            }
+        }
+        session.removed_recent = root
+            .read_dir("removed-recents")
+            .await
+            .unwrap_or_default()
+            .into_iter()
+            .map(|entry| {
+                directory
+                    .join("documents")
+                    .join(entry.name)
+                    .with_extension("rovar")
+            })
+            .filter(|path| documents.contains(path))
+            .collect();
+        for file in documents {
+            if !session.recent.iter().any(|recent| recent.path == file)
+                && let Some(id) = file.file_stem().and_then(|stem| stem.to_str())
+            {
+                session.remember(crate::document::recent(
+                    &directory,
+                    id,
+                    t("recovered-document").into(),
+                ));
+            }
+        }
+        Ok(Self {
+            directory,
+            session,
+            config,
+            settings,
+        })
+    }
+
+    pub async fn save_config(settings: PathBuf, config: serde_json::Value) -> Result<()> {
+        if let Some(parent) = settings.parent()
+            && let Some(root) = parent.parent()
+            && let Some(name) = parent.file_name().and_then(|name| name.to_str())
+        {
+            location(root.into()).create_dir(name).await?;
+        }
+        replace(settings, &serde_json::to_vec_pretty(&config)?).await
+    }
+}

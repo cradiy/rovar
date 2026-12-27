@@ -11,9 +11,8 @@ mod merge;
 mod scheduler;
 #[cfg(all(test, not(target_family = "wasm")))]
 pub(crate) mod tests;
-mod transport;
 mod upload;
-pub(crate) use transport::{Client, HttpError};
+pub(crate) use rovar_client::{Client, HttpError};
 
 use anyhow::{Result, ensure};
 use base64::{Engine, engine::general_purpose::STANDARD};

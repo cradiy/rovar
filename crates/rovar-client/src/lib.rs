@@ -5,7 +5,7 @@ mod download;
 mod media;
 
 #[derive(Debug)]
-pub(crate) struct HttpError {
+pub struct HttpError {
     pub status: u16,
     code: String,
     message: String,
@@ -24,7 +24,7 @@ impl HttpError {
         Self {
             status: 401,
             code: "account_changed".into(),
-            message: crate::i18n::t("server-account-mismatch").into(),
+            message: rovar_i18n::t("server-account-mismatch").into(),
         }
     }
     fn from_response(status: reqwest::StatusCode, bytes: &[u8]) -> Self {
@@ -51,11 +51,22 @@ impl HttpError {
 }
 
 #[derive(Clone)]
-pub(crate) struct Client {
+pub struct Client {
     pub url: String,
     pub token: String,
 }
 impl Client {
+    pub async fn server_info(&self) -> Result<rovar_api::ServerInfo> {
+        let info = self
+            .json::<rovar_api::ServerInfo>("GET", "info", None)
+            .await?;
+        ensure!(
+            info.api_version == rovar_api::VERSION,
+            "Unsupported server API version"
+        );
+        Ok(info)
+    }
+
     pub async fn logout(&self) -> Result<()> {
         match self.json::<serde_json::Value>("POST", "logout", None).await {
             Ok(_) => Ok(()),
