@@ -1,8 +1,14 @@
+mod clipboard;
+mod commands;
+mod create;
 mod interaction;
 pub mod render;
 mod typography;
 
-pub use interaction::{Gesture, key, select, shape_label};
+pub use clipboard::Clipboard;
+pub use commands::{Edit, MenuTarget, menu as context_menu};
+pub use create::SHAPES;
+pub use interaction::{Gesture, ResizeFrame, key, select, shape_label};
 pub use typography::{Cache, measure};
 
 use crate::{
@@ -20,6 +26,9 @@ use solor::{Context, Div, Styled, component, div, px, rgba, text};
 pub fn choose(app: App, cx: &mut Context<'_>, tool: Tool) -> Result<()> {
     cx.set(app.menu, None)?;
     cx.focus(app.focus)?;
+    if tool == Tool::Image {
+        return create::image(app, cx, None);
+    }
     cx.update_in_place(app.state, |studio| {
         studio.gesture.pen = None;
         if let Some(editor) = studio.editor_mut() {
@@ -49,11 +58,11 @@ pub fn zoom(app: App, cx: &mut Context<'_>, value: f32) -> Result<()> {
     })
 }
 
-pub fn view(app: App) -> Div {
+fn surface(app: App, cx: &mut Context<'_>) -> Div {
     let c = app.colors;
     let canvas = div()
-        .absolute()
-        .inset(px(0.))
+        .w_full()
+        .h_full()
         .overflow_hidden()
         .paint(move |cx| render::paint(app, cx))
         .child(
@@ -75,11 +84,23 @@ pub fn view(app: App) -> Div {
                 .child(icon("frame", 32.))
                 .child(text(t("canvas-empty")).text_size(px(13.))),
         );
+    interaction::bind(app, cx, canvas)
+}
+
+pub fn view(app: App) -> Div {
     div()
         .absolute()
         .inset(px(0.))
         .overflow_hidden()
-        .child(interaction::bind(app, canvas))
+        .child(
+            context_menu(
+                app,
+                move || component(move |cx| surface(app, cx)),
+                MenuTarget::Canvas,
+            )
+            .absolute()
+            .inset(px(0.)),
+        )
         .child_when_some(app.state.map(|s| s.gesture.text), move |&id| {
             component(move |cx| typography::input(app, cx, id))
         })
@@ -98,6 +119,7 @@ pub fn tool_icon(tool: Tool) -> &'static str {
         Tool::Pencil => "pencil",
         Tool::Bezier => "pen-tool",
         Tool::Text => "type",
+        Tool::Image => "image",
         _ => "square",
     }
 }
@@ -195,5 +217,5 @@ pub fn toolbar(app: App, cx: &mut Context<'_>) -> Div {
         .bottom(px(18.))
         .flex_row()
         .justify_center()
-        .child(bar)
+        .child(bar.child(crate::inspector::boolean_button(app, cx, true)))
 }

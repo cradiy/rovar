@@ -26,11 +26,12 @@ pub fn resolve_with_baselines<A>(page: &mut Page<A>, palette: &Palette) {
     }
 }
 
-pub fn visit<A>(
-    page: &mut Page<A>,
+pub(crate) fn visit_layers<A>(
+    boards: &mut [crate::shape::Artboard<A>],
+    shapes: &mut [crate::shape::Shape<A>],
     mut f: impl FnMut(&mut Option<String>, &mut Rgba, &mut FillMode, &mut LinearGradient),
 ) {
-    for board in &mut page.boards {
+    for board in boards {
         for fill in &mut board.fill_layers {
             f(
                 &mut fill.color_style,
@@ -46,7 +47,7 @@ pub fn visit<A>(
             &mut board.gradient,
         );
     }
-    for shape in &mut page.shapes {
+    for shape in shapes {
         for fill in &mut shape.fill_layers {
             f(
                 &mut fill.color_style,
@@ -76,6 +77,13 @@ pub fn visit<A>(
             &mut shape.stroke.gradient,
         );
     }
+}
+
+pub fn visit<A>(
+    page: &mut Page<A>,
+    mut f: impl FnMut(&mut Option<String>, &mut Rgba, &mut FillMode, &mut LinearGradient),
+) {
+    visit_layers(&mut page.boards, &mut page.shapes, &mut f);
     for text in &mut page.texts {
         for style in std::iter::once(&mut text.styles.default)
             .chain(text.styles.runs.iter_mut().map(|r| &mut r.style))

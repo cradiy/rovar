@@ -79,6 +79,13 @@ fn edit_across_pages_and_reopen() -> anyhow::Result<()> {
     assert!(editor.replay_history(true, measure)?);
     assert_eq!(editor.pages.active, other);
     assert!(editor.switch_page(&first, measure)?);
+    assert!(editor.move_selection_to_page(&other, measure)?);
+    assert_eq!(editor.pages.active, other);
+    assert_eq!(editor.world_rect(editor.texts[0].id), Some(moved));
+    assert!(editor.replay_history(false, measure)?);
+    assert_eq!(editor.pages.active, first);
+    assert_eq!(editor.selected_uids(), selected);
+    assert!(editor.pages.entries[1].page.texts.is_empty());
     editor.delete_selection(TextBuffer::snapshot);
     assert!(editor.texts.is_empty());
     editor.switch_page(&other, measure)?;

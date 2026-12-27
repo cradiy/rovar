@@ -11,6 +11,7 @@ impl<A: Clone + PartialEq, T> Editor<A, T> {
         let changes = self.history.borrow_mut().end_preview(commit);
         for change in changes {
             match change {
+                Change::Selection(_) => {}
                 Change::Hierarchy { value, .. } => self.hierarchy = value,
                 Change::Strokes { mut values, .. } => {
                     for shape in &mut self.shapes {
@@ -93,11 +94,25 @@ impl<A: Clone + PartialEq, T> Editor<A, T> {
         Some(result)
     }
 
+    /// A boolean result inherits paint from its bottom visible operand.
+    pub fn selected_paint_shape(&self) -> Option<&Shape<A>> {
+        if self.multi_selection.len() != 1 {
+            return self.selected_shape();
+        }
+        let source = self.boolean_geometry(self.selected_boolean()?)?.source;
+        self.shapes.iter().find(|s| s.id == source)
+    }
+
     pub fn edit_shape<R>(&mut self, change: impl FnOnce(&mut Shape<A>) -> R) -> Option<R> {
-        let index = self
-            .shapes
-            .iter()
-            .position(|s| Some(s.id) == self.selected_shape)?;
+        self.edit_shape_at(self.selected_shape?, change)
+    }
+
+    pub fn edit_shape_at<R>(
+        &mut self,
+        id: usize,
+        change: impl FnOnce(&mut Shape<A>) -> R,
+    ) -> Option<R> {
+        let index = self.shapes.iter().position(|s| s.id == id)?;
         let before = self.shapes[index].clone();
         let result = change(&mut self.shapes[index]);
         let shape = &mut self.shapes[index];
@@ -125,6 +140,9 @@ impl<A: Clone + PartialEq, T> Editor<A, T> {
                 index,
                 value: Some(Box::new(before)),
             });
+            if let Some(id) = self.selected_boolean() {
+                changes.push(Change::Selection([id].into()));
+            }
             self.history.borrow_mut().record(changes, None);
         }
         Some(result)

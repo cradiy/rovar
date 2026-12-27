@@ -17,7 +17,7 @@ struct Stack {
 
 fn stack(e: &Canvas, stroke: bool) -> Option<Stack> {
     properties::selected(e)?;
-    if let Some(s) = e.selected_shape() {
+    if let Some(s) = e.selected_paint_shape() {
         if !stroke && !s.can_fill() {
             return None;
         }
@@ -118,8 +118,10 @@ pub fn section(app: App, cx: &mut Context<'_>, stroke: bool) -> Div {
                                             {
                                                 return;
                                             }
-                                            if e.selected_shape.is_some() {
-                                                e.edit_shape(|s| s.swap_paints(stroke, from, to));
+                                            if let Some(shape) = e.selected_paint_shape() {
+                                                e.edit_shape_at(shape.id, |s| {
+                                                    s.swap_paints(stroke, from, to)
+                                                });
                                             } else {
                                                 e.edit_board(None, |b| b.swap_fills(from, to));
                                             }
@@ -135,8 +137,8 @@ pub fn section(app: App, cx: &mut Context<'_>, stroke: bool) -> Div {
                                 move |cx| {
                                     let mut index = 0;
                                     app.edit(cx, |e| {
-                                        index = if e.selected_shape.is_some() {
-                                            e.edit_shape(|s| s.add_paint(stroke))
+                                        index = if let Some(shape) = e.selected_paint_shape() {
+                                            e.edit_shape_at(shape.id, |s| s.add_paint(stroke))
                                         } else {
                                             e.edit_board(None, |b| b.add_fill())
                                         }
@@ -229,8 +231,8 @@ fn paint(app: App, cx: &mut Context<'_>, field: Field, is_text: bool) -> Div {
                             if field.paint(e).is_none() {
                                 return;
                             }
-                            if e.selected_shape.is_some() {
-                                e.edit_shape(|s| s.remove_paint(stroke, index));
+                            if let Some(shape) = e.selected_paint_shape() {
+                                e.edit_shape_at(shape.id, |s| s.remove_paint(stroke, index));
                             } else {
                                 e.edit_board(None, |b| b.remove_fill(index));
                             }
@@ -265,7 +267,7 @@ fn stroke_controls(app: App, cx: &mut Context<'_>, field: Field) -> Div {
                 name,
                 app.state.map(move |s| {
                     s.editor()
-                        .and_then(|e| field.stroke_layer(e.selected_shape()?))
+                        .and_then(|e| field.stroke_layer(e.selected_paint_shape()?))
                         .is_some_and(|p| p.align == align)
                 }),
             )

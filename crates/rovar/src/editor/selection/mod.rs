@@ -8,11 +8,6 @@ mod properties;
 mod resize;
 pub(super) use resize::Resize;
 
-pub(super) struct Duplicate {
-    pub ids: BTreeSet<usize>,
-    pub source_origin: Point<f32>,
-}
-
 pub(super) use rovar_core::selection::Marquee;
 
 impl Workspace {
@@ -38,10 +33,6 @@ impl Workspace {
         self.image_crop = None;
         self.finish_corner_input(false, cx);
         self.corner_editor.clear_hover();
-        self.duplicate = self
-            .duplicate
-            .take()
-            .filter(|d| d.ids == self.selection_ids());
         self.seal_text_edits(cx);
         for text in &self.texts {
             if text.editor.read(cx).editing {

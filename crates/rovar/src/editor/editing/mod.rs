@@ -4,47 +4,9 @@ use crate::ui::theme::Color;
 
 pub(super) use rovar_core::geometry::set_dimension;
 impl Workspace {
-    pub(super) fn can_flip(&self) -> bool {
-        let ids = self.operation_ids();
-        !ids.is_empty()
-            && ids.iter().all(|id| {
-                self.shapes
-                    .iter()
-                    .any(|s| s.id == *id && !s.kind.is_asset())
-            })
-    }
     pub(super) fn flip_selection(&mut self, horizontal: bool, cx: &mut Context<Self>) {
-        if !self.can_flip() {
-            return;
-        }
         self.seal_text_edits(cx);
-        let ids = self.operation_ids();
-        let Some(bounds) = ids
-            .iter()
-            .filter_map(|id| self.world_bounds(*id))
-            .reduce(layout::union)
-        else {
-            return;
-        };
-        let before = self.before_geometry();
-        let positions: Vec<_> = ids
-            .iter()
-            .filter_map(|id| self.world_rect(*id).map(|r| (*id, r)))
-            .collect();
-        for (id, rect) in positions {
-            let board = self.shapes.iter().find(|s| s.id == id).unwrap().board;
-            let origin = self.parent_origin(board);
-            let shape = self.shapes.iter_mut().find(|s| s.id == id).unwrap();
-            shape.flip(
-                rect,
-                bounds,
-                crate::scene::bezier::local(origin),
-                horizontal,
-            );
-        }
-        if self.batch_changed(&before, cx) {
-            self.history.borrow_mut().record(before, None);
-        }
+        self.model.flip_selection(horizontal);
         self.sync_fields(cx);
         cx.notify();
     }

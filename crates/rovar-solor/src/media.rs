@@ -45,7 +45,20 @@ pub enum Picture {
 
 type File = FileAsset<Source, Picture>;
 
-pub async fn import_image(file: solor_io::FileHandle) -> Result<Asset> {
+pub async fn choose_image(title: &'static str) -> Result<Option<Asset>> {
+    let options = solor_platform::FilePickerOptions::default()
+        .title(title)
+        .filter(
+            rovar_i18n::t("shape-image"),
+            ["png", "jpeg", "jpg", "webp", "gif", "bmp", "svg"],
+        );
+    match solor_platform::pick_file(options).await? {
+        Some(file) => import_image(file).await.map(Some),
+        None => Ok(None),
+    }
+}
+
+async fn import_image(file: solor_io::FileHandle) -> Result<Asset> {
     let name = std::path::PathBuf::from(file.name());
     let kind = rovar_core::asset::kind(&name);
     anyhow::ensure!(!kind.is_playable(), "{}", rovar_i18n::t("image-required"));

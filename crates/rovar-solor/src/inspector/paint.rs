@@ -99,7 +99,7 @@ impl Field {
     pub fn owner(e: &Canvas) -> Option<uuid::Uuid> {
         e.selected_text()
             .map(|t| t.uid)
-            .or_else(|| e.selected_shape().map(|s| s.uid))
+            .or_else(|| e.selected_paint_shape().map(|s| s.uid))
             .or_else(|| e.selected_board().map(|b| b.uid))
     }
 
@@ -164,7 +164,7 @@ impl Field {
             return None;
         }
         if self.stroke {
-            let s = self.stroke_layer(e.selected_shape()?)?;
+            let s = self.stroke_layer(e.selected_paint_shape()?)?;
             return s.enabled.then_some(Paint {
                 mode: s.fill_mode,
                 color: s.color,
@@ -175,7 +175,7 @@ impl Field {
                 linked: s.color_style.as_deref(),
             });
         }
-        let layer = if let Some(s) = e.selected_shape() {
+        let layer = if let Some(s) = e.selected_paint_shape() {
             if self.index == 0 {
                 return s.fill_enabled.then_some(Paint {
                     mode: s.fill_mode,

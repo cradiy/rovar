@@ -75,7 +75,7 @@ impl Field {
         }
     }
     pub fn paint_count(e: &Canvas, stroke: bool) -> usize {
-        if let Some(s) = e.selected_shape() {
+        if let Some(s) = e.selected_paint_shape() {
             if stroke {
                 s.stroke_layers.len() + usize::from(s.stroke.enabled)
             } else {
@@ -96,7 +96,13 @@ impl Field {
         let id = selected(e)?;
         let shape = e.selected_shape();
         let text = || e.selected_text().map(|t| t.editor.effective_style());
-        let rect = || e.object_rect(id).map(|(_, r)| r);
+        let rect = || {
+            if e.selected_boolean() == Some(id) {
+                e.boolean_property_bounds(id)
+            } else {
+                e.object_rect(id).map(|(_, r)| r)
+            }
+        };
         Some(match self.property {
             X => rect()?.x,
             Y => rect()?.y,
@@ -112,7 +118,7 @@ impl Field {
             StartY => shape?.display_path_point(0).y,
             EndX => shape?.display_path_point(1).x,
             EndY => shape?.display_path_point(1).y,
-            StrokeWidth => self.stroke_layer(shape?)?.width,
+            StrokeWidth => self.stroke_layer(e.selected_paint_shape()?)?.width,
             Opacity
             | TextBackgroundOpacity
             | GradientAngle
@@ -149,9 +155,9 @@ impl Field {
         if e.selected_text.is_some() {
             return;
         }
-        if e.selected_shape.is_some() {
+        if let Some(source) = e.selected_paint_shape() {
             let (f, s) = self.slots();
-            e.edit_shape(|item| {
+            e.edit_shape_at(source.id, |item| {
                 if f <= item.fill_layers.len() && s <= item.stroke_layers.len() {
                     paints::edit_shape(item, f, s, shape);
                 }
@@ -199,6 +205,12 @@ impl Field {
         }
         let Some(id) = selected(e) else { return };
         match property {
+            _ if property.is_geometry() && e.selected_boolean() == Some(id) => {
+                let before = e.before_geometry();
+                if e.set_boolean_numeric(id, property, value) {
+                    e.history.borrow_mut().record(before, None);
+                }
+            }
             Rotation => layer(e, id, |l| l.rotation = normalize(value)),
             LayerOpacity => layer(e, id, |l| l.opacity = value / 100.),
             GradientAngle | GradientPosition | GradientSeam => self.gradient(e, |g| {

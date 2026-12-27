@@ -1,15 +1,18 @@
+mod pages;
+pub use pages::{delete_page, destinations};
+
 use crate::{
     app::App,
-    canvas::{measure, select},
+    canvas::{Edit, MenuTarget, context_menu, select},
     document::Canvas,
     ui::{self, alpha, button, center, empty, icon, row, segment},
 };
 use rovar_core::scene_index::{Index, Kind};
-use rovar_core::{document::Page, editor::GroupKind, shape::ShapeKind};
+use rovar_core::shape::ShapeKind;
 use rovar_i18n::{count, message, t};
 use solor::{
-    Context, Div, ListScrollHandle, ScrollAlignment, SharedString, Styled, component, div, px,
-    rgba, text, uniform_list,
+    Context, Div, ListScrollHandle, ScrollAlignment, SharedString, Signal, Styled, component, div,
+    px, rgba, text, uniform_list,
 };
 use std::rc::Rc;
 
@@ -42,12 +45,22 @@ fn text_label(editor: &Canvas, id: usize, content: &str) -> String {
 pub fn symbol(editor: &Canvas, id: usize) -> &'static str {
     if editor.board_by_id(id).is_some() {
         "frame"
-    } else if editor.hierarchy.groups.contains_key(&id) {
-        "group"
+    } else if let Some(g) = editor.hierarchy.groups.get(&id) {
+        group_symbol(g)
     } else if let Some(s) = editor.shapes.iter().find(|s| s.id == id) {
         shape_symbol(s.kind)
     } else {
         "type"
+    }
+}
+
+fn group_symbol(group: &rovar_core::layer::LayerGroup) -> &'static str {
+    if group.boolean.is_some() {
+        "combine"
+    } else if group.mask.is_some() {
+        "scan"
+    } else {
+        "group"
     }
 }
 
@@ -57,7 +70,9 @@ fn shape_symbol(kind: ShapeKind) -> &'static str {
         ShapeKind::Star => "star",
         ShapeKind::Polygon => "triangle",
         ShapeKind::Pen | ShapeKind::Bezier => "pen-tool",
-        ShapeKind::Line | ShapeKind::Arrow => "minus",
+        ShapeKind::Line => "minus",
+        ShapeKind::Arrow => "arrow-up",
+        ShapeKind::Image | ShapeKind::Svg => "image",
         _ => "square",
     }
 }
@@ -79,13 +94,19 @@ struct Layer {
     selected: bool,
     hidden: bool,
     locked: bool,
+    mask: bool,
     symbol: &'static str,
     label: String,
 }
 
-fn layer(app: App, cx: &mut Context<'_>, scene: solor::Signal<Option<Scene>>, index: usize) -> Div {
+fn layer(
+    app: App,
+    cx: &mut Context<'_>,
+    scene: Signal<Option<Scene>>,
+    index: usize,
+    hovered: Signal<Option<usize>>,
+) -> Div {
     let c = app.colors;
-    let hover = cx.signal(false);
     let model = cx
         .derived(move |r| {
             let Some(editor) = r.read(app.state)?.editor() else {
@@ -105,7 +126,7 @@ fn layer(app: App, cx: &mut Context<'_>, scene: solor::Signal<Option<Scene>>, in
                 }
                 Kind::Group => {
                     let g = &editor.hierarchy.groups[&id];
-                    (g.name.clone(), "group", g.layer)
+                    (g.name.clone(), group_symbol(g), g.layer)
                 }
                 Kind::Shape => {
                     let s = &editor.shapes[item.index];
@@ -124,6 +145,12 @@ fn layer(app: App, cx: &mut Context<'_>, scene: solor::Signal<Option<Scene>>, in
                 selected: editor.is_selected(id),
                 hidden: state.hidden,
                 locked: state.locked,
+                mask: editor
+                    .hierarchy
+                    .parents
+                    .get(&id)
+                    .and_then(|p| editor.hierarchy.groups.get(p))
+                    .is_some_and(|g| g.mask == Some(id)),
                 symbol,
                 label,
             })
@@ -133,7 +160,7 @@ fn layer(app: App, cx: &mut Context<'_>, scene: solor::Signal<Option<Scene>>, in
         .derived(move |r| {
             Ok(if r.read(model)?.selected {
                 alpha(c.accent, 29)
-            } else if *r.read(hover)? {
+            } else if *r.read(hovered)? == Some(index) {
                 alpha(c.text, 10)
             } else {
                 rgba(0)
@@ -173,7 +200,12 @@ fn layer(app: App, cx: &mut Context<'_>, scene: solor::Signal<Option<Scene>>, in
                     rgba(0)
                 }
             }))
-            .on_hover(move |v, cx| cx.set(hover, v))
+            .on_hover(move |over, cx| {
+                if over || *cx.read(hovered)? == Some(index) {
+                    cx.set(hovered, over.then_some(index))?;
+                }
+                Ok(())
+            })
             .child(
                 center()
                     .size(px(20.))
@@ -214,6 +246,19 @@ fn layer(app: App, cx: &mut Context<'_>, scene: solor::Signal<Option<Scene>>, in
                             .min_w(px(0.))
                             .truncate(),
                     )
+                    .child(
+                        center()
+                            .display(model.map(|m| ui::show(m.mask)))
+                            .bg(alpha(c.accent, 30))
+                            .text_color(c.accent)
+                            .text_size(px(10.))
+                            .flex_shrink(0.)
+                            .min_w(px(40.))
+                            .px(px(5.))
+                            .h(px(18.))
+                            .rounded(px(4.))
+                            .child(text(t("mask-title")).truncate()),
+                    )
                     .on_pointer_down(move |event, cx| {
                         if event.is_primary_action() {
                             cx.focus(app.focus)?;
@@ -241,12 +286,13 @@ fn layer(app: App, cx: &mut Context<'_>, scene: solor::Signal<Option<Scene>>, in
                 .flex_shrink(0.)
                 .cursor_pointer()
                 .text_color(enabled.map(move |v| if *v { c.accent } else { c.muted }))
-                .opacity(hover.map(|h| if *h { 1. } else { 0.67 }))
+                .opacity(hovered.map(move |h| if *h == Some(index) { 1. } else { 0.67 }))
                 .child(ui::icon(picture, 14.))
                 .on_click(move |cx| {
                     let id = cx.read(model)?.id;
                     app.edit(cx, |e| {
                         e.toggle_layer(id, visibility);
+                        e.select_layers(e.selection_ids());
                     })
                 }),
         );
@@ -254,130 +300,9 @@ fn layer(app: App, cx: &mut Context<'_>, scene: solor::Signal<Option<Scene>>, in
     item
 }
 
-fn pages(app: App, cx: &mut Context<'_>) -> Div {
-    let c = app.colors;
-    let open = cx.signal(true);
-    let disclosure = open
-        .derived(cx, |v| if *v { "chevron-down" } else { "chevron-right" })
-        .expect("pages disclosure");
-    let entries = app
-        .state
-        .derived(cx, |s| s.editor().map_or(0, |e| e.pages.entries.len()))
-        .expect("page count");
-    div()
-        .items_stretch()
-        .flex_shrink(0.)
-        .bg(alpha(c.text, 6))
-        .rounded(px(12.))
-        .p(px(8.))
-        .gap(px(4.))
-        .child(
-            row()
-                .h(px(28.))
-                .text_color(c.muted)
-                .child(
-                    row()
-                        .gap(px(8.))
-                        .cursor_pointer()
-                        .flex_1()
-                        .child(ui::icon(disclosure, 14.))
-                        .child(text(t("pages")))
-                        .on_click(move |cx| cx.update(open, |v| *v = !*v)),
-                )
-                .child(
-                    button(cx, c, "plus", 16.)
-                        .text_color(c.text)
-                        .on_click(move |cx| {
-                            let shaper = cx.text_shaper();
-                            let result = cx.update_in_place(app.state, |s| {
-                                let e = s.editor_mut().unwrap();
-                                let name = message(
-                                    "page-default-name",
-                                    &[("id", (e.pages.entries.len() + 1).to_string())],
-                                );
-                                let result = e.insert_page(
-                                    &e.pages.active.clone(),
-                                    Page::empty(name),
-                                    measure(&shaper),
-                                );
-                                s.changed();
-                                result
-                            })?;
-                            if let Err(error) = result {
-                                cx.set(app.error, format!("{error:#}"))?;
-                            }
-                            cx.set(open, true)
-                        }),
-                ),
-        )
-        .child(
-            div()
-                .display(open.map(|v| ui::show(*v)))
-                .items_stretch()
-                .gap(px(2.))
-                .max_h(px(170.))
-                .overflow_y_scroll()
-                .keyed_children(entries, move |i| {
-                    component(move |cx| {
-                        let active = app
-                            .state
-                            .derived(cx, move |s| {
-                                s.editor().is_some_and(|e| {
-                                    e.pages
-                                        .entries
-                                        .get(i)
-                                        .is_some_and(|p| e.pages.active == p.page.id)
-                                })
-                            })
-                            .expect("active page");
-                        let name = app.state.map(move |s| {
-                            SharedString::from(
-                                s.editor()
-                                    .and_then(|e| e.pages.entries.get(i))
-                                    .map(|p| p.page.name.clone())
-                                    .unwrap_or_default(),
-                            )
-                        });
-                        row()
-                            .h(px(32.))
-                            .flex_shrink(0.)
-                            .rounded(px(8.))
-                            .px(px(8.))
-                            .gap(px(8.))
-                            .cursor_pointer()
-                            .bg(active.map(move |v| if *v { alpha(c.accent, 25) } else { rgba(0) }))
-                            .text_color(active.map(move |v| if *v { c.accent } else { c.text }))
-                            .child(
-                                div()
-                                    .w(px(3.))
-                                    .h(px(12.))
-                                    .rounded(px(2.))
-                                    .bg(active.map(move |v| if *v { c.accent } else { rgba(0) })),
-                            )
-                            .child(text(name).truncate())
-                            .on_click(move |cx| {
-                                let shaper = cx.text_shaper();
-                                let result = cx.update_in_place(app.state, |s| {
-                                    let Some(editor) = s.editor_mut() else {
-                                        return Ok(false);
-                                    };
-                                    let id = editor.pages.entries[i].page.id.clone();
-                                    let result = editor.switch_page(&id, measure(&shaper));
-                                    s.changed();
-                                    result
-                                })?;
-                                if let Err(error) = result {
-                                    cx.set(app.error, format!("{error:#}"))?;
-                                }
-                                Ok(())
-                            })
-                    })
-                }),
-        )
-}
-
 fn list(app: App, cx: &mut Context<'_>) -> Div {
     let c = app.colors;
+    let hovered = cx.signal(None);
     let scene = app
         .state
         .derived(cx, |s| s.editor().map(|e| Scene(e.scene_index())))
@@ -410,39 +335,20 @@ fn list(app: App, cx: &mut Context<'_>) -> Div {
         .p(px(3.))
         .rounded(px(10.))
         .bg(alpha(c.text, 6));
-    for name in ["group", "ungroup", "arrow-up", "arrow-down", "pencil"] {
+    for (name, command) in [
+        ("group", Edit::Group),
+        ("ungroup", Edit::Ungroup),
+        ("arrow-up", Edit::Raise),
+        ("arrow-down", Edit::Lower),
+        ("pencil", Edit::Rename),
+    ] {
         actions = actions.child(
             button(cx, c, name, 14.)
-                .opacity(app.state.map(move |s| {
-                    let enabled = s.editor().is_some_and(|e| match name {
-                        "group" => e.can_group(),
-                        "ungroup" => e
-                            .selection_ids()
-                            .iter()
-                            .any(|id| e.hierarchy.groups.contains_key(id)),
-                        _ => !e.selection_ids().is_empty(),
-                    });
-                    if enabled { 1. } else { 0.32 }
-                }))
-                .on_click(move |cx| {
-                    if name == "pencil" {
-                        return cx.focus(app.rename);
-                    }
-                    app.edit(cx, |e| match name {
-                        "group" => {
-                            e.group_selection(
-                                message("group-name", &[("id", e.next_id.to_string())]),
-                                GroupKind::Group,
-                            );
-                        }
-                        "ungroup" => {
-                            e.ungroup_selection();
-                        }
-                        _ => {
-                            e.shift_layers(name == "arrow-up", false);
-                        }
-                    })
-                }),
+                .opacity(
+                    app.state
+                        .map(move |s| if command.enabled(s) { 1. } else { 0.32 }),
+                )
+                .on_click(move |cx| command.run(app, cx)),
         );
     }
     div()
@@ -450,7 +356,7 @@ fn list(app: App, cx: &mut Context<'_>) -> Div {
         .flex_1()
         .min_h(px(0.))
         .gap(px(6.))
-        .child(pages(app, cx))
+        .child(pages::panel(app, cx))
         .child(actions)
         .child(
             row()
@@ -492,10 +398,18 @@ fn list(app: App, cx: &mut Context<'_>) -> Div {
         )
         .child(empty(c, "layers", t("layers-empty")).display(rows.map(|n| ui::show(*n == 0))))
         .child(
-            uniform_list(rows, px(36.), move |r| {
-                component(move |cx| layer(app, cx, scene, r))
-            })
-            .scroll_handle(&scroll)
+            context_menu(
+                app,
+                move || {
+                    uniform_list(rows, px(36.), move |r| {
+                        component(move |cx| layer(app, cx, scene, r, hovered))
+                    })
+                    .scroll_handle(&scroll)
+                    .w_full()
+                    .h_full()
+                },
+                MenuTarget::Layers(hovered),
+            )
             .display(rows.map(|n| ui::show(*n > 0)))
             .flex_1()
             .min_h(px(0.))

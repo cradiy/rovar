@@ -2,7 +2,7 @@ use super::*;
 use crate::scene::text::{Snapshot, TextBinding};
 use rovar_core::history::TextHistory;
 
-pub(super) struct Host<'a, 'cx> {
+pub(in crate::editor) struct Host<'a, 'cx> {
     pub history: SharedHistory,
     pub window: &'a mut Window,
     pub cx: &'a mut Context<'cx, Workspace>,

@@ -1,6 +1,148 @@
 use super::*;
-use crate::geometry::{Point, point};
+use crate::geometry::{Point, point, union};
+use crate::property::Property;
+use crate::selection::resize::{Item, numeric};
+
 impl<A: Clone + PartialEq, T> Editor<A, T> {
+    fn flip_targets(&self) -> Option<BTreeSet<usize>> {
+        if self.multi_selection.is_empty() {
+            return self
+                .selected_shape()
+                .filter(|shape| !shape.kind.is_asset())
+                .map(|shape| [shape.id].into());
+        }
+        let ids = self.operation_ids();
+        (!ids.is_empty()
+            && ids.iter().all(|id| {
+                self.shapes
+                    .iter()
+                    .any(|s| s.id == *id && !s.kind.is_asset())
+            }))
+        .then_some(ids)
+    }
+
+    pub fn can_flip(&self) -> bool {
+        self.flip_targets().is_some()
+    }
+
+    pub fn flip_selection(&mut self, horizontal: bool) {
+        let Some(ids) = self.flip_targets() else {
+            return;
+        };
+        let Some(bounds) = ids
+            .iter()
+            .filter_map(|&id| self.world_bounds(id))
+            .reduce(union)
+        else {
+            return;
+        };
+        let mut before = self.geometry_changes(ids);
+        before.retain(|change| {
+            let Change::Shape {
+                id,
+                index,
+                value: Some(old),
+            } = change
+            else {
+                return false;
+            };
+            let Some(rect) = self.world_rect(*id) else {
+                return false;
+            };
+            let origin = self.board_origin(old.board);
+            let shape = &mut self.shapes[*index];
+            shape.flip(rect, bounds, origin, horizontal);
+            shape != old.as_ref()
+        });
+        if !before.is_empty() {
+            if self
+                .multi_selection
+                .iter()
+                .any(|id| self.hierarchy.groups.contains_key(id))
+            {
+                before.push(Change::Selection(self.selection_ids()));
+            }
+            self.history.borrow_mut().record(before, None);
+        }
+    }
+
+    pub fn selection_resize_bounds(&self) -> Option<Rect> {
+        if self.multi_selection.is_empty()
+            || self
+                .operation_ids()
+                .iter()
+                .any(|id| !self.layer_editable(*id) || self.is_layout_flow_item(*id))
+        {
+            return None;
+        }
+        self.multi_selection
+            .iter()
+            .filter_map(|&id| self.world_bounds(id))
+            .reduce(union)
+            .filter(|r| r.width > 0. && r.height > 0.)
+    }
+
+    pub fn selection_resize_items(&self) -> Vec<Item> {
+        let locked = self.multi_selection.len() == 1
+            && self
+                .multi_selection
+                .first()
+                .and_then(|&id| self.layer_info(id))
+                .is_some_and(|(layer, _)| layer.aspect_locked);
+        self.operation_ids()
+            .into_iter()
+            .filter_map(|id| {
+                let (parent, local) = self.object_rect(id)?;
+                Some(Item {
+                    id,
+                    parent,
+                    local,
+                    world: self.world_rect(id)?,
+                    // Non-uniform scaling of a rotated rectangle would require shear.
+                    proportional: locked
+                        || self
+                            .layer_info(id)
+                            .is_some_and(|(s, _)| s.rotation != 0. || s.aspect_locked),
+                })
+            })
+            .collect()
+    }
+
+    pub fn transform_selection_items(
+        &mut self,
+        items: &[Item],
+        original: Rect,
+        rect: Rect,
+        scale: Point,
+    ) {
+        for item in items {
+            let origin = self.board_origin(item.parent);
+            self.set_object_rect(
+                item.id,
+                item.parent,
+                item.transformed(original, rect, scale, origin),
+            );
+        }
+    }
+
+    pub fn set_boolean_numeric(&mut self, id: usize, property: Property, value: f32) -> bool {
+        let Some(original) = self.boolean_property_bounds(id) else {
+            return false;
+        };
+        let items = self.selection_resize_items();
+        if items.is_empty() || items.iter().any(|item| !self.layer_editable(item.id)) {
+            return false;
+        }
+        let Some((rect, scale)) = numeric(&items, original, property, value) else {
+            return false;
+        };
+        if original == rect {
+            return false;
+        }
+        self.transform_selection_items(&items, original, rect, scale);
+        true
+    }
+
     pub fn set_object_rect(&mut self, id: usize, parent: Option<usize>, rect: Rect) {
         self.set_object_geometry(id, parent, rect);
         self.refresh_constraints(id);

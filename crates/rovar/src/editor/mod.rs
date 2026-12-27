@@ -105,7 +105,6 @@ pub(crate) struct Workspace {
     rename_input: Entity<TextInput>,
     layer_drag: Option<organization::LayerDrag>,
     layer_row_bounds: Rc<std::cell::RefCell<std::collections::HashMap<usize, Bounds<Pixels>>>>,
-    duplicate: Option<selection::Duplicate>,
     selection_resize: Option<selection::Resize>,
     marquee: Option<selection::Marquee>,
     batch_before: Vec<Change>,

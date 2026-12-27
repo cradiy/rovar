@@ -325,6 +325,7 @@ fn decoration(
     e: &Canvas,
     index: &Index,
     gesture: &Gesture,
+    resize: Option<super::ResizeFrame>,
     c: Palette,
 ) -> Result<()> {
     for board in &e.boards {
@@ -368,8 +369,13 @@ fn decoration(
                     c.accent,
                 )?;
             }
-            outline(cx, rect, e.object_rotation(id), c.accent, true)?;
+            if resize.is_none() || e.multi_selection.len() > 1 {
+                outline(cx, rect, e.object_rotation(id), c.accent, false)?;
+            }
         }
+    }
+    if let Some(frame) = resize {
+        outline(cx, project(e.view, frame.rect), frame.angle, c.accent, true)?;
     }
     if let Some(drag) = &gesture.drag {
         match &drag.action {
@@ -444,7 +450,14 @@ pub fn paint(app: App, cx: &mut PaintContext<'_>) -> Result<()> {
         .chain(gesture.pen.as_ref().map(|p| &p.shape));
     let items = editor.render_canvas(scene, drafts, &mut frame);
     frame.draw_all(cx, items)?;
-    decoration(cx, editor, &index, gesture, app.colors)
+    decoration(
+        cx,
+        editor,
+        &index,
+        gesture,
+        *cx.read(app.resize)?,
+        app.colors,
+    )
 }
 
 pub fn present(

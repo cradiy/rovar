@@ -748,26 +748,8 @@ impl Workspace {
             Command::Back => self.shift_layers(false, true, cx),
             Command::Layout(action) => self.arrange_selection(action, cx),
             Command::Lock(value) | Command::Hide(value) => {
-                let mut changes = Vec::new();
-                for id in ids {
-                    if let Some(layer) = self.layer_state_mut(*id) {
-                        let before = *layer;
-                        if matches!(command, Command::Lock(_)) {
-                            layer.locked = value;
-                        } else {
-                            layer.hidden = value;
-                        }
-                        if before != *layer {
-                            changes.push(Change::Layer {
-                                id: *id,
-                                value: before,
-                            });
-                        }
-                    }
-                }
-                if !changes.is_empty() {
-                    self.history.borrow_mut().record(changes, None);
-                }
+                self.model
+                    .set_layer_flags(ids, matches!(command, Command::Hide(_)), value);
                 let selected = self.selection_ids();
                 self.set_selection(selected, cx);
             }

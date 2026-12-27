@@ -1,10 +1,11 @@
 use crate::{
-    app::App,
+    app::{App, records},
     home,
     ui::{Menu, alpha, button, center, icon, menu_button, row},
 };
-use solor::{Context, Div, ScrollHandle, Styled, div, px, rgba, svg, text};
-use solor_widgets::{TabStrip, TabStripClosePolicy, TabStripHandle};
+use solor::{Context, Div, Instant, ScrollHandle, Styled, div, px, rgba, svg, text};
+use solor_widgets::{TabStrip, TabStripHandle};
+use std::{cell::Cell, path::PathBuf, time::Duration};
 
 pub fn titlebar(app: App, cx: &mut Context<'_>) -> Div {
     let c = app.colors;
@@ -23,10 +24,24 @@ pub fn titlebar(app: App, cx: &mut Context<'_>) -> Div {
         })
         .expect("active tab");
     let handle = TabStripHandle::new();
+    let last = Cell::new(None);
     let strip = TabStrip::new(tabs)
         .handle(&handle)
         .active(active)
         .on_select(move |id, cx| {
+            let now = Instant::now();
+            let double = last
+                .replace(Some((id.clone(), now)))
+                .is_some_and(|(prev, time)| {
+                    prev == *id && now.duration_since(time) < Duration::from_millis(400)
+                });
+            if double && cx.read(active)?.as_ref() == Some(id) {
+                last.set(None);
+                return app
+                    .records
+                    .begin_rename(app, std::path::Path::new(id.as_str()), cx);
+            }
+            cx.focus(app.focus)?;
             cx.update_in_place(app.state, |studio| {
                 let index = studio
                     .tabs
@@ -41,14 +56,45 @@ pub fn titlebar(app: App, cx: &mut Context<'_>) -> Div {
         })
         .on_close(move |id, cx| app.close(cx, std::path::Path::new(id.as_str())))
         .on_add(move |cx| app.new_tab(cx))
-        .render_icon(move |_, state, _| {
-            icon("pen-tool", 13.).text_color(
-                state
-                    .selected
-                    .map(move |selected| if *selected { c.text } else { c.muted }),
-            )
+        .render_tab(move |item, state, cx| {
+            let header = tabs
+                .item(*cx.read(state.index).expect("tab position"), cx)
+                .expect("tab header");
+            let path = PathBuf::from(item.id.as_str());
+            let close_path = path.clone();
+            let body = row()
+                .w(state.width)
+                .h(px(39.))
+                .px(px(12.))
+                .gap(px(8.))
+                .text_color(
+                    state
+                        .selected
+                        .map(move |active| if *active { c.text } else { c.muted }),
+                )
+                .child(icon("pen-tool", 13.))
+                .child(
+                    div().flex_1().min_w(px(0.)).child(
+                        text(header.map(|h| h.title.clone()))
+                            .text_size(px(12.))
+                            .truncate(),
+                    ),
+                )
+                .child(
+                    text("·")
+                        .text_color(c.accent)
+                        .display(header.map(|h| crate::ui::show(h.dirty))),
+                )
+                .child(
+                    button(cx, c, "x", 12.)
+                        .size(px(20.))
+                        .rounded(px(4.))
+                        .on_pointer_down(|_, _| Ok(()))
+                        .on_click(move |cx| app.close(cx, &close_path)),
+                );
+            records::menu(app, body, path, records::Source::Tab)
         })
-        .hover_preview_delay(std::time::Duration::from_millis(420))
+        .hover_preview_delay(Duration::from_millis(420))
         .render_preview(move |tab, cx| {
             let file = cx.read(app.state).ok().and_then(|s| {
                 s.tabs
@@ -76,7 +122,6 @@ pub fn titlebar(app: App, cx: &mut Context<'_>) -> Div {
                         .h(px(168.)),
                 )
         })
-        .close_policy(TabStripClosePolicy::Always)
         .middle_click_close(true)
         .reorderable(true)
         .min_tab_width(px(118.))
@@ -90,11 +135,7 @@ pub fn titlebar(app: App, cx: &mut Context<'_>) -> Div {
             s.track_gap = px(1.);
             s.track_padding_x = px(0.);
             s.root_padding_x = px(0.);
-            s.tab_padding_x = px(12.);
-            s.tab_gap = px(8.);
             s.tab_radius = px(8.);
-            s.label_font_size = px(12.);
-            s.label_font_weight = 400;
             s.tab_rest.bg = rgba(0).into();
             s.tab_rest.fg = c.muted;
             s.tab_selected.bg = c.hover.into();
@@ -103,11 +144,6 @@ pub fn titlebar(app: App, cx: &mut Context<'_>) -> Div {
             s.tab_hover.fg = c.muted;
             s.add_size = px(28.);
             s.add_radius = px(6.);
-            s.close_size = px(20.);
-            s.close_rest.fg = c.muted;
-            s.close_rest.bg = rgba(0).into();
-            s.close_hover.fg = c.text;
-            s.close_hover.bg = c.hover.into();
             s.add_rest.fg = c.text;
             s.add_rest.bg = rgba(0).into();
             s.add_hover.fg = c.text;

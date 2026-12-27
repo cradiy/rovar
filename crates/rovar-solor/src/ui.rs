@@ -2,7 +2,7 @@ mod icons;
 mod menu;
 use crate::app::App;
 pub use icons::Icons;
-pub use menu::{Menu, menu_button};
+pub use menu::{Menu, context_menu, menu_button};
 use rovar_i18n::{Language, t};
 use solor::{
     Context, Div, Rgba, Signal, Styled, Svg, component, div, px, rgb, rgba, style::BoxShadow, svg,
@@ -26,6 +26,9 @@ pub struct Palette {
     pub on_accent: Rgba,
     pub hover: Rgba,
     pub grid: Rgba,
+    pub danger: Rgba,
+    pub danger_surface: Rgba,
+    pub overlay: Rgba,
 }
 
 impl Palette {
@@ -46,6 +49,9 @@ impl Palette {
             on_accent: color(0x171321, 0xffffff),
             hover: color(0x30333d, 0xe1e3ec),
             grid: color(0x2b2e36, 0xc3c6d0),
+            danger: color(0xff877b, 0xbb302d),
+            danger_surface: color(0x823f49, 0xf6dcdc),
+            overlay: rgba(if dark { 0x00000066 } else { 0x15182840 }),
         }
     }
 }

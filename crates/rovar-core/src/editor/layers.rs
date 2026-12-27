@@ -125,6 +125,9 @@ impl<A: Clone + PartialEq, T> Editor<A, T> {
     }
 
     fn replace_selection(&mut self, ids: BTreeSet<usize>) {
+        if self.duplicate.as_ref().is_some_and(|d| d.ids != ids) {
+            self.duplicate = None;
+        }
         self.selected = None;
         self.selected_text = None;
         self.selected_shape = None;
@@ -163,23 +166,43 @@ impl<A, T> Editor<A, T> {
         }
     }
     pub fn toggle_layer(&mut self, id: usize, visibility: bool) -> bool {
-        if !self.can_toggle_layer(id, visibility) {
-            return false;
-        }
-
-        let Some(layer) = self.layer_state_mut(id) else {
+        let Some((layer, _)) = self.layer_info(id) else {
             return false;
         };
-        let before = *layer;
-        if visibility {
-            layer.hidden = !layer.hidden;
-        } else {
-            layer.locked = !layer.locked;
-        }
-        self.history
-            .borrow_mut()
-            .record(vec![Change::Layer { id, value: before }], None);
+        self.set_layer_flags(
+            &[id],
+            visibility,
+            if visibility {
+                !layer.hidden
+            } else {
+                !layer.locked
+            },
+        )
+    }
 
+    pub fn set_layer_flags(&mut self, ids: &[usize], visibility: bool, value: bool) -> bool {
+        if !ids.iter().all(|&id| self.can_toggle_layer(id, visibility)) {
+            return false;
+        }
+        let mut changes = Vec::new();
+        for &id in ids {
+            let Some(layer) = self.layer_state_mut(id) else {
+                continue;
+            };
+            let before = *layer;
+            if visibility {
+                layer.hidden = value;
+            } else {
+                layer.locked = value;
+            }
+            if before != *layer {
+                changes.push(Change::Layer { id, value: before });
+            }
+        }
+        if changes.is_empty() {
+            return false;
+        }
+        self.history.borrow_mut().record(changes, None);
         true
     }
 }

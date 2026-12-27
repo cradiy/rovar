@@ -57,6 +57,32 @@ pub async fn replace(path: PathBuf, bytes: &[u8]) -> Result<()> {
     out.close().await
 }
 
+pub async fn delete_file(path: &Path) -> Result<()> {
+    match FileHandle::from_path(path).delete().await {
+        Err(error)
+            if error
+                .downcast_ref::<std::io::Error>()
+                .is_some_and(|e| e.kind() == std::io::ErrorKind::NotFound) =>
+        {
+            Ok(())
+        }
+        result => result,
+    }
+}
+
+pub async fn set_recent(directory: &Path, path: &Path, visible: bool) -> Result<()> {
+    let id = path.file_stem().context("Missing document ID")?;
+    let marker = directory.join("removed-recents").join(id);
+    if visible {
+        delete_file(&marker).await
+    } else {
+        location(directory.into())
+            .create_dir("removed-recents")
+            .await?;
+        replace(marker, &[]).await
+    }
+}
+
 async fn locales(parent: &Path, config: &serde_json::Value) -> Vec<(PathBuf, String)> {
     let mut files = Vec::new();
     let directories = config["language_directories"]

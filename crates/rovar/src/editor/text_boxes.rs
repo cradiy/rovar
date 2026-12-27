@@ -141,6 +141,7 @@ impl Workspace {
             .editor
             .update(cx, |editor, _| editor.set_editing(true));
     }
+    #[cfg(test)]
     pub(super) fn make_text(
         &self,
         id: usize,

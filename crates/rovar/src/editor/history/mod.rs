@@ -1,7 +1,8 @@
 mod replay;
 use super::*;
-use crate::scene::history::{Change, SavedText};
+use crate::scene::history::Change;
 use gpui::EntityInputHandler;
+pub(super) use replay::Host as TextHost;
 
 impl Workspace {
     pub(super) fn seal_text_edits(&mut self, cx: &mut Context<Self>) {
@@ -14,7 +15,8 @@ impl Workspace {
         self.history.borrow_mut().break_group();
     }
 
-    pub(super) fn saved_text(&self, index: usize, cx: &gpui::App) -> SavedText {
+    #[cfg(test)]
+    fn saved_text(&self, index: usize, cx: &gpui::App) -> rovar_core::history::SavedText {
         let text = &self.texts[index];
         text.saved(text.editor.read(cx).snapshot())
     }

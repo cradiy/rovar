@@ -1,13 +1,12 @@
-use super::{choose, zoom};
+use super::{Edit, choose, commands::context_target, zoom};
 use anyhow::Result;
 use rovar_core::{
     drawing::{BezierDraft, Draft},
-    editor::GroupKind,
     geometry::{Point, Rect, around, center, point, snap_line},
     history::Change,
     selection::{
         Marquee, drag_rect,
-        resize::{Drag, Handle},
+        resize::{Drag, Handle, Item},
     },
     shape::{Shape, ShapeKind},
     text::TextBuffer,
@@ -15,10 +14,11 @@ use rovar_core::{
 };
 use rovar_i18n::{message, t};
 use solor::{
-    Div, Instant, Styled,
+    Context, Div, Instant, Styled,
     keyboard::{Key, KeyDownContext, KeyEvent, Shortcut},
     layout::{Origin, Size},
     pointer::{Modifiers, PointerButton, PointerEvent, PointerId},
+    style::Cursor,
 };
 use std::{cell::Cell, time::Duration};
 use uuid::Uuid;
@@ -36,6 +36,8 @@ pub struct Gesture {
     pub text: Option<usize>,
     pub drag: Option<Motion>,
     pub space: bool,
+    pub(super) inactive_layer: Option<usize>,
+    pub(super) context_origin: Point,
     last: Option<(Instant, usize, Point)>,
 }
 
@@ -58,12 +60,18 @@ pub enum Action {
         handle: Handle,
         before: Vec<Change<Asset>>,
     },
+    ResizeSelection {
+        items: Vec<Item>,
+        original: Rect,
+        handle: Handle,
+        before: Vec<Change<Asset>>,
+    },
     Draw(Box<Draft<Asset>>),
     Box(DrawTool, Rect),
     Pen,
 }
 
-fn split(studio: &mut Studio) -> Option<(&mut Canvas, &mut Gesture)> {
+pub(super) fn split(studio: &mut Studio) -> Option<(&mut Canvas, &mut Gesture)> {
     let index = studio.active?;
     Some((
         studio.tabs.get_mut(index)?.editor_mut()?,
@@ -91,7 +99,7 @@ pub fn shape_label(kind: ShapeKind) -> &'static str {
     })
 }
 
-fn shape(editor: &Canvas, kind: ShapeKind, start: Point) -> Shape<Asset> {
+pub(super) fn shape(editor: &Canvas, kind: ShapeKind, start: Point) -> Shape<Asset> {
     let name = message(
         "object-name",
         &[
@@ -112,6 +120,59 @@ pub fn handles(rect: Rect, angle: f32) -> impl Iterator<Item = (Handle, Point)> 
     })
 }
 
+#[derive(Clone, Copy, PartialEq)]
+pub struct ResizeFrame {
+    pub rect: Rect,
+    pub angle: f32,
+}
+
+impl ResizeFrame {
+    pub fn new(e: &Canvas) -> Option<Self> {
+        if e.tools.hand || e.tools.drawing.is_some() {
+            return None;
+        }
+        if !e.multi_selection.is_empty() {
+            return Some(Self {
+                rect: e.selection_resize_bounds()?,
+                angle: 0.,
+            });
+        }
+        let id = e.selected_text.or(e.selected_shape).or(e.selected)?;
+        Some(Self {
+            rect: e.world_rect(id)?,
+            angle: e.object_rotation(id),
+        })
+    }
+
+    fn hit(self, point: Point, zoom: f32) -> Option<Handle> {
+        let r = self.rect;
+        let p = around(point, center(r), -self.angle);
+        let tolerance = 6. / zoom;
+        let axis = |v: f32, size: f32| {
+            if v < -tolerance || v > size + tolerance {
+                None
+            } else if size > 0. && v.min(size - v) <= tolerance.min(size / 3.) {
+                Some(if v < size * 0.5 { -1 } else { 1 })
+            } else {
+                Some(0)
+            }
+        };
+        let x = axis(p.x - r.x, r.width)?;
+        let y = axis(p.y - r.y, r.height)?;
+        (x != 0 || y != 0).then_some(Handle(x, y))
+    }
+
+    fn cursor(self, handle: Handle) -> Cursor {
+        let angle = (handle.1 as f32).atan2(handle.0 as f32).to_degrees() + self.angle;
+        match ((angle / 45.).round() as i32).rem_euclid(4) {
+            0 => Cursor::EwResize,
+            1 => Cursor::NwseResize,
+            2 => Cursor::NsResize,
+            _ => Cursor::NeswResize,
+        }
+    }
+}
+
 pub fn select(editor: &mut Canvas, id: usize, add: bool) {
     if add {
         let mut selected = editor.selection_ids();
@@ -128,7 +189,7 @@ pub fn select(editor: &mut Canvas, id: usize, add: bool) {
     editor.reveal_selected_layer();
 }
 
-fn commit_shape(editor: &mut Canvas, shape: Shape<Asset>) {
+pub(super) fn commit_shape(editor: &mut Canvas, shape: Shape<Asset>) {
     let id = editor.add_shape(shape);
     select(editor, id, false);
     editor.tools.choose(Tool::Move);
@@ -207,15 +268,22 @@ impl Gesture {
         mods: Modifiers,
     ) -> Option<Action> {
         let selected = editor.selection_ids();
-        if selected.len() == 1
-            && let Some(&id) = selected.first()
-            && let Some((parent, original)) = editor.object_rect(id)
-            && let Some(rect) = editor.world_rect(id)
-            && let Some((handle, _)) = handles(rect, editor.object_rotation(id)).find(|(_, pt)| {
-                let delta = (*pt - p) * editor.view.zoom;
-                delta.x.abs() <= 5. && delta.y.abs() <= 5.
-            })
+        if let Some(frame) = ResizeFrame::new(editor)
+            && let Some(handle) = frame.hit(p, editor.view.zoom)
         {
+            if !editor.multi_selection.is_empty() {
+                let items = editor.selection_resize_items();
+                if !items.is_empty() {
+                    return Some(Action::ResizeSelection {
+                        items,
+                        original: frame.rect,
+                        handle,
+                        before: editor.geometry_changes(editor.descendants(&selected)),
+                    });
+                }
+            }
+            let &id = selected.first()?;
+            let (parent, original) = editor.object_rect(id)?;
             return Some(Action::Resize {
                 id,
                 parent,
@@ -224,29 +292,7 @@ impl Gesture {
                 before: editor.before_geometry(),
             });
         }
-        let title = editor
-            .boards
-            .iter()
-            .rev()
-            .find(|board| {
-                let at = editor.view.project(board.rect.origin());
-                screen.y >= at.y - 24.
-                    && screen.y < at.y
-                    && screen.x >= at.x
-                    && screen.x
-                        <= at.x
-                            + (board.rect.width * editor.view.zoom)
-                                .min(board.name.chars().count() as f32 * 8. + 8.)
-                    && editor.layer_editable(board.id)
-            })
-            .map(|board| board.id);
-        let hit = title.or_else(|| {
-            editor
-                .layers_at(p)
-                .into_iter()
-                .find(|&id| editor.layer_editable(id))
-        });
-        if let Some(id) = hit {
+        if let Some(id) = Self::hit_layer(editor, p, screen) {
             let now = Instant::now();
             let double = self.last.is_some_and(|(time, last, point)| {
                 let d = screen - point;
@@ -280,6 +326,31 @@ impl Gesture {
             }
             Some(Action::Marquee(Marquee::new(p, selected, mods.shift)))
         }
+    }
+
+    fn hit_layer(editor: &Canvas, p: Point, screen: Point) -> Option<usize> {
+        let title = editor
+            .boards
+            .iter()
+            .rev()
+            .find(|board| {
+                let at = editor.view.project(board.rect.origin());
+                screen.y >= at.y - 24.
+                    && screen.y < at.y
+                    && screen.x >= at.x
+                    && screen.x
+                        <= at.x
+                            + (board.rect.width * editor.view.zoom)
+                                .min(board.name.chars().count() as f32 * 8. + 8.)
+                    && editor.layer_editable(board.id)
+            })
+            .map(|board| board.id);
+        title.or_else(|| {
+            editor
+                .layers_at(p)
+                .into_iter()
+                .find(|&id| editor.layer_editable(id))
+        })
     }
 
     fn motion(&mut self, editor: &mut Canvas, event: &PointerEvent) {
@@ -336,6 +407,19 @@ impl Gesture {
                 let (rect, _) = resize.apply(d, z, |p, _, _| p);
                 editor.set_object_rect(*id, *parent, rect);
             }
+            Action::ResizeSelection {
+                items,
+                original,
+                handle,
+                before,
+            } => {
+                editor.restore_batch(before, TextBuffer::restore);
+                let proportional = shift || items.iter().any(|item| item.proportional);
+                let drag = Drag::selection(*original, *handle, proportional, items);
+                let (rect, _) = drag.apply(d, z, |p, _, _| p);
+                let scale = point(rect.width / original.width, rect.height / original.height);
+                editor.transform_selection_items(items, *original, rect, scale);
+            }
             Action::Marquee(m) => {
                 let boards = editor
                     .boards
@@ -389,12 +473,9 @@ impl Gesture {
             match motion.action {
                 Action::Pan(pan) => editor.view.pan = pan,
                 Action::Move(before) => editor.move_selection(&before, Point::default()),
-                Action::Resize {
-                    id,
-                    parent,
-                    original,
-                    ..
-                } => editor.set_object_rect(id, parent, original),
+                Action::Resize { before, .. } | Action::ResizeSelection { before, .. } => {
+                    editor.restore_batch(&before, TextBuffer::restore);
+                }
                 Action::Marquee(m) => {
                     editor.select_layers(m.initial);
                 }
@@ -425,6 +506,17 @@ impl Gesture {
         };
         match motion.action {
             Action::Move(before) if motion.moved => editor.finish_selection_move(before),
+            Action::ResizeSelection { items, before, .. }
+                if motion.moved && editor.batch_changed(&before, TextBuffer::snapshot) =>
+            {
+                for item in items {
+                    if let Some((_, after)) = editor.object_rect(item.id) {
+                        editor.fix_layout_size(item.id, item.local, after);
+                    }
+                }
+                editor.duplicate = None;
+                editor.history.borrow_mut().record(before, None);
+            }
             Action::Resize {
                 before,
                 id,
@@ -434,18 +526,27 @@ impl Gesture {
                 .object_rect(id)
                 .is_some_and(|(_, rect)| rect != original) =>
             {
+                editor.duplicate = None;
                 editor.history.borrow_mut().record(before, None)
             }
             Action::Draw(draft) if draft.large_enough(editor.view.zoom) => {
                 commit_shape(editor, draft.shape)
             }
-            Action::Box(DrawTool::Board, rect) if rect.width >= 1. && rect.height >= 1. => {
+            Action::Box(tool, rect) => self.insert_box(editor, tool, rect),
+            _ => {}
+        }
+        editor.reveal_selected_layer();
+    }
+
+    pub(super) fn insert_box(&mut self, editor: &mut Canvas, tool: DrawTool, mut rect: Rect) {
+        match tool {
+            DrawTool::Board if rect.width >= 1. && rect.height >= 1. => {
                 let name = message("frame-name", &[("id", editor.next_id.to_string())]);
                 let id = editor.add_artboard(rect, name);
                 select(editor, id, false);
                 editor.tools.choose(Tool::Move);
             }
-            Action::Box(DrawTool::Text, mut rect) => {
+            DrawTool::Text => {
                 if rect.width < 4. {
                     rect.width = 200.;
                 }
@@ -459,28 +560,57 @@ impl Gesture {
             }
             _ => {}
         }
-        editor.reveal_selected_layer();
     }
 }
 
-pub fn bind(app: App, canvas: Div) -> Div {
+pub fn bind(app: App, cx: &mut Context<'_>, canvas: Div) -> Div {
     let s = app.state;
-    canvas
-        .cursor(s.map(|studio| {
-            use solor::style::Cursor;
-            if studio.gesture.space || studio.editor().is_some_and(|e| e.tools.hand) {
-                if studio.gesture.drag.is_some() {
-                    Cursor::Grabbing
+    let hover = cx.signal(Cursor::Default);
+    let cursor = cx
+        .derived(move |r| {
+            let studio = r.read(s)?;
+            Ok(
+                if studio.gesture.space || studio.editor().is_some_and(|e| e.tools.hand) {
+                    if studio.gesture.drag.is_some() {
+                        Cursor::Grabbing
+                    } else {
+                        Cursor::Grab
+                    }
+                } else if studio.editor().is_some_and(|e| e.tools.drawing.is_some()) {
+                    Cursor::Crosshair
                 } else {
-                    Cursor::Grab
-                }
-            } else if studio.editor().is_some_and(|e| e.tools.drawing.is_some()) {
-                Cursor::Crosshair
-            } else {
-                Cursor::Default
+                    *r.read(hover)?
+                },
+            )
+        })
+        .expect("canvas cursor");
+    canvas
+        .cursor(cursor)
+        .on_hover(move |over, cx| {
+            if !over {
+                cx.set(hover, Cursor::Default)?;
             }
-        }))
+            Ok(())
+        })
         .on_pointer_down(move |event, cx| {
+            if event.button == Some(PointerButton::Secondary) && cx.read(s)?.gesture.idle() {
+                cx.focus(app.focus)?;
+                let screen = pos(event.content_position());
+                return cx.update_in_place(s, |studio| {
+                    let Some(e) = studio.editor() else { return };
+                    let origin = e.view.unproject(screen);
+                    let target = Gesture::hit_layer(e, origin, screen).map(|id| {
+                        if event.sample.modifiers.secondary() || e.is_selected(id) {
+                            id
+                        } else {
+                            e.group_target(id)
+                        }
+                    });
+                    studio.gesture.context_origin = origin;
+                    studio.gesture.last = None;
+                    context_target(studio, target);
+                });
+            }
             if event.is_primary_action() || event.button == Some(PointerButton::Middle) {
                 cx.focus(app.focus)?;
                 cx.capture_pointer();
@@ -499,6 +629,15 @@ pub fn bind(app: App, canvas: Div) -> Div {
                         g.motion(e, event);
                     }
                 })?;
+            } else if let Some(e) = cx.read(s)?.editor() {
+                let p = e.view.unproject(pos(event.content_position()));
+                let next = cx
+                    .read(app.resize)?
+                    .and_then(|frame| frame.hit(p, e.view.zoom).map(|handle| frame.cursor(handle)))
+                    .unwrap_or(Cursor::Default);
+                if *cx.read(hover)? != next {
+                    cx.set(hover, next)?;
+                }
             }
             Ok(())
         })
@@ -536,24 +675,21 @@ pub fn key(app: App, event: &KeyEvent, cx: &mut KeyDownContext<'_>) -> Result<()
     let mods = event.modifiers;
     if mods.secondary() {
         match *Shortcut::from(event.key.clone()).key() {
+            Key::C => Edit::Copy.run(app, cx)?,
+            Key::X => Edit::Cut.run(app, cx)?,
+            Key::V if mods.shift => Edit::PasteInPlace.run(app, cx)?,
+            Key::V => Edit::Paste.run(app, cx)?,
+            Key::D => Edit::Duplicate.run(app, cx)?,
+            Key::BracketLeft | Key::Character('{') if mods.shift => Edit::Back.run(app, cx)?,
+            Key::BracketRight | Key::Character('}') if mods.shift => Edit::Front.run(app, cx)?,
+            Key::BracketLeft => Edit::Lower.run(app, cx)?,
+            Key::BracketRight => Edit::Raise.run(app, cx)?,
             Key::A => app.edit(cx, |e| {
-                e.select_layers(
-                    e.layer_ids()
-                        .into_iter()
-                        .filter(|&id| e.layer_parent(id).is_none())
-                        .collect(),
-                );
+                e.select_layers(e.layer_ids().into_iter().collect());
+                e.reveal_selected_layer();
             })?,
-            Key::G => app.edit(cx, |e| {
-                if mods.shift {
-                    e.ungroup_selection();
-                } else {
-                    e.group_selection(
-                        message("group-name", &[("id", e.next_id.to_string())]),
-                        GroupKind::Group,
-                    );
-                }
-            })?,
+            Key::G if mods.shift => Edit::Ungroup.run(app, cx)?,
+            Key::G => Edit::Group.run(app, cx)?,
             Key::Digit0 => zoom(app, cx, 1.)?,
             Key::Equal | Key::Minus => {
                 let scale = if event.key == Key::Equal { 1.25 } else { 0.8 };
@@ -564,6 +700,9 @@ pub fn key(app: App, event: &KeyEvent, cx: &mut KeyDownContext<'_>) -> Result<()
         }
     } else {
         match event.key {
+            Key::F2 => Edit::Rename.run(app, cx)?,
+            Key::Character('H' | 'h') if mods.shift => Edit::FlipHorizontal.run(app, cx)?,
+            Key::Character('V' | 'v') if mods.shift => Edit::FlipVertical.run(app, cx)?,
             Key::Escape => cx.update_in_place(app.state, |s| {
                 if let Some((e, g)) = split(s) {
                     g.cancel(e);
@@ -571,9 +710,7 @@ pub fn key(app: App, event: &KeyEvent, cx: &mut KeyDownContext<'_>) -> Result<()
             })?,
             Key::Space => cx.update_in_place(app.state, |s| s.gesture.space = true)?,
             Key::Digit1 if mods.shift => zoom(app, cx, 0.)?,
-            Key::Delete | Key::Backspace => app.edit(cx, |e| {
-                e.delete_selection(TextBuffer::snapshot);
-            })?,
+            Key::Delete | Key::Backspace => Edit::Delete.run(app, cx)?,
             Key::Enter => cx.update_in_place(app.state, |s| {
                 if let Some((e, g)) = split(s) {
                     if g.pen.is_some() {

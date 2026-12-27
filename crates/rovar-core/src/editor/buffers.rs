@@ -54,6 +54,7 @@ impl<A: Clone + PartialEq> Editor<A> {
             buffer
         });
         self.select_layers(selection);
+        self.reveal_selected_layer();
     }
 
     pub fn seal_text_edits(&mut self) {
@@ -66,6 +67,17 @@ impl<A: Clone + PartialEq> Editor<A> {
 }
 
 impl<A: Clone + PartialEq + ImageAsset> Editor<A> {
+    pub fn paste_fragment(&mut self, fragment: LayerFragment<A>, paste: Paste) -> bool {
+        self.seal_text_edits();
+        let before = fragment.checkpoint(&self.pages, || self.page_state(self.capture_page(|t| t)));
+        let Some(selection) = self.insert_fragment(fragment, paste, before, &mut Buffers) else {
+            return false;
+        };
+        self.select_layers(selection);
+        self.reveal_selected_layer();
+        true
+    }
+
     pub fn resolved_page(&self, measure: impl FnMut(&Text, f32) -> [f32; 2]) -> Result<Page<A>> {
         let mut page = self.capture_page(|text| text);
         resolve_page(&mut page, measure)?;
@@ -94,12 +106,95 @@ impl<A: Clone + PartialEq + ImageAsset> Editor<A> {
         measure: impl FnMut(&Text, f32) -> [f32; 2],
     ) -> Result<bool> {
         self.park_page(measure)?;
-        let Some(before) = self.pages.insert_after(after, page) else {
+        Ok(self.insert_parked_page(after, page))
+    }
+
+    pub fn duplicate_page(
+        &mut self,
+        id: &str,
+        name: String,
+        measure: impl FnMut(&Text, f32) -> [f32; 2],
+    ) -> Result<bool> {
+        let Some(index) = self.pages.index(id) else {
             return Ok(false);
+        };
+        self.park_page(measure)?;
+        let page = self.pages.entries[index].page.duplicate(name);
+        Ok(self.insert_parked_page(id, page))
+    }
+
+    fn insert_parked_page(&mut self, after: &str, page: Page<A>) -> bool {
+        let Some(before) = self.pages.insert_after(after, page) else {
+            return false;
         };
         self.restore_buffers(&self.pages.active.clone());
         self.record_page_edit(before);
-        Ok(true)
+        true
+    }
+
+    pub fn rename_page(&mut self, id: &str, name: &str) -> bool {
+        let Some(index) = self.pages.index(id) else {
+            return false;
+        };
+        let name = name.trim();
+        if name.is_empty()
+            || name.chars().count() > 200
+            || self.pages.entries[index].page.name == name
+        {
+            return false;
+        }
+        self.seal_text_edits();
+        let before = self
+            .pages
+            .checkpoint(&[id.into()], || self.page_state(self.capture_page(|t| t)));
+        self.pages.entries[index].page.name = name.into();
+        self.record_page_edit(before);
+        true
+    }
+
+    pub fn move_selection_to_page(
+        &mut self,
+        id: &str,
+        measure: impl FnMut(&Text, f32) -> [f32; 2],
+    ) -> Result<bool> {
+        let selection = self.selection_ids();
+        if self.pages.active == id
+            || self.pages.index(id).is_none()
+            || selection.is_empty()
+            || selection.iter().any(|&id| !self.layer_editable(id))
+        {
+            return Ok(false);
+        }
+        self.seal_text_edits();
+        let mut before = self
+            .pages
+            .checkpoint(&[self.pages.active.clone(), id.into()], || {
+                self.page_state(self.capture_page(|t| t))
+            });
+        let fragment = self.selection_fragment(TextBuffer::snapshot);
+        let moved = {
+            let _pause = self.history.borrow().pause_recording();
+            self.delete_selection(TextBuffer::snapshot);
+            self.switch_page(id, measure).map(|switched| {
+                switched
+                    && self.paste_fragment(
+                        fragment,
+                        Paste {
+                            offset: Default::default(),
+                            in_place: true,
+                            same_document: true,
+                            copy_name: None,
+                        },
+                    )
+            })
+        };
+        if matches!(moved, Ok(true)) {
+            self.record_page_edit(before);
+        } else {
+            self.pages.replay(&mut before);
+            self.restore_buffers(&self.pages.active.clone());
+        }
+        moved
     }
 
     pub fn remove_page(
@@ -170,6 +265,7 @@ impl<A: Clone + PartialEq + ImageAsset> Editor<A> {
             }
             let replay = self.replay_changes(changes, redo, &mut Buffers);
             self.restore_replay_selection(replay);
+            self.reveal_selected_layer();
         }
         Ok(true)
     }

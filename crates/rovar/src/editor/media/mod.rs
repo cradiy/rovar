@@ -377,15 +377,10 @@ impl Workspace {
         self.tools.drawing = None;
         let size = self.bounds.get().size.map(f32::from);
         let (left, right) = self.canvas_insets();
-        // Start at a compact component size, regardless of the window size or zoom.
-        // A smaller viewport can reduce it further; small sources are never enlarged.
-        let scale =
-            (0.8 * (size.width - left - right).max(1.) / self.view.zoom / asset.width as f32)
-                .min(0.8 * (size.height - 160.).max(1.) / self.view.zoom / asset.height as f32)
-                .min(320. / self.view.zoom / asset.width.max(asset.height) as f32)
-                .min(1.);
-        let width = asset.width as f32 * scale;
-        let height = asset.height as f32 * scale;
+        let [width, height] = asset.placement_size(
+            [size.width - left - right, size.height - 160.],
+            self.view.zoom,
+        );
         let center = self
             .view
             .world(point((left + size.width - right) / 2., size.height / 2.));

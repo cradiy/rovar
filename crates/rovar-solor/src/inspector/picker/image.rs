@@ -12,7 +12,6 @@ use rovar_core::{
 };
 use rovar_i18n::t;
 use solor::{Context, Div, PaintContext, Signal, Styled, checkerboard, div, px, text};
-use solor_platform::{FilePickerOptions, pick_file};
 
 pub(in crate::inspector) fn preview(
     app: App,
@@ -37,26 +36,13 @@ pub(in crate::inspector) fn preview(
     Ok(())
 }
 
-async fn choose() -> Result<Option<Asset>> {
-    let options = FilePickerOptions::default()
-        .title(t("image-background-choose"))
-        .filter(
-            t("shape-image"),
-            ["png", "jpeg", "jpg", "webp", "gif", "bmp", "svg"],
-        );
-    match pick_file(options).await? {
-        Some(file) => media::import_image(file).await.map(Some),
-        None => Ok(None),
-    }
-}
-
 fn import(app: App, field: Field, loading: Signal<bool>, cx: &mut Context<'_>) -> Result<()> {
     let Some(owner) = cx.read(app.state)?.editor().and_then(Field::owner) else {
         return Ok(());
     };
     cx.set(loading, true)?;
     cx.spawn(move |cx| async move {
-        let result = choose().await;
+        let result = media::choose_image(t("image-background-choose")).await;
         cx.set(loading, false)?;
         match result {
             Ok(Some(asset)) => cx.update_in_place(app.state, move |s| {

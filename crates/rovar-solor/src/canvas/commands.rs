@@ -1,0 +1,353 @@
+use super::{clipboard, select};
+use crate::{
+    app::{App, Studio},
+    inspector, layers, ui,
+};
+use anyhow::Result;
+use rovar_core::{
+    arrangement::LayoutAction, boolean::Operation, editor::GroupKind, text::TextBuffer,
+};
+use rovar_i18n::{message, t};
+use solor::{
+    Context, Element, IntoElement, SharedString, Signal, Styled, element,
+    keyboard::{
+        Key,
+        Modifier::{Secondary, Shift},
+    },
+    layout::{
+        self, LayoutContext, LayoutNode, LayoutOutput, MeasureContext, Metrics, Origin, Query, Size,
+    },
+    px,
+};
+use solor_widgets::MenuItem;
+
+#[derive(Clone, Copy)]
+pub enum Edit {
+    Undo,
+    Redo,
+    Cut,
+    Copy,
+    Paste,
+    PasteInPlace,
+    Duplicate,
+    Rename,
+    Boolean(Operation),
+    Mask,
+    Group,
+    Ungroup,
+    Front,
+    Raise,
+    Lower,
+    Back,
+    Align(LayoutAction),
+    FlipHorizontal,
+    FlipVertical,
+    Delete,
+}
+
+impl Edit {
+    pub fn enabled(self, studio: &Studio) -> bool {
+        let Some(e) = studio.editor() else {
+            return false;
+        };
+        match self {
+            Self::Undo => e.history.borrow().can_undo(),
+            Self::Redo => e.history.borrow().can_redo(),
+            Self::Paste | Self::PasteInPlace => studio.clipboard.is_some(),
+            Self::Rename => e.selection_ids().len() == 1,
+            Self::Boolean(_) => e.can_boolean(),
+            Self::Mask => e.selected_mask().is_some() || e.can_mask(),
+            Self::Front | Self::Raise | Self::Lower | Self::Back => {
+                e.common_parent(&e.selection_ids()).is_some()
+            }
+            Self::Group => e.can_group(),
+            Self::Ungroup => e
+                .selection_ids()
+                .iter()
+                .any(|id| e.hierarchy.groups.contains_key(id)),
+            Self::Align(action) => inspector::arrangement(e).supports(action),
+            Self::FlipHorizontal | Self::FlipVertical => e.can_flip(),
+            _ => !e.selection_ids().is_empty(),
+        }
+    }
+
+    pub fn run(self, app: App, cx: &mut Context<'_>) -> Result<()> {
+        if !self.enabled(cx.read(app.state)?) {
+            return Ok(());
+        }
+        match self {
+            Self::Undo | Self::Redo => app.history(cx, matches!(self, Self::Redo)),
+            Self::Copy | Self::Cut => clipboard::copy(app, cx, matches!(self, Self::Cut)),
+            Self::Paste | Self::PasteInPlace => {
+                clipboard::paste(app, cx, matches!(self, Self::PasteInPlace))
+            }
+            Self::Duplicate => app.edit(cx, clipboard::duplicate),
+            Self::Rename => cx.focus(app.rename),
+            Self::Boolean(op) => app.edit(cx, |e| {
+                if e.boolean_target().is_some() {
+                    e.set_boolean_operation(op, |op| t(op.key()));
+                } else {
+                    e.group_selection(t(op.key()).into(), GroupKind::Boolean(op));
+                }
+                e.reveal_selected_layer();
+            }),
+            Self::Mask => app.edit(cx, |e| {
+                if e.selected_mask().is_some() {
+                    e.ungroup_selection();
+                } else {
+                    e.group_selection(t("mask-group").into(), GroupKind::Mask);
+                }
+                e.reveal_selected_layer();
+            }),
+            Self::Group => app.edit(cx, |e| {
+                e.group_selection(
+                    message("group-name", &[("id", e.next_id.to_string())]),
+                    GroupKind::Group,
+                );
+                e.reveal_selected_layer();
+            }),
+            Self::Ungroup => app.edit(cx, |e| {
+                e.ungroup_selection();
+                e.reveal_selected_layer();
+            }),
+            Self::Front | Self::Raise | Self::Lower | Self::Back => app.edit(cx, |e| {
+                e.shift_layers(
+                    matches!(self, Self::Front | Self::Raise),
+                    matches!(self, Self::Front | Self::Back),
+                );
+            }),
+            Self::Align(action) => app.edit(cx, |e| inspector::arrange(e, action)),
+            Self::FlipHorizontal | Self::FlipVertical => app.edit(cx, |e| {
+                e.flip_selection(matches!(self, Self::FlipHorizontal));
+            }),
+            Self::Delete => app.edit(cx, |e| {
+                e.delete_selection(TextBuffer::snapshot);
+            }),
+        }
+    }
+}
+
+pub(super) fn context_target(studio: &mut Studio, id: Option<usize>) {
+    let Some(e) = studio.editor_mut() else { return };
+    let inactive = id.filter(|&id| !e.layer_editable(id));
+    match id {
+        Some(id) if inactive.is_none() => {
+            if !e.is_selected(id) {
+                select(e, id, false);
+            }
+        }
+        _ => {
+            e.select_layer(None);
+        }
+    }
+    studio.gesture.inactive_layer = inactive;
+}
+
+fn flags(studio: &Studio, visibility: bool) -> Option<(Vec<usize>, bool)> {
+    let editor = studio.editor()?;
+    let ids: Vec<_> = match studio.gesture.inactive_layer {
+        Some(id) => vec![id],
+        None => editor.selection_ids().into_iter().collect(),
+    };
+    if ids.is_empty()
+        || !ids
+            .iter()
+            .all(|&id| editor.can_toggle_layer(id, visibility))
+    {
+        return None;
+    }
+    let active = ids.iter().all(|&id| {
+        editor.layer_info(id).is_some_and(|(layer, _)| {
+            if visibility {
+                layer.hidden
+            } else {
+                layer.locked
+            }
+        })
+    });
+    Some((ids, active))
+}
+
+fn toggle(app: App, visibility: bool) -> MenuItem {
+    let label = app.state.map(move |s| {
+        let active = flags(s, visibility).is_some_and(|(_, active)| active);
+        SharedString::from(t(match (visibility, active) {
+            (true, true) => "show",
+            (true, false) => "hide",
+            (false, true) => "unlock",
+            (false, false) => "lock",
+        }))
+    });
+    MenuItem::action(label, move |cx| {
+        let Some((ids, active)) = flags(cx.read(app.state)?, visibility) else {
+            return Ok(());
+        };
+        app.edit(cx, |e| {
+            e.set_layer_flags(&ids, visibility, !active);
+            e.select_layers(e.selection_ids());
+        })
+    })
+    .icon(if visibility { "eye-off" } else { "lock" })
+    .disabled(app.state.map(move |s| flags(s, visibility).is_none()))
+}
+
+// ContextMenu's trigger wraps its contents. Both viewports need the entire assigned extent.
+struct MenuViewport;
+
+impl LayoutNode for MenuViewport {
+    fn measure(&mut self, _: &mut MeasureContext<'_, '_>, query: Query) -> layout::Result<Metrics> {
+        Ok(Metrics {
+            size: Size {
+                width: query.resolve(px(0.)),
+                height: px(0.),
+            },
+            baseline: None,
+        })
+    }
+    fn layout(
+        &mut self,
+        cx: &mut LayoutContext<'_, '_>,
+        assigned: Size,
+    ) -> layout::Result<LayoutOutput> {
+        cx.layout_child(0, assigned)?;
+        cx.place_child(0, Origin::default())?;
+        Ok(LayoutOutput {
+            content: assigned,
+            baseline: None,
+        })
+    }
+}
+impl Element for MenuViewport {}
+
+#[derive(Clone, Copy)]
+pub enum MenuTarget {
+    Canvas,
+    Layers(Signal<Option<usize>>),
+}
+
+fn items(app: App, count: usize, source: MenuTarget) -> Vec<MenuItem> {
+    use Edit::*;
+    let item = |id, icon: &'static str, command: Edit| {
+        MenuItem::action(t(id), move |cx| command.run(app, cx))
+            .disabled(app.state.map(move |s| !command.enabled(s)))
+            .icon(icon)
+    };
+    let order = vec![
+        item("bring-front", "arrow-up-from-line", Front)
+            .shortcut(Key::BracketRight.with(Secondary).with(Shift)),
+        item("bring-forward", "arrow-up", Raise).shortcut(Key::BracketRight.with(Secondary)),
+        item("send-backward", "arrow-down", Lower).shortcut(Key::BracketLeft.with(Secondary)),
+        item("send-back", "arrow-down-to-line", Back)
+            .shortcut(Key::BracketLeft.with(Secondary).with(Shift)),
+    ];
+    let layout = LayoutAction::ALL
+        .into_iter()
+        .zip(inspector::ALIGNMENTS)
+        .map(|(action, (label, icon))| item(label, icon, Align(action)))
+        .collect();
+    let flips = vec![
+        item("flip-horizontal", "flip-horizontal-2", FlipHorizontal).shortcut(Key::H.with(Shift)),
+        item("flip-vertical", "flip-vertical-2", FlipVertical).shortcut(Key::V.with(Shift)),
+    ];
+    let operations = Operation::ALL
+        .into_iter()
+        .map(|op| {
+            MenuItem::radio(
+                t(op.key()),
+                app.composition
+                    .map(move |state| state.operation == Some(op)),
+                move |cx| Boolean(op).run(app, cx),
+            )
+        })
+        .collect();
+    let no_selection = |s: &Studio| !Copy.enabled(s);
+    let mut items = Vec::new();
+    if matches!(source, MenuTarget::Canvas) {
+        items.push(super::create::menu(app));
+        items.push(MenuItem::separator());
+    }
+    items.extend([
+        item("undo", "undo-2", Undo).shortcut(Key::Z.with(Secondary)),
+        item("redo", "redo-2", Redo).shortcut(Key::Z.with(Secondary).with(Shift)),
+        MenuItem::separator(),
+        item("cut", "scissors", Cut).shortcut(Key::X.with(Secondary)),
+        item("copy", "copy", Copy).shortcut(Key::C.with(Secondary)),
+        item("paste", "clipboard", Paste).shortcut(Key::V.with(Secondary)),
+        item("paste-in-place", "clipboard-paste", PasteInPlace)
+            .shortcut(Key::V.with(Secondary).with(Shift)),
+        item("duplicate", "copy-plus", Duplicate).shortcut(Key::D.with(Secondary)),
+        item("rename", "pencil", Rename).shortcut(Key::F2),
+        MenuItem::separator(),
+        item("group", "group", Group).shortcut(Key::G.with(Secondary)),
+        item("ungroup", "ungroup", Ungroup).shortcut(Key::G.with(Secondary).with(Shift)),
+        MenuItem::submenu(t("boolean-operations"), operations)
+            .icon("combine")
+            .disabled(app.composition.map(|state| !state.boolean)),
+        MenuItem::action(
+            app.composition.map(|state| {
+                SharedString::from(t(if state.masked {
+                    "mask-release"
+                } else {
+                    "mask-create"
+                }))
+            }),
+            move |cx| Mask.run(app, cx),
+        )
+        .icon("scan")
+        .disabled(
+            app.composition
+                .map(|state| !state.masked && !state.can_mask),
+        ),
+        MenuItem::submenu(t("arrange"), order)
+            .icon("layers")
+            .disabled(app.state.map(|s| !Front.enabled(s))),
+        MenuItem::submenu(t("align-distribute"), layout)
+            .icon("align-start-vertical")
+            .disabled(app.state.map(no_selection)),
+        MenuItem::submenu(t("flip"), flips)
+            .icon("flip-horizontal-2")
+            .disabled(app.state.map(|s| !FlipHorizontal.enabled(s))),
+    ]);
+    if count > 1 {
+        items.push(layers::destinations(app, count));
+    }
+    items.extend([
+        MenuItem::separator(),
+        toggle(app, false),
+        toggle(app, true),
+        item("delete", "trash-2", Delete)
+            .shortcut(Key::Delete)
+            .destructive(true),
+    ]);
+    items
+}
+
+pub fn menu<E: IntoElement + 'static>(
+    app: App,
+    target: impl Fn() -> E + 'static,
+    source: MenuTarget,
+) -> impl IntoElement + Styled {
+    element(MenuViewport).child_match(app.page_count, move |&count| {
+        Some(
+            ui::context_menu(app, target(), items(app, count, source))
+                .max_height(px(756.))
+                .on_open_change(move |open, cx| {
+                    if open {
+                        if let MenuTarget::Layers(hovered) = source {
+                            cx.focus(app.focus)?;
+                            let row = *cx.read(hovered)?;
+                            cx.update_in_place(app.state, |s| {
+                                let id = s.editor().and_then(|e| {
+                                    e.layer_rows(&e.scene_index()).get(row?).map(|row| row.id)
+                                });
+                                context_target(s, id);
+                            })?;
+                        }
+                        clipboard::refresh(app, cx)?;
+                    }
+                    Ok(())
+                })
+                .disabled(app.state.map(|s| !s.gesture.idle())),
+        )
+    })
+}

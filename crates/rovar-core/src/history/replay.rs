@@ -71,6 +71,10 @@ impl<A: Clone + PartialEq, T> Editor<A, T> {
         for change in changes.into_iter().rev() {
             match change {
                 Change::Pages { .. } => unreachable!("page operations are replayed atomically"),
+                Change::Selection(ids) => {
+                    restored_selection = Some(ids.clone());
+                    inverse.push(Change::Selection(ids));
+                }
                 Change::Strokes {
                     mut values,
                     selection,

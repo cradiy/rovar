@@ -63,6 +63,8 @@ pub struct PaintTarget {
 /// No entities are retained, so deleted objects do not retain UI subscriptions.
 #[derive(Clone)]
 pub enum Change<A> {
+    /// Keep a composite selected when an edit affects its operands.
+    Selection(BTreeSet<usize>),
     Strokes {
         values: BTreeMap<usize, (Stroke, Vec<Stroke>)>,
         selection: BTreeSet<usize>,

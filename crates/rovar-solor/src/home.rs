@@ -1,5 +1,5 @@
 use crate::{
-    app::App,
+    app::{App, Studio, records},
     ui::{Menu, Palette, alpha, center, icon, menu_button, row, show},
 };
 use rovar_core::session::{FileSort, PAGE_SIZE, Recent};
@@ -301,6 +301,31 @@ impl Files {
         self.refresh(app, cx, 0)
     }
 
+    pub fn refresh_current(self, app: App, cx: &mut Context<'_>) -> anyhow::Result<()> {
+        self.refresh(app, cx, *cx.read(self.page)?)
+    }
+
+    pub fn refresh_catalog(
+        self,
+        state: Signal<Studio>,
+        cx: &solor::AsyncContext,
+    ) -> anyhow::Result<()> {
+        if cx.read(state, |s| s.active.is_some())? {
+            return Ok(());
+        }
+        let query = cx.read(self.query, |q| q.text().to_owned())?;
+        let all = cx.read(self.all, |v| *v)?;
+        let sort = cx.read(self.sort, |v| *v)?;
+        let page = cx.read(self.page, |v| *v)?;
+        let result = cx.read(state, |s| {
+            s.library.session.files(&query, all, sort, page, |_| true)
+        })?;
+        cx.set(self.total, result.total)?;
+        cx.set(self.page, result.page)?;
+        let n = cx.items(self.cards, |cards| cards.len())?;
+        cx.splice(self.cards, 0..n, result.files)
+    }
+
     fn refresh(self, app: App, cx: &mut Context<'_>, page: usize) -> anyhow::Result<()> {
         let files = cx.read(app.state)?.library.session.files(
             cx.read(self.query)?.text(),
@@ -333,13 +358,19 @@ impl Files {
     }
 }
 
-fn card(app: App, cx: &mut Context<'_>, key: Signal<Recent>, width: Signal<f32>) -> Div {
+fn card(
+    app: App,
+    cx: &mut Context<'_>,
+    key: Signal<Recent>,
+    width: Signal<f32>,
+    all: bool,
+) -> solor_widgets::ContextMenu {
     let c = app.colors;
     let hover = cx.signal(false);
     let file = cx.read(key).expect("mounted file");
     let title = file.title.clone();
     let modified = file.modified;
-    div()
+    let target = div()
         .items_stretch()
         .w(width.map(|w| px(*w)))
         .min_w(px(0.))
@@ -383,7 +414,17 @@ fn card(app: App, cx: &mut Context<'_>, key: Signal<Recent>, width: Signal<f32>)
                         ),
                 ),
         )
-        .on_click(move |cx| app.open_recent(cx.read(key)?.clone(), cx))
+        .on_click(move |cx| app.open_recent(cx.read(key)?.clone(), cx));
+    records::menu(
+        app,
+        target,
+        file.path.clone(),
+        if all {
+            records::Source::All
+        } else {
+            records::Source::Recent
+        },
+    )
 }
 
 fn pagination(app: App, cx: &mut Context<'_>, width: Signal<f32>) -> Div {
@@ -477,9 +518,7 @@ pub fn view(app: App, cx: &mut Context<'_>) -> Div {
         all,
         sort,
     } = app.home;
-    app.home
-        .refresh(app, cx, *cx.read(page).expect("home page"))
-        .expect("recent files");
+    app.home.refresh_current(app, cx).expect("recent files");
     let tab = |show_all: bool, label| {
         row()
             .gap(px(8.))
@@ -627,15 +666,14 @@ pub fn view(app: App, cx: &mut Context<'_>) -> Div {
                             .text_color(c.muted),
                         ),
                 )
-                .child(
-                    div()
-                        .flex_row()
-                        .flex_wrap()
-                        .gap(px(20.))
-                        .keyed_children(cards, move |card_key| {
-                            component(move |cx| card(app, cx, card_key, card_width))
-                        }),
-                ),
+                .child_match(all, move |&all| {
+                    Some(div().flex_row().flex_wrap().gap(px(20.)).keyed_children(
+                        cards,
+                        move |card_key| {
+                            component(move |cx| card(app, cx, card_key, card_width, all))
+                        },
+                    ))
+                }),
         );
     let files = div()
         .flex_1()

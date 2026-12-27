@@ -1,6 +1,8 @@
 //! Editable state for one open document. A host can attach its native input
 //! handler to each text box or use the shared text buffer directly.
 mod buffers;
+mod clipboard;
+pub use clipboard::{Duplicate, LayerClipboard, LayerFragment, Paste};
 mod edit;
 mod layers;
 mod layout;
@@ -54,6 +56,7 @@ pub struct Editor<A, T = TextBuffer> {
     pub selected_text: Option<usize>,
     pub selected_shape: Option<usize>,
     pub multi_selection: BTreeSet<usize>,
+    pub duplicate: Option<Duplicate>,
     pub selected_node: Option<(usize, usize)>,
     pub vector_edit: Option<usize>,
     pub vector_hover: Option<(usize, usize)>,
@@ -75,6 +78,7 @@ impl<A: Clone, T> Editor<A, T> {
             pages,
             hierarchy: Default::default(),
             multi_selection: Default::default(),
+            duplicate: None,
             boards: Vec::new(),
             layer_tree: Default::default(),
             selected: None,

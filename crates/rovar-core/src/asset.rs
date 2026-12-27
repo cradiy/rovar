@@ -102,6 +102,16 @@ impl<S, C> FileAsset<S, C> {
             .to_string_lossy()
             .into_owned()
     }
+
+    /// Fit new media in the visible canvas without enlarging small sources.
+    pub fn placement_size(&self, available: [f32; 2], zoom: f32) -> [f32; 2] {
+        let scale = (0.8 * available[0].max(1.) / zoom / self.width as f32)
+            .min(0.8 * available[1].max(1.) / zoom / self.height as f32)
+            .min(320. / zoom / self.width.max(self.height) as f32)
+            .min(1.);
+        [self.width as f32 * scale, self.height as f32 * scale]
+    }
+
     pub fn decoded(
         path: PathBuf,
         source: Arc<S>,

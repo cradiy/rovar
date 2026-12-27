@@ -1,3 +1,4 @@
+mod composition;
 mod field;
 mod paint;
 mod paints;
@@ -6,6 +7,7 @@ mod properties;
 mod prototype;
 mod styles;
 pub(crate) mod typography;
+pub use composition::{Composition, boolean_button};
 pub use field::Scrub;
 pub use picker::PaintEditor;
 
@@ -68,6 +70,10 @@ fn title(app: App, cx: &mut Context<'_>) -> Div {
                 canvas::shape_label(shape.kind)
             } else if e.selected_text.is_some() {
                 t("text-box")
+            } else if e.selected_boolean().is_some() {
+                t("boolean-operations")
+            } else if e.selected_mask().is_some() {
+                t("mask-group")
             } else if e.hierarchy.groups.contains_key(&id) {
                 t("group")
             } else {
@@ -111,7 +117,7 @@ fn title(app: App, cx: &mut Context<'_>) -> Div {
         )
 }
 
-fn arrangement(e: &Canvas) -> Arrangement {
+pub(crate) fn arrangement(e: &Canvas) -> Arrangement {
     let ids = rovar_core::selection::roots(
         e.selection_ids(),
         |id| e.layer_editable(id),
@@ -129,7 +135,7 @@ fn arrangement(e: &Canvas) -> Arrangement {
     Arrangement::new(items, board)
 }
 
-fn arrange(e: &mut Canvas, action: LayoutAction) {
+pub(crate) fn arrange(e: &mut Canvas, action: LayoutAction) {
     let set = arrangement(e);
     if !set.supports(action) {
         return;
@@ -162,6 +168,17 @@ fn arrange(e: &mut Canvas, action: LayoutAction) {
     }
 }
 
+pub(crate) const ALIGNMENTS: [(&str, &str); 8] = [
+    ("align-left", "align-start-vertical"),
+    ("align-center-x", "align-center-vertical"),
+    ("align-right", "align-end-vertical"),
+    ("align-top", "align-start-horizontal"),
+    ("align-center-y", "align-center-horizontal"),
+    ("align-bottom", "align-end-horizontal"),
+    ("distribute-x", "columns-3"),
+    ("distribute-y", "rows-3"),
+];
+
 fn layout(app: App, cx: &mut Context<'_>) -> Div {
     let c = app.colors;
     let mut align = row().justify_between();
@@ -172,19 +189,7 @@ fn layout(app: App, cx: &mut Context<'_>) -> Div {
             LayoutAction::ALL.map(|a| items.as_ref().is_some_and(|it| it.supports(a)))
         })
         .expect("alignments");
-    for (i, name) in [
-        "align-start-vertical",
-        "align-center-vertical",
-        "align-end-vertical",
-        "align-start-horizontal",
-        "align-center-horizontal",
-        "align-end-horizontal",
-        "columns-3",
-        "rows-3",
-    ]
-    .into_iter()
-    .enumerate()
-    {
+    for (i, (_, name)) in ALIGNMENTS.into_iter().enumerate() {
         align = align.child(
             button(cx, c, name, 14.)
                 .size(px(28.))
@@ -208,7 +213,8 @@ fn layout(app: App, cx: &mut Context<'_>) -> Div {
     let geometry = app
         .state
         .derived(cx, |s| {
-            s.editor().is_some_and(|e| e.multi_selection.is_empty())
+            s.editor()
+                .is_some_and(|e| e.multi_selection.is_empty() || e.selected_boolean().is_some())
         })
         .expect("editable layout");
     section(app).child(heading("layout")).child(align).child(
@@ -219,6 +225,10 @@ fn layout(app: App, cx: &mut Context<'_>) -> Div {
             .child(field::pair(app, X, Y, ["X", "Y"]))
             .child(
                 row()
+                    .display(
+                        app.state
+                            .map(|s| show(!s.editor().is_some_and(Canvas::boolean_result_empty))),
+                    )
                     .gap(px(8.))
                     .child(number(app, Width, "W"))
                     .child(number(app, Height, "H"))
@@ -452,6 +462,7 @@ fn design(app: App, cx: &mut Context<'_>) -> Div {
                     .gap(px(8.))
                     .pb(px(8.))
                     .child(title(app, cx))
+                    .child(composition::controls(app, cx))
                     .child(layout(app, cx))
                     .child(appearance(app, cx))
                     .child(

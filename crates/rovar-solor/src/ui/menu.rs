@@ -3,9 +3,46 @@ use crate::{app::App, canvas};
 use rovar_core::tools::Tool;
 use rovar_i18n::{Language, t};
 use solor::{
-    AnchorHandle, AnchorOptions, Context, Div, Overlay, OverlayAlignment, OverlayPlacement,
-    ParentElement, Styled, component, div, px, rgba, style::Cursor, text,
+    AnchorHandle, AnchorOptions, Context, Div, Edges, IntoElement, Overlay, OverlayAlignment,
+    OverlayPlacement, ParentElement, Styled, component, div, px, rgba, style::Cursor, text,
 };
+use solor_widgets::{ContextMenu, MenuItem};
+
+pub fn context_menu(app: App, target: impl IntoElement, items: Vec<MenuItem>) -> ContextMenu {
+    let c = app.colors;
+    ContextMenu::new(target, items)
+        .style_with(move |s| {
+            s.min_width = px(206.).into();
+            s.bg = c.panel.into();
+            s.padding = Edges::all(px(5.));
+            s.gap = px(2.);
+            s.radius = px(10.);
+            s.border_color = alpha(c.text, 32);
+            s.border_width = px(1.);
+            s.item_min_height = px(32.);
+            s.focus_ring = Default::default();
+        })
+        .item_style_with(move |s, state| {
+            s.min_height = px(32.);
+            s.gap = px(10.);
+            s.radius = px(6.);
+            s.font_size = px(12.);
+            s.font_weight = 400;
+            s.icon_size = px(15.);
+            if state.disabled {
+                return;
+            }
+            s.fg = if state.destructive { c.danger } else { c.text };
+            s.icon_fg = s.fg;
+            s.shortcut_fg = c.muted;
+            s.bg = if state.highlighted || state.hovered {
+                alpha(c.accent, 40)
+            } else {
+                rgba(0)
+            }
+            .into();
+        })
+}
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum Menu {
@@ -15,6 +52,8 @@ pub enum Menu {
     Move,
     Draw,
     Pen,
+    Boolean,
+    BooleanTool,
     Zoom,
     Sort,
     Font,
@@ -29,7 +68,7 @@ pub fn menu_button(app: App, menu: Menu, button: Div) -> Div {
         Menu::Source | Menu::Language | Menu::Sort | Menu::Font => {
             options.alignment(OverlayAlignment::End)
         }
-        Menu::Move | Menu::Draw | Menu::Pen => options
+        Menu::Move | Menu::Draw | Menu::Pen | Menu::BooleanTool => options
             .placement(OverlayPlacement::Above)
             .alignment(OverlayAlignment::Center)
             .gap(px(18.)),
@@ -63,7 +102,7 @@ fn popup(app: App, menu: Menu, cx: &mut Context<'_>) -> Div {
     if menu == Menu::Source {
         return source(app, cx, popup);
     }
-    let mut item = |label: String, selected: bool| {
+    let item = |cx: &mut Context<'_>, label: String, selected: bool| {
         let hover = cx.signal(false);
         row()
             .h(px(32.))
@@ -80,11 +119,26 @@ fn popup(app: App, menu: Menu, cx: &mut Context<'_>) -> Div {
 
     match menu {
         Menu::Application | Menu::Source | Menu::Picker(_) | Menu::Styles(_) => unreachable!(),
+        Menu::Boolean | Menu::BooleanTool => {
+            let selected = cx
+                .read(app.composition)
+                .expect("boolean selection")
+                .operation;
+            popup = popup.w(px(210.));
+            for op in rovar_core::boolean::Operation::ALL {
+                popup = popup.child(item(cx, t(op.key()).into(), selected == Some(op)).on_click(
+                    move |cx| {
+                        cx.set(app.menu, None)?;
+                        canvas::Edit::Boolean(op).run(app, cx)
+                    },
+                ));
+            }
+        }
         Menu::Font => return crate::inspector::typography::font_menu(app, cx, popup),
         Menu::Language => {
             for lang in Language::available() {
                 popup = popup.child(
-                    item(lang.label().into(), lang == rovar_i18n::preference()).on_click(
+                    item(cx, lang.label().into(), lang == rovar_i18n::preference()).on_click(
                         move |cx| {
                             rovar_i18n::set_language(lang);
                             app.preference(cx, "language", lang.id())
@@ -97,18 +151,12 @@ fn popup(app: App, menu: Menu, cx: &mut Context<'_>) -> Div {
             let tools: &[_] = match menu {
                 Menu::Move => &[(Tool::Move, "tool-move"), (Tool::Hand, "tool-hand")],
                 Menu::Pen => &[(Tool::Bezier, "tool-pen"), (Tool::Pencil, "tool-pencil")],
-                _ => &[
-                    (Tool::Rectangle, "shape-rectangle"),
-                    (Tool::Ellipse, "shape-ellipse"),
-                    (Tool::Line, "shape-line"),
-                    (Tool::Arrow, "shape-arrow"),
-                    (Tool::Polygon, "shape-polygon"),
-                    (Tool::Star, "shape-star"),
-                ],
+                _ => canvas::SHAPES,
             };
             for &(tool, key) in tools {
                 popup = popup.child(
-                    item(t(key).into(), false).on_click(move |cx| canvas::choose(app, cx, tool)),
+                    item(cx, t(key).into(), false)
+                        .on_click(move |cx| canvas::choose(app, cx, tool)),
                 );
             }
         }
@@ -120,7 +168,7 @@ fn popup(app: App, menu: Menu, cx: &mut Context<'_>) -> Div {
                     format!("{}%", value * 100.)
                 };
                 popup = popup
-                    .child(item(label, false).on_click(move |cx| canvas::zoom(app, cx, value)));
+                    .child(item(cx, label, false).on_click(move |cx| canvas::zoom(app, cx, value)));
             }
         }
         Menu::Sort => {
@@ -132,7 +180,7 @@ fn popup(app: App, menu: Menu, cx: &mut Context<'_>) -> Div {
                 (ModifiedNewest, "sort-modified-newest"),
                 (ModifiedOldest, "sort-modified-oldest"),
             ] {
-                popup = popup.child(item(t(label).into(), false).on_click(move |cx| {
+                popup = popup.child(item(cx, t(label).into(), false).on_click(move |cx| {
                     cx.set(app.menu, None)?;
                     app.home.sort(app, cx, sort)
                 }));

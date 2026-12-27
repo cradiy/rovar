@@ -82,7 +82,6 @@ impl Workspace {
             rename_input,
             layer_drag: None,
             layer_row_bounds: Default::default(),
-            duplicate: None,
             selection_resize: None,
             marquee: None,
             batch_before: Vec::new(),

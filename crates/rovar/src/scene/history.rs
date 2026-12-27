@@ -1,5 +1,5 @@
 use crate::asset::FileAsset;
-pub(crate) use rovar_core::history::{Group, PaintTarget, SavedText};
+pub(crate) use rovar_core::history::{Group, PaintTarget};
 use std::sync::Arc;
 
 pub(crate) type PageEdit = rovar_core::history::PageEdit<Arc<FileAsset>>;

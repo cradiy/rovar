@@ -1,3 +1,5 @@
+pub mod records;
+
 use std::{
     path::{Path, PathBuf},
     time::Duration,
@@ -12,7 +14,7 @@ use solor::{
     keyboard::{FocusHandle, Key, Shortcut},
     px,
 };
-use solor_platform::{ColorScheme, FilePickerOptions, WindowHandle, pick_file};
+use solor_platform::{ColorScheme, FilePickerOptions, WindowHandle, pick_files};
 use solor_widgets::TabItem;
 
 use crate::{
@@ -30,12 +32,16 @@ pub struct Studio {
     next: usize,
     tx: Sender<Request>,
     pub gesture: canvas::Gesture,
+    pub clipboard: Option<canvas::Clipboard>,
     pub scrub: Option<inspector::Scrub>,
 }
 
 #[derive(Clone, Copy)]
 pub struct App {
     pub state: Signal<Studio>,
+    pub page_count: Signal<usize>,
+    pub composition: Signal<inspector::Composition>,
+    pub resize: Signal<Option<canvas::ResizeFrame>>,
     pub headers: SignalVec<TabItem>,
     pub fonts: SignalVec<String>,
     pub images: Signal<crate::media::Images>,
@@ -49,6 +55,7 @@ pub struct App {
     pub colors: Palette,
     pub home: home::Files,
     pub server_dialog: Signal<bool>,
+    pub records: records::Prompts,
     pages: solor::NavigationStack<Page>,
 }
 
@@ -63,6 +70,11 @@ enum Request {
     Change,
     Save,
     Close(PathBuf),
+    Recent {
+        path: PathBuf,
+        visible: bool,
+    },
+    Delete(PathBuf),
     Export {
         source: PathBuf,
         destination: PathBuf,
@@ -91,6 +103,11 @@ impl Studio {
         self.tab()?.editor()
     }
 
+    pub fn editing_page(&self) -> Option<(PathBuf, String)> {
+        let tab = self.tab()?;
+        Some((tab.file.path.clone(), tab.editor()?.pages.active.clone()))
+    }
+
     pub fn editor_mut(&mut self) -> Option<&mut Canvas> {
         self.tabs.get_mut(self.active?)?.editor_mut()
     }
@@ -114,7 +131,7 @@ impl Studio {
         }
     }
 
-    fn cancel_gesture(&mut self) {
+    pub(crate) fn cancel_gesture(&mut self) {
         self.finish_scrub(false);
         if let Some(editor) = self
             .active
@@ -145,6 +162,12 @@ impl Studio {
     }
 
     fn open_recent(&mut self, file: Recent) -> Option<TabItem> {
+        if self.library.session.removed_recent.contains(&file.path) {
+            self.request(Request::Recent {
+                path: file.path.clone(),
+                visible: true,
+            });
+        }
         if let Some(index) = self.tabs.iter().position(|tab| tab.file.path == file.path) {
             self.activate(Some(index));
             return None;
@@ -247,6 +270,7 @@ impl App {
                 }
                 match result {
                     Ok(mut loaded) => {
+                        loaded.file.title = std::mem::take(&mut tab.file.title);
                         if loaded.file.preview != tab.file.preview {
                             loaded.sync_recent(&mut studio.library.session);
                         }
@@ -275,13 +299,14 @@ impl App {
             let options = FilePickerOptions::default()
                 .title(t("open-document"))
                 .filter("Rovar", ["rovar"]);
-            match pick_file(options).await {
-                Ok(Some(file)) => {
-                    let path = file.path().context("A local .rovar file is required")?;
-                    tx.send(Request::Open(path.into())).await?;
+            match pick_files(options).await {
+                Ok(files) => {
+                    for file in files {
+                        let path = file.path().context("A local .rovar file is required")?;
+                        tx.send(Request::Open(path.into())).await?;
+                    }
                 }
                 Err(error) => cx.set(self.error, format!("{error:#}"))?,
-                _ => {}
             }
             Ok(())
         })
@@ -398,6 +423,7 @@ impl App {
             if let Some(editor) = studio.editor_mut()
                 && editor.replay_history(redo, canvas::measure(&shaper))?
             {
+                editor.duplicate = None;
                 studio.changed();
             }
             Ok(())
@@ -480,25 +506,32 @@ impl Documents {
                 self.home.refresh_saved(cx, file)?;
             }
         }
-        let mut removed = None;
-        let (path, bytes) = cx.update_in_place(self.state, |studio| {
-            if let Some(path) = closing
-                && let Some(index) = studio.tabs.iter().position(|t| t.file.path == path)
-            {
-                if studio.tabs[index].dirty() {
-                    studio.request(Request::Close(path.into()));
-                } else {
-                    studio.remove(index);
-                    removed = Some(index);
-                }
-            }
-            studio.session()
-        })??;
-        if let Some(i) = removed {
-            cx.splice(self.headers, i..i + 1, [])?;
-            cx.update_in_place(self.images, crate::media::Images::prune)?;
+        if let Some(path) = closing {
+            self.remove_tab(cx, path, false)?;
         }
         self.update_dirty(cx)?;
+        self.persist_session(cx).await
+    }
+
+    fn remove_tab(&self, cx: &AsyncContext, path: &Path, deleted: bool) -> Result<()> {
+        let removed = cx.update_in_place(self.state, |studio| {
+            let index = studio.tabs.iter().position(|t| t.file.path == path)?;
+            if !deleted && studio.tabs[index].dirty() {
+                studio.request(Request::Close(path.into()));
+                return None;
+            }
+            studio.remove(index);
+            Some(index)
+        })?;
+        if let Some(index) = removed {
+            cx.splice(self.headers, index..index + 1, [])?;
+            cx.update_in_place(self.images, crate::media::Images::prune)?;
+        }
+        Ok(())
+    }
+
+    async fn persist_session(&self, cx: &AsyncContext) -> Result<()> {
+        let (path, bytes) = cx.update_in_place(self.state, Studio::session)??;
         storage::replace(path, &bytes).await
     }
 
@@ -509,6 +542,8 @@ impl Documents {
         window: &WindowHandle,
     ) -> Result<()> {
         match request {
+            Request::Recent { path, visible } => self.set_recent(cx, &path, visible).await,
+            Request::Delete(path) => self.delete(cx, &path).await,
             Request::Open(path) => {
                 self.open(cx, path).await?;
                 self.save(cx, None).await
@@ -606,6 +641,7 @@ pub fn workspace(window: WindowHandle, library: Library) -> impl Render {
             active: None,
             tx: tx.clone(),
             scrub: None,
+            clipboard: None,
             gesture: Default::default(),
         });
         let images = crate::media::Images::attach(cx);
@@ -669,10 +705,24 @@ pub fn workspace(window: WindowHandle, library: Library) -> impl Render {
                     let app = App {
                         colors: Palette::new(dark),
                         state,
+                        page_count: state
+                            .derived(cx, |s| s.editor().map_or(0, |e| e.pages.entries.len()))
+                            .expect("page count"),
+                        resize: state
+                            .derived(cx, |s| s.editor().and_then(canvas::ResizeFrame::new))
+                            .expect("selection handles"),
+                        composition: state
+                            .derived(cx, |s| {
+                                s.editor()
+                                    .map(inspector::Composition::from)
+                                    .unwrap_or_default()
+                            })
+                            .expect("composition controls"),
                         headers,
                         images,
                         home,
                         server_dialog: cx.signal(false),
+                        records: records::Prompts::new(cx),
                         pages,
                         error: errors,
                         player: cx.signal(None),
@@ -730,7 +780,10 @@ fn shell(app: App, cx: &mut Context<'_>) -> solor::Div {
                 cx.prevent_default();
                 return Ok(());
             }
-            if cx.is_default_prevented() || *cx.read(app.server_dialog)? {
+            if cx.is_default_prevented()
+                || *cx.read(app.server_dialog)?
+                || app.records.active(cx)?
+            {
                 return Ok(());
             }
             if event.key == Key::Escape && cx.read(app.menu)?.is_some() {
@@ -787,6 +840,8 @@ fn shell(app: App, cx: &mut Context<'_>) -> solor::Div {
             }))
         })
         .child(ui::overlay(app))
+        .child(app.records.rename_dialog(app))
+        .child(app.records.delete_dialog(app))
         .child(crate::servers::dialog(app))
         .child_when(app.player.map(Option::is_some), move || {
             component(move |cx| crate::present::view(app, cx))

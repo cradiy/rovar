@@ -52,6 +52,7 @@ impl<A: Clone, T> Editor<A, T> {
         self.selected_text = None;
         self.selected_shape = None;
         self.multi_selection.clear();
+        self.duplicate = None;
         self.raised.clear();
         self.layer_tree.folded = state.folded;
         self.view.restore(state.view);
