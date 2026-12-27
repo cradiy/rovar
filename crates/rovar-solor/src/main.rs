@@ -22,6 +22,7 @@ fn main() -> anyhow::Result<()> {
     let options = WindowOptions::new("Rovar")
         .app_id("rovar")
         .size(px(1280.), px(800.))
+        .min_size(px(840.), px(520.))
         .without_decorations()
         .renderer(Renderer::Gpu);
     run_window_with(options, Ui::new().with_assets(ui::Icons), |window| {

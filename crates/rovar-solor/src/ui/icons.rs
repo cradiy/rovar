@@ -8,6 +8,9 @@ impl AssetSource for Icons {
             ($($icon:literal),* $(,)?) => {
                 match name {
                     "rovar-mark" => include_bytes!("../../../../assets/rovar-mark.svg").as_slice(),
+                    "loading/upper" => include_bytes!("../../../../assets/loading/upper.svg").as_slice(),
+                    "loading/bottom" => include_bytes!("../../../../assets/loading/bottom.svg").as_slice(),
+                    "loading/left" => include_bytes!("../../../../assets/loading/left.svg").as_slice(),
                     $($icon => include_bytes!(concat!("../../assets/", $icon, ".svg")).as_slice(),)*
                     _=>return Ok(None),
                 }

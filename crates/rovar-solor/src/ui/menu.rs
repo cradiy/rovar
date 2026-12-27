@@ -147,11 +147,14 @@ fn application(app: App, cx: &mut Context<'_>, popup: Div) -> Div {
     let always = cx.signal(true);
     let active = app
         .state
-        .derived(cx, |s| s.tab().is_some())
+        .derived(cx, |s| s.editor().is_some())
         .expect("open document");
     let can_export = app
         .state
-        .derived(cx, |s| s.tab().is_some_and(|tab| !tab.exporting))
+        .derived(cx, |s| {
+            s.tab()
+                .is_some_and(|tab| tab.editor().is_some() && !tab.exporting)
+        })
         .expect("export available");
     let mut popup = popup
         .w(px(264.))

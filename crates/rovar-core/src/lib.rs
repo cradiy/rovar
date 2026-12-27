@@ -16,6 +16,7 @@ pub mod gesture;
 pub mod history;
 pub mod image_fill;
 pub mod layer;
+pub mod loading;
 pub mod mask;
 pub mod measurement;
 pub mod pages;

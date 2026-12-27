@@ -229,6 +229,57 @@ pub fn segment(
         .child(text(label))
 }
 
+pub fn loading(colors: Palette, cx: &mut Context<'_>) -> Div {
+    use rovar_core::loading::MOTION;
+    use solor::style::Transform;
+    let motion = &*MOTION;
+    let progress = cx.signal((0., 0.));
+    let mut start = None;
+    let mut mark = div().relative().size(px(128.)).on_frame(move |now, cx| {
+        let elapsed = (now - *start.get_or_insert(now)).as_secs_f32() * 1000.;
+        let intro = motion.intro_ms as f32;
+        let phase = if elapsed < intro {
+            motion.progress(0, elapsed / intro)
+        } else {
+            motion.progress(1, ((elapsed - intro) / motion.rotation_ms as f32).fract())
+        };
+        cx.set(progress, phase)
+    });
+    let width = motion.mark_width;
+    let height = width * 710. / 740.;
+    for piece in &motion.pieces {
+        mark = mark.child(
+            svg(format!("loading/{}", piece.name))
+                .preserve_colors()
+                .absolute()
+                .w(px(width))
+                .h(px(height))
+                .left(px((128. - width) / 2.))
+                .top(px((128. - height) / 2.))
+                .transform(progress.map(move |&(spread, orbit)| {
+                    let pose = piece.pose(spread, orbit);
+                    Rc::<[Transform]>::from([
+                        Transform::Translate(px(pose.x).into(), px(pose.y).into()),
+                        Transform::RotateDegrees(pose.turn.to_degrees()),
+                        Transform::Scale(pose.scale, pose.scale),
+                    ])
+                })),
+        );
+    }
+    div()
+        .flex_1()
+        .justify_center()
+        .items_center()
+        .gap(px(14.))
+        .bg(colors.panel)
+        .child(mark)
+        .child(
+            text(t("loading"))
+                .text_size(px(12.))
+                .text_color(colors.muted),
+        )
+}
+
 pub fn overlay(app: App) -> Div {
     let c = app.colors;
     floating_layer()

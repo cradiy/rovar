@@ -1,9 +1,9 @@
 use crate::{
     app::App,
-    ui::{Menu, Palette, alpha, button, center, icon, menu_button, row},
+    ui::{Menu, Palette, alpha, center, icon, menu_button, row, show},
 };
 use rovar_core::session::{FileSort, PAGE_SIZE, Recent};
-use rovar_i18n::{count, t};
+use rovar_i18n::{count, message, t};
 use solor::{
     Context, Div, ScrollHandle, SharedString, Styled, color_stop, component, div, image,
     layout::{Origin, Size},
@@ -13,6 +13,7 @@ use solor::{
     text::TextInputState,
 };
 use solor::{Signal, SignalVec};
+use solor_widgets::{Pagination, PaginationItemKind};
 use std::{
     rc::Rc,
     time::{SystemTime, UNIX_EPOCH},
@@ -382,7 +383,76 @@ fn card(app: App, cx: &mut Context<'_>, key: Signal<Recent>, width: Signal<f32>)
                         ),
                 ),
         )
-        .on_click(move |cx| app.open(cx.read(key)?.path.clone(), cx))
+        .on_click(move |cx| app.open_recent(cx.read(key)?.clone(), cx))
+}
+
+fn pagination(app: App, cx: &mut Context<'_>, width: Signal<f32>) -> Div {
+    let c = app.colors;
+    let Files { page, total, .. } = app.home;
+    let range = cx
+        .derived(move |r| {
+            let page = *r.read(page)?;
+            let total = *r.read(total)?;
+            Ok(SharedString::from(message(
+                "home-page-range",
+                &[
+                    ("start", (page * PAGE_SIZE + 1).to_string()),
+                    ("end", ((page + 1) * PAGE_SIZE).min(total).to_string()),
+                    ("total", total.to_string()),
+                ],
+            )))
+        })
+        .expect("file range");
+    let pages = Pagination::from_items(total)
+        .page_size(PAGE_SIZE)
+        .page(page.map(|p| p + 1))
+        .on_page_change(move |p, cx| app.home.refresh(app, cx, p - 1))
+        .style_with(|s| {
+            s.gap = px(4.);
+            s.icon_size = px(15.);
+        })
+        .item_style_with(move |s, kind, state| {
+            let current = kind == PaginationItemKind::ActivePage;
+            let hovered = state.hovered && !state.disabled;
+            s.width = (kind == PaginationItemKind::NavButton).then_some(px(28.));
+            s.min_width = px(28.);
+            s.height = px(28.);
+            s.padding_x = px(6.);
+            s.radius = px(6.);
+            s.border_width = px(0.);
+            s.font_size = px(12.);
+            s.font_weight = 400;
+            s.bg = if current {
+                alpha(c.accent, 34)
+            } else if hovered {
+                alpha(c.text, 8)
+            } else {
+                solor::rgba(0)
+            }
+            .into();
+            s.fg = if current {
+                c.accent
+            } else if hovered {
+                c.text
+            } else {
+                c.muted
+            };
+        });
+    center()
+        .display(total.map(|n| show(*n > 0)))
+        .flex_shrink(0.)
+        .border_t(px(1.))
+        .border_color(alpha(c.text, 12))
+        .child(
+            row()
+                .w(width.map(|w| px(*w)))
+                .py(px(12.))
+                .gap(px(8.))
+                .flex_wrap()
+                .justify_between()
+                .child(text(range).text_size(px(12.)).text_color(c.muted))
+                .child(pages),
+        )
 }
 
 pub fn view(app: App, cx: &mut Context<'_>) -> Div {
@@ -425,15 +495,19 @@ pub fn view(app: App, cx: &mut Context<'_>) -> Div {
                 }
             }))
             .child(text(t(label)).text_size(px(13.)).font_weight(500))
-            .when(!show_all, |tab| {
-                tab.child(
-                    center().px(px(6.)).rounded(px(5.)).bg(c.surface).child(
+            .child(
+                center()
+                    .display(all.map(move |a| show(*a == show_all)))
+                    .px(px(6.))
+                    .py(px(1.))
+                    .rounded(px(5.))
+                    .bg(alpha(c.accent, 24))
+                    .child(
                         text(total.map(|n| SharedString::from(n.to_string())))
                             .text_size(px(10.))
                             .text_color(c.accent),
                     ),
-                )
-            })
+            )
             .on_click(move |cx| {
                 cx.set(all, show_all)?;
                 app.home.refresh(app, cx, 0)
@@ -442,7 +516,7 @@ pub fn view(app: App, cx: &mut Context<'_>) -> Div {
     let search = crate::ui::search_input(app, query, t("home-search"), move |cx| {
         app.home.refresh(app, cx, 0)
     })
-    .mb(px(6.))
+    .mb(px(8.))
     .w(px(220.))
     .bg(alpha(c.text, 4))
     .border(px(1.))
@@ -459,136 +533,125 @@ pub fn view(app: App, cx: &mut Context<'_>) -> Div {
             )
         })
         .expect("workspace button");
-    let content =
-        div()
-            .w(width.map(|w| px(*w)))
-            .flex_shrink(0.)
-            .items_stretch()
-            .pt(px(44.))
-            .pb(px(48.))
-            .gap(px(32.))
-            .child(
-                row()
-                    .h(px(45.))
-                    .justify_between()
-                    .child(text(t("home-title")).font_weight(700).text_size(px(28.)))
-                    .child(menu_button(
-                        app,
-                        Menu::Source,
-                        row()
-                            .h(px(36.))
-                            .max_w(px(260.))
-                            .px(px(12.))
-                            .gap(px(9.))
-                            .rounded(px(9.))
-                            .bg(source_bg)
-                            .on_hover(move |over, cx| cx.set(source_hover, over))
-                            .border(px(1.))
-                            .border_color(c.border)
-                            .child(icon("house", 16.).text_color(c.accent))
-                            .child(text(t("server-local")).text_size(px(13.)).truncate())
-                            .child(icon("chevron-down", 13.).text_color(c.muted)),
-                    )),
-            )
-            .child(
-                row()
-                    .gap(px(20.))
-                    .child(start(app, cx, true))
-                    .child(start(app, cx, false)),
-            )
-            .child(
-                div()
-                    .items_stretch()
-                    .gap(px(22.))
-                    .child(
-                        row()
-                            .gap(px(24.))
-                            .border_b(px(1.))
-                            .border_color(alpha(c.text, 14))
-                            .child(tab(false, "recent-files"))
-                            .child(tab(true, "all-files"))
-                            .child(div().flex_1())
-                            .child(menu_button(
-                                app,
-                                Menu::Sort,
-                                row()
-                                    .display(all.map(|v| crate::ui::show(*v)))
-                                    .gap(px(4.))
-                                    .child(text(sort.map(|sort| {
-                                        use rovar_core::session::FileSort::*;
-                                        SharedString::from(t(match sort {
-                                            CreatedNewest => "sort-created-newest",
-                                            CreatedOldest => "sort-created-oldest",
-                                            ModifiedNewest => "sort-modified-newest",
-                                            ModifiedOldest => "sort-modified-oldest",
-                                        }))
-                                    })))
-                                    .child(icon("chevron-down", 12.)),
-                            ))
-                            .child(search),
-                    )
-                    .child(
-                        div()
-                            .display(total.map(|n| crate::ui::show(*n == 0)))
-                            .flex_col()
-                            .h(px(220.))
-                            .items_center()
-                            .justify_center()
-                            .gap(px(16.))
-                            .child(
-                                center()
-                                    .size(px(48.))
-                                    .rounded(px(15.))
-                                    .bg(alpha(c.muted, 13))
-                                    .child(icon("files", 20.)),
-                            )
-                            .child(
-                                text(query.map(|q| {
-                                    SharedString::from(t(if q.text().is_empty() {
-                                        "home-empty"
-                                    } else {
-                                        "home-no-results"
+    let content = div()
+        .w(width.map(|w| px(*w)))
+        .flex_shrink(0.)
+        .items_stretch()
+        .pt(px(44.))
+        .pb(px(48.))
+        .gap(px(32.))
+        .child(
+            row()
+                .h(px(45.))
+                .justify_between()
+                .child(text(t("home-title")).font_weight(700).text_size(px(28.)))
+                .child(menu_button(
+                    app,
+                    Menu::Source,
+                    row()
+                        .h(px(36.))
+                        .max_w(px(260.))
+                        .px(px(12.))
+                        .gap(px(9.))
+                        .rounded(px(9.))
+                        .bg(source_bg)
+                        .on_hover(move |over, cx| cx.set(source_hover, over))
+                        .border(px(1.))
+                        .border_color(c.border)
+                        .child(icon("house", 16.).text_color(c.accent))
+                        .child(text(t("server-local")).text_size(px(13.)).truncate())
+                        .child(icon("chevron-down", 13.).text_color(c.muted)),
+                )),
+        )
+        .child(
+            row()
+                .gap(px(20.))
+                .child(start(app, cx, true))
+                .child(start(app, cx, false)),
+        )
+        .child(
+            div()
+                .items_stretch()
+                .gap(px(22.))
+                .child(
+                    row()
+                        .gap(px(24.))
+                        .border_b(px(1.))
+                        .border_color(alpha(c.text, 14))
+                        .child(tab(false, "recent-files"))
+                        .child(tab(true, "all-files"))
+                        .child(div().flex_1())
+                        .child(menu_button(
+                            app,
+                            Menu::Sort,
+                            row()
+                                .display(all.map(|v| crate::ui::show(*v)))
+                                .gap(px(4.))
+                                .child(text(sort.map(|sort| {
+                                    use rovar_core::session::FileSort::*;
+                                    SharedString::from(t(match sort {
+                                        CreatedNewest => "sort-created-newest",
+                                        CreatedOldest => "sort-created-oldest",
+                                        ModifiedNewest => "sort-modified-newest",
+                                        ModifiedOldest => "sort-modified-oldest",
                                     }))
+                                })))
+                                .child(icon("chevron-down", 12.)),
+                        ))
+                        .child(search),
+                )
+                .child(
+                    div()
+                        .display(total.map(|n| crate::ui::show(*n == 0)))
+                        .flex_col()
+                        .h(px(220.))
+                        .items_center()
+                        .justify_center()
+                        .gap(px(16.))
+                        .child(
+                            center()
+                                .size(px(48.))
+                                .rounded(px(15.))
+                                .bg(alpha(c.muted, 13))
+                                .child(icon("files", 20.)),
+                        )
+                        .child(
+                            text(query.map(|q| {
+                                SharedString::from(t(if q.text().is_empty() {
+                                    "home-empty"
+                                } else {
+                                    "home-no-results"
                                 }))
-                                .text_size(px(13.))
-                                .text_color(c.muted),
-                            ),
-                    )
-                    .child(
-                        div().flex_row().flex_wrap().gap(px(20.)).keyed_children(
-                            cards,
-                            move |card_key| {
-                                component(move |cx| card(app, cx, card_key, card_width))
-                            },
-                        ),
-                    )
-                    .child(
-                        center()
-                            .display(total.map(|n| crate::ui::show(*n > PAGE_SIZE)))
-                            .gap(px(12.))
-                            .child(button(cx, c, "chevrons-left", 16.).on_click(move |cx| {
-                                app.home.refresh(app, cx, cx.read(page)?.saturating_sub(1))
                             }))
-                            .child(text(
-                                cx.derived(move |r| {
-                                    Ok(SharedString::from(format!(
-                                        "{} / {}",
-                                        *r.read(page)? + 1,
-                                        r.read(total)?.div_ceil(PAGE_SIZE)
-                                    )))
-                                })
-                                .expect("page number"),
-                            ))
-                            .child(button(cx, c, "chevrons-right", 16.).on_click(move |cx| {
-                                app.home.refresh(app, cx, *cx.read(page)? + 1)
-                            })),
-                    ),
-            );
-    div()
+                            .text_size(px(13.))
+                            .text_color(c.muted),
+                        ),
+                )
+                .child(
+                    div()
+                        .flex_row()
+                        .flex_wrap()
+                        .gap(px(20.))
+                        .keyed_children(cards, move |card_key| {
+                            component(move |cx| card(app, cx, card_key, card_width))
+                        }),
+                ),
+        );
+    let files = div()
         .flex_1()
         .min_h(px(0.))
         .overflow_y_scroll()
         .track_scroll(&scroll)
         .items_center()
-        .child(content)
+        .child(content);
+    cx.subscribe(page, move |_| {
+        scroll.scroll_to_percent(0.).expect("top of file list");
+    })
+    .expect("home page scroll");
+    div()
+        .flex_1()
+        .min_h(px(0.))
+        .items_stretch()
+        .child(files)
+        .child(pagination(app, cx, width))
 }

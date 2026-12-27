@@ -3,8 +3,8 @@ use crate::{
     home,
     ui::{Menu, alpha, button, center, icon, menu_button, row},
 };
-use solor::{Context, Div, Styled, div, px, rgba, svg, text};
-use solor_widgets::{TabStrip, TabStripClosePolicy};
+use solor::{Context, Div, ScrollHandle, Styled, div, px, rgba, svg, text};
+use solor_widgets::{TabStrip, TabStripClosePolicy, TabStripHandle};
 
 pub fn titlebar(app: App, cx: &mut Context<'_>) -> Div {
     let c = app.colors;
@@ -22,7 +22,9 @@ pub fn titlebar(app: App, cx: &mut Context<'_>) -> Div {
             Ok(Some(r.read(item)?.id.clone()))
         })
         .expect("active tab");
+    let handle = TabStripHandle::new();
     let strip = TabStrip::new(tabs)
+        .handle(&handle)
         .active(active)
         .on_select(move |id, cx| {
             cx.update_in_place(app.state, |studio| {
@@ -39,7 +41,13 @@ pub fn titlebar(app: App, cx: &mut Context<'_>) -> Div {
         })
         .on_close(move |id, cx| app.close(cx, std::path::Path::new(id.as_str())))
         .on_add(move |cx| app.new_tab(cx))
-        .render_icon(move |_, _, _| icon("pen-tool", 13.))
+        .render_icon(move |_, state, _| {
+            icon("pen-tool", 13.).text_color(
+                state
+                    .selected
+                    .map(move |selected| if *selected { c.text } else { c.muted }),
+            )
+        })
         .hover_preview_delay(std::time::Duration::from_millis(420))
         .render_preview(move |tab, cx| {
             let file = cx.read(app.state).ok().and_then(|s| {
@@ -71,15 +79,15 @@ pub fn titlebar(app: App, cx: &mut Context<'_>) -> Div {
         .close_policy(TabStripClosePolicy::Always)
         .middle_click_close(true)
         .reorderable(true)
-        .min_tab_width(px(88.))
+        .min_tab_width(px(118.))
         .max_tab_width(px(224.))
-        .chrome_wings(false)
+        .chrome_wings(true)
         .style_with(move |s| {
             s.root_bg = rgba(0).into();
             s.height = px(39.);
             s.tab_height = px(39.);
-            s.root_gap = px(2.);
-            s.track_gap = px(0.);
+            s.root_gap = px(1.);
+            s.track_gap = px(1.);
             s.track_padding_x = px(0.);
             s.root_padding_x = px(0.);
             s.tab_padding_x = px(12.);
@@ -92,23 +100,41 @@ pub fn titlebar(app: App, cx: &mut Context<'_>) -> Div {
             s.tab_selected.bg = c.hover.into();
             s.tab_selected.fg = c.text;
             s.tab_hover.bg = c.panel.into();
-            s.tab_hover.fg = c.text;
-            s.add_size = px(26.);
+            s.tab_hover.fg = c.muted;
+            s.add_size = px(28.);
+            s.add_radius = px(6.);
             s.close_size = px(20.);
-            s.close_rest.fg = c.text;
+            s.close_rest.fg = c.muted;
             s.close_rest.bg = rgba(0).into();
             s.close_hover.fg = c.text;
-            s.close_hover.bg = c.border.into();
+            s.close_hover.bg = c.hover.into();
             s.add_rest.fg = c.text;
             s.add_rest.bg = rgba(0).into();
             s.add_hover.fg = c.text;
-            s.add_hover.bg = c.hover.into();
+            s.add_hover.bg = c.selected.into();
             s.divider_width = px(0.);
             s.preview_width = px(302.);
             s.preview_radius = px(12.);
             s.preview_bg = c.surface.into();
             s.preview_border_color = c.border;
         });
+    let (track, metrics) = ScrollHandle::with_metrics_signal(cx);
+    let reveal = cx
+        .derived(move |r| {
+            Ok((
+                r.read(active)?.clone(),
+                r.read(metrics)?.map(|m| m.viewport.width),
+            ))
+        })
+        .expect("selected tab and strip width");
+    cx.subscribe(reveal, move |(id, _)| {
+        if let Some(id) = id
+            && let Err(error) = handle.scroll_to_tab(id)
+        {
+            log::warn!("Could not reveal selected tab: {error}");
+        }
+    })
+    .expect("reveal selected tab");
     let home_background = cx
         .derived(move |r| {
             Ok(if r.read(active)?.is_none() {
@@ -130,12 +156,15 @@ pub fn titlebar(app: App, cx: &mut Context<'_>) -> Div {
         .on_hover(move |over, cx| cx.set(home_hover, over))
         .text_color(active.map(move |a| if a.is_none() { c.accent } else { c.muted }))
         .child(icon("house", 17.))
-        .on_click(move |cx| cx.update_in_place(app.state, |s| s.activate(None)));
+        .on_click(move |cx| {
+            cx.focus(app.focus)?;
+            cx.update_in_place(app.state, |s| s.activate(None))
+        });
     row()
         .h(px(46.))
         .flex_shrink(0.)
         .pl(px(10.))
-        .pr(px(8.))
+        .pr(px(10.))
         .gap(px(6.))
         .border_b(px(1.))
         .border_color(alpha(c.text, 13))
@@ -157,6 +186,9 @@ pub fn titlebar(app: App, cx: &mut Context<'_>) -> Div {
                 .flex_1()
                 .ml(px(2.))
                 .mt(px(8.))
+                .overflow_x_auto()
+                .scrollbar_width(px(0.))
+                .track_scroll(&track)
                 .window_drag_region()
                 .child(strip),
         )
@@ -178,20 +210,27 @@ pub fn titlebar(app: App, cx: &mut Context<'_>) -> Div {
                     }))
                     .on_click(move |cx| app.history(cx, redo))
             };
+            // Keep the tab track the same width when the editor actions appear.
             row()
-                .display(active.map(|a| crate::ui::show(a.is_some())))
+                .w(px(191.))
                 .gap(px(4.))
-                .child(action(cx, false))
-                .child(action(cx, true))
+                .child(div().flex_1().h_full().window_drag_region())
+                .child(
+                    row()
+                        .display(active.map(|a| crate::ui::show(a.is_some())))
+                        .gap(px(4.))
+                        .child(action(cx, false))
+                        .child(action(cx, true)),
+                )
+                .child(menu_button(
+                    app,
+                    Menu::Language,
+                    row()
+                        .h(px(30.))
+                        .px(px(8.))
+                        .gap(px(8.))
+                        .child(icon("languages", 16.))
+                        .child(icon("chevron-down", 12.)),
+                ))
         })
-        .child(menu_button(
-            app,
-            Menu::Language,
-            row()
-                .h(px(30.))
-                .px(px(8.))
-                .gap(px(8.))
-                .child(icon("languages", 16.))
-                .child(icon("chevron-down", 12.)),
-        ))
 }

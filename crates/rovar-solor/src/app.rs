@@ -17,7 +17,7 @@ use solor_widgets::TabItem;
 
 use crate::{
     canvas, chrome,
-    document::{self, Canvas, Tab},
+    document::{Canvas, Tab},
     home, inspector, layers,
     storage::{self, Library},
     ui::{self, Palette},
@@ -72,17 +72,27 @@ enum Request {
     LibraryColor(String, rovar_core::paint::ColorStyle),
 }
 
+impl Tab {
+    fn header(&self) -> TabItem {
+        TabItem::new(
+            self.file.path.to_string_lossy().into_owned(),
+            self.file.title.clone(),
+        )
+        .dirty(self.dirty())
+    }
+}
+
 impl Studio {
     pub fn tab(&self) -> Option<&Tab> {
         self.tabs.get(self.active?)
     }
 
     pub fn editor(&self) -> Option<&Canvas> {
-        self.tab().map(|tab| &tab.editor)
+        self.tab()?.editor()
     }
 
     pub fn editor_mut(&mut self) -> Option<&mut Canvas> {
-        self.tabs.get_mut(self.active?).map(|tab| &mut tab.editor)
+        self.tabs.get_mut(self.active?)?.editor_mut()
     }
 
     fn tab_at_mut(&mut self, path: &Path) -> Option<&mut Tab> {
@@ -106,8 +116,11 @@ impl Studio {
 
     fn cancel_gesture(&mut self) {
         self.finish_scrub(false);
-        if let Some(tab) = self.active.and_then(|i| self.tabs.get_mut(i)) {
-            let editor = &mut tab.editor;
+        if let Some(editor) = self
+            .active
+            .and_then(|i| self.tabs.get_mut(i))
+            .and_then(Tab::editor_mut)
+        {
             if self.gesture.drag.is_some() {
                 self.gesture.cancel(editor);
             }
@@ -121,6 +134,9 @@ impl Studio {
     }
 
     pub fn activate(&mut self, index: Option<usize>) {
+        if self.active == index {
+            return;
+        }
         self.cancel_gesture();
         let size = self.gesture.size.get();
         self.gesture = canvas::Gesture::default();
@@ -128,12 +144,16 @@ impl Studio {
         self.active = index;
     }
 
+    fn open_recent(&mut self, file: Recent) -> Option<TabItem> {
+        if let Some(index) = self.tabs.iter().position(|tab| tab.file.path == file.path) {
+            self.activate(Some(index));
+            return None;
+        }
+        Some(self.push(Tab::restored(file)))
+    }
+
     fn push(&mut self, tab: Tab) -> TabItem {
-        let header = TabItem::new(
-            tab.file.path.to_string_lossy().into_owned(),
-            tab.file.title.clone(),
-        )
-        .dirty(tab.dirty());
+        let header = tab.header();
         self.next += 1;
         self.library.session.remember(tab.file.clone());
         self.tabs.push(tab);
@@ -153,39 +173,23 @@ impl Studio {
     }
 
     fn remove(&mut self, index: usize) {
-        let mut tab = self.tabs.remove(index);
-        tab.file.views = tab.editor.page_views();
-        if let Some(recent) = self
-            .library
-            .session
-            .recent
-            .iter_mut()
-            .find(|entry| entry.path == tab.file.path)
-        {
-            *recent = tab.file;
+        if self.active == Some(index) {
+            self.activate(None);
         }
-        self.active = self.active.and_then(|current| {
-            if current > index {
-                Some(current - 1)
-            } else if current == index {
-                self.tabs.len().checked_sub(1).map(|last| current.min(last))
-            } else {
-                Some(current)
-            }
-        });
+        self.tabs
+            .remove(index)
+            .sync_recent(&mut self.library.session);
+        if let Some(current) = &mut self.active
+            && *current > index
+        {
+            *current -= 1;
+        }
     }
 
     fn session(&mut self) -> Result<(PathBuf, Vec<u8>)> {
         let session = &mut self.library.session;
         for tab in &mut self.tabs {
-            tab.file.views = tab.editor.page_views();
-            if let Some(file) = session
-                .recent
-                .iter_mut()
-                .find(|file| file.path == tab.file.path)
-            {
-                *file = tab.file.clone();
-            }
+            tab.sync_recent(session);
         }
         session.set_window_paths(
             0,
@@ -210,6 +214,7 @@ impl App {
 
     pub fn new_tab(self, cx: &mut Context<'_>) -> Result<()> {
         cx.set(self.menu, None)?;
+        cx.focus(self.focus)?;
         let header = cx.update_in_place(self.state, |studio| {
             let tab = Tab::new(&studio.library.directory, studio.next);
             studio.changed();
@@ -219,9 +224,48 @@ impl App {
         Ok(())
     }
 
-    pub fn open(self, path: PathBuf, cx: &mut Context<'_>) -> Result<()> {
-        cx.read(self.state)?.request(Request::Open(path));
+    pub fn open_recent(self, file: Recent, cx: &mut Context<'_>) -> Result<()> {
+        cx.focus(self.focus)?;
+        if let Some(header) = cx.update_in_place(self.state, |s| s.open_recent(file))? {
+            self.headers.push(header, cx)?;
+            cx.read(self.state)?.changed();
+        }
         Ok(())
+    }
+
+    fn load_tab(self, cx: &mut Context<'_>) -> solor::Div {
+        let studio = cx.read(self.state).expect("workspace");
+        let file = studio.tab().expect("loading tab").file.clone();
+        let directory = studio.library.directory.clone();
+        let path = file.path.clone();
+        cx.spawn(move |cx| async move {
+            let result = Tab::open(file, &directory).await;
+            let error = cx.update_in_place(self.state, |studio| {
+                let tab = studio.tabs.get_mut(studio.active?)?;
+                if tab.file.path != path {
+                    return None;
+                }
+                match result {
+                    Ok(mut loaded) => {
+                        if loaded.file.preview != tab.file.preview {
+                            loaded.sync_recent(&mut studio.library.session);
+                        }
+                        *tab = loaded;
+                        None
+                    }
+                    Err(error) => {
+                        studio.activate(None);
+                        Some(error)
+                    }
+                }
+            })?;
+            if let Some(error) = error {
+                log::error!("Could not open document: {error:#}");
+                cx.set(self.error, format!("{error:#}"))?;
+            }
+            Ok(())
+        });
+        ui::loading(self.colors, cx)
     }
 
     pub fn choose_file(self, cx: &mut Context<'_>) -> Result<()> {
@@ -246,6 +290,7 @@ impl App {
     }
 
     pub fn close(self, cx: &mut Context<'_>, path: &Path) -> Result<()> {
+        cx.focus(self.focus)?;
         cx.read(self.state)?.request(Request::Close(path.into()));
         Ok(())
     }
@@ -261,7 +306,7 @@ impl App {
 
     pub fn save(self, cx: &mut Context<'_>) -> Result<()> {
         cx.set(self.menu, None)?;
-        if cx.read(self.state)?.tab().is_some() {
+        if cx.read(self.state)?.editor().is_some() {
             cx.read(self.state)?.request(Request::Save);
         }
         Ok(())
@@ -271,7 +316,7 @@ impl App {
         cx.set(self.menu, None)?;
         let Some((source, title, tx)) = cx.update_in_place(self.state, |studio| {
             let tab = studio.tabs.get_mut(studio.active?)?;
-            if tab.exporting {
+            if tab.exporting || tab.editor().is_none() {
                 return None;
             }
             tab.exporting = true;
@@ -373,13 +418,7 @@ struct Documents {
 }
 
 impl Documents {
-    async fn load(&self, cx: &AsyncContext, path: PathBuf) -> Result<()> {
-        let known = cx.read(self.state, |studio| {
-            studio.tabs.iter().position(|tab| tab.file.path == path)
-        })?;
-        if known.is_some() {
-            return cx.update_in_place(self.state, |studio| studio.activate(known));
-        }
+    async fn open(&self, cx: &AsyncContext, path: PathBuf) -> Result<()> {
         let (directory, recent) = cx.read(self.state, |studio| {
             let recent = studio
                 .library
@@ -389,27 +428,13 @@ impl Documents {
                 .find(|file| file.path == path);
             (studio.library.directory.clone(), recent.cloned())
         })?;
-        // Imported documents receive their own ID and cover on their first save.
-        let cache = recent.as_ref().map(|_| directory.as_path());
-        let (loaded, preview) = document::load(path.clone(), cache).await?;
-        let header = cx.update_in_place(self.state, |studio| -> Result<TabItem> {
-            let import = recent.is_none().then_some(directory.as_path());
-            let mut file = recent.unwrap_or_else(|| Recent {
-                title: path
-                    .file_stem()
-                    .unwrap_or_default()
-                    .to_string_lossy()
-                    .into_owned(),
-                path,
-                created: 0,
-                modified: 0,
-                views: Default::default(),
-                preview: None,
-            });
-            file.preview = preview;
-            Ok(studio.push(Tab::from_loaded(file, loaded, import)?))
-        })??;
-        cx.extend(self.headers, [header])
+        let header = if let Some(file) = recent {
+            cx.update_in_place(self.state, |studio| studio.open_recent(file))?
+        } else {
+            let tab = Tab::import(path, &directory).await?;
+            Some(cx.update_in_place(self.state, |studio| studio.push(tab))?)
+        };
+        cx.extend(self.headers, header)
     }
 
     fn update_dirty(&self, cx: &AsyncContext) -> Result<()> {
@@ -432,7 +457,9 @@ impl Documents {
                 .enumerate()
                 .filter(|(i, tab)| {
                     tab.dirty()
-                        && !tab.editor.history.borrow().is_previewing()
+                        && tab
+                            .editor()
+                            .is_some_and(|e| !e.history.borrow().is_previewing())
                         && (studio.active != Some(*i) || studio.gesture.drag.is_none())
                 })
                 .map(|(_, tab)| tab.snapshot(&self.shaper))
@@ -483,13 +510,13 @@ impl Documents {
     ) -> Result<()> {
         match request {
             Request::Open(path) => {
-                self.load(cx, path).await?;
+                self.open(cx, path).await?;
                 self.save(cx, None).await
             }
             Request::Close(path) => {
                 cx.update_in_place(self.state, |s| {
                     if s.tab().is_some_and(|t| t.file.path == path) {
-                        s.activate(s.active);
+                        s.cancel_gesture();
                     }
                 })?;
                 self.save(cx, Some(&path)).await
@@ -564,18 +591,23 @@ impl Documents {
 pub fn workspace(window: WindowHandle, library: Library) -> impl Render {
     component(move |cx| {
         let (tx, rx) = async_channel::unbounded();
-        let restore = library.session.open.clone();
+        let tabs: Vec<_> = library
+            .session
+            .open_files()
+            .cloned()
+            .map(Tab::restored)
+            .collect();
+        let headers = cx.signal_vec(tabs.iter().map(Tab::header));
         let system_dark = window.color_scheme() != Some(ColorScheme::Light);
         let state = cx.signal(Studio {
             library,
-            tabs: Vec::new(),
+            next: tabs.len() + 1,
+            tabs,
             active: None,
-            next: 1,
             tx: tx.clone(),
             scrub: None,
             gesture: Default::default(),
         });
-        let headers = cx.signal_vec([]);
         let images = crate::media::Images::attach(cx);
         let home = home::Files::new(cx);
         let documents = Documents {
@@ -589,12 +621,6 @@ pub fn workspace(window: WindowHandle, library: Library) -> impl Render {
         let errors = cx.signal(String::new());
         window.set_close_guard(move || tx.try_send(Request::Quit).is_err());
         cx.spawn(move |cx| async move {
-            for path in restore {
-                if let Err(error) = documents.load(&cx, path).await {
-                    log::error!("{error:#}");
-                    cx.set(errors, format!("{error:#}"))?;
-                }
-            }
             for path in std::env::args_os().skip(1) {
                 if let Err(error) = documents
                     .handle(&cx, Request::Open(path.into()), &window)
@@ -671,10 +697,20 @@ pub fn workspace(window: WindowHandle, library: Library) -> impl Render {
 }
 
 fn shell(app: App, cx: &mut Context<'_>) -> solor::Div {
+    #[derive(Clone, PartialEq)]
+    enum View {
+        Home,
+        Loading(PathBuf),
+        Editor,
+    }
     let state = app.state;
-    let editing = state
-        .derived(cx, |s| s.tab().is_some())
-        .expect("active editor");
+    let view = state
+        .derived(cx, |s| match s.tab() {
+            None => View::Home,
+            Some(tab) if tab.editor().is_none() => View::Loading(tab.file.path.clone()),
+            Some(_) => View::Editor,
+        })
+        .expect("workspace view");
     div()
         .w_full()
         .h_full()
@@ -712,9 +748,8 @@ fn shell(app: App, cx: &mut Context<'_>) -> solor::Div {
                     Key::E if modifiers.shift => app.export(cx)?,
                     Key::Comma => app.settings(cx)?,
                     Key::W => {
-                        if let Some(tab) = cx.read(state)?.tab() {
-                            cx.read(state)?
-                                .request(Request::Close(tab.file.path.clone()));
+                        if let Some(path) = cx.read(state)?.tab().map(|tab| tab.file.path.clone()) {
+                            app.close(cx, &path)?;
                         }
                     }
                     Key::Z if !*cx.read(app.typing)? => app.history(cx, modifiers.shift)?,
@@ -733,10 +768,13 @@ fn shell(app: App, cx: &mut Context<'_>) -> solor::Div {
             Ok(())
         })
         .child(chrome::titlebar(app, cx).inert(app.player.map(Option::is_some)))
-        .child_match(editing, move |&editing| {
+        .child_match(view, move |view| {
+            let view = view.clone();
             Some(component(move |cx| {
-                if !editing {
-                    return home::view(app, cx);
+                match view {
+                    View::Home => return home::view(app, cx),
+                    View::Loading(_) => return app.load_tab(cx),
+                    View::Editor => {}
                 }
                 div()
                     .flex_1()

@@ -9,7 +9,7 @@ use rovar_core::{
     asset::FileAsset,
     document::{Document, Loaded, METADATA_LIMIT, preview_cache_name},
     editor::Editor,
-    session::Recent,
+    session::{Recent, Session},
 };
 use rovar_format::{Reader, Writer};
 use rovar_i18n::message;
@@ -21,8 +21,12 @@ pub type Canvas = Editor<Asset>;
 
 pub struct Tab {
     pub file: Recent,
-    pub editor: Canvas,
     pub exporting: bool,
+    document: Option<Box<OpenDocument>>,
+}
+
+struct OpenDocument {
+    editor: Canvas,
     id: String,
     baseline: Option<Arc<[u8]>>,
     saved: u64,
@@ -51,6 +55,14 @@ pub fn recent(directory: &Path, id: &str, title: String) -> Recent {
 }
 
 impl Tab {
+    pub fn restored(file: Recent) -> Self {
+        Self {
+            file,
+            exporting: false,
+            document: None,
+        }
+    }
+
     pub fn new(directory: &Path, number: usize) -> Self {
         let id = Uuid::new_v4().to_string();
         Self {
@@ -59,56 +71,96 @@ impl Tab {
                 &id,
                 message("untitled-name", &[("id", number.to_string())]),
             ),
-            editor: Canvas::new(message("page-default-name", &[("id", "1".into())])),
             exporting: false,
-            id,
-            baseline: None,
-            saved: 0,
+            document: Some(Box::new(OpenDocument {
+                editor: Canvas::new(message("page-default-name", &[("id", "1".into())])),
+                id,
+                baseline: None,
+                saved: 0,
+            })),
         }
     }
 
-    pub fn from_loaded(
-        mut file: Recent,
-        loaded: Loaded<Asset>,
-        import: Option<&Path>,
-    ) -> Result<Self> {
-        let baseline = import.is_none().then(|| Arc::from(loaded.json.as_slice()));
-        let mut document = loaded.into_document()?;
-        if let Some(directory) = import {
-            document.id = Uuid::new_v4().to_string();
-            file = recent(directory, &document.id, file.title);
-        }
+    pub async fn open(mut file: Recent, directory: &Path) -> Result<Self> {
+        let (snapshot, preview) = load(file.path.clone(), Some(directory)).await?;
+        file.preview = preview;
+        let (document, baseline) = solor_io::run_blocking(move || {
+            let baseline = Arc::from(snapshot.json.as_slice());
+            snapshot.into_document().map(|doc| (doc, baseline))
+        })
+        .await??;
+        Ok(Self::from_document(file, document, Some(baseline)))
+    }
+
+    pub async fn import(path: PathBuf, directory: &Path) -> Result<Self> {
+        let title = path
+            .file_stem()
+            .unwrap_or_default()
+            .to_string_lossy()
+            .into_owned();
+        let (snapshot, _) = load(path, None).await?;
+        let mut document = solor_io::run_blocking(move || snapshot.into_document()).await??;
+        document.id = Uuid::new_v4().to_string();
+        let file = recent(directory, &document.id, title);
+        Ok(Self::from_document(file, document, None))
+    }
+
+    fn from_document(file: Recent, document: Document<Asset>, baseline: Option<Arc<[u8]>>) -> Self {
         let (id, editor) = Canvas::open_with_views(document, file.views.clone());
         let saved = editor.history.borrow().revision();
-        Ok(Self {
+        Self {
             file,
-            editor,
             exporting: false,
-            id,
-            saved,
-            baseline,
-        })
+            document: Some(Box::new(OpenDocument {
+                editor,
+                id,
+                saved,
+                baseline,
+            })),
+        }
+    }
+
+    pub fn editor(&self) -> Option<&Canvas> {
+        Some(&self.document.as_ref()?.editor)
+    }
+
+    pub fn editor_mut(&mut self) -> Option<&mut Canvas> {
+        Some(&mut self.document.as_mut()?.editor)
+    }
+
+    pub fn sync_recent(&mut self, session: &mut Session) {
+        let Some(editor) = self.editor() else {
+            return;
+        };
+        self.file.views = editor.page_views();
+        if let Some(recent) = session.recent.iter_mut().find(|f| f.path == self.file.path) {
+            recent.clone_from(&self.file);
+        }
     }
 
     pub fn dirty(&self) -> bool {
-        self.baseline.is_none() || self.editor.history.borrow().revision() != self.saved
+        self.document.as_ref().is_some_and(|doc| {
+            doc.baseline.is_none() || doc.editor.history.borrow().revision() != doc.saved
+        })
     }
 
     pub fn snapshot(&self, shaper: &solor::TextShaper) -> Result<Save> {
-        let page = self.editor.resolved_page(crate::canvas::measure(shaper))?;
-        let snapshot = self.editor.snapshot_document(&self.id, page)?;
+        let doc = self.document.as_ref().context("Document is not loaded")?;
+        let page = doc.editor.resolved_page(crate::canvas::measure(shaper))?;
+        let snapshot = doc.editor.snapshot_document(&doc.id, page)?;
         Ok(Save {
             path: self.file.path.clone(),
-            revision: self.editor.history.borrow().revision(),
+            revision: doc.editor.history.borrow().revision(),
             snapshot,
             preview: self.file.preview.clone(),
-            expected: self.baseline.clone(),
+            expected: doc.baseline.clone(),
         })
     }
 
     pub fn saved(&mut self, save: Save) {
-        self.saved = save.revision;
-        self.baseline = Some(save.snapshot.json.into());
+        let doc = self.document.as_mut().expect("saved document");
+        doc.saved = save.revision;
+        doc.baseline = Some(save.snapshot.json.into());
         self.file.preview = save.preview;
         self.file.modified = SystemTime::now()
             .duration_since(UNIX_EPOCH)
@@ -140,7 +192,7 @@ fn transparent_cover(reader: &Reader, snapshot: &Loaded<Asset>) -> Result<Vec<u8
     crate::canvas::render::preview(document.first_page(), &snapshot.assets)
 }
 
-pub async fn load(path: PathBuf, cache: Option<&Path>) -> Result<(Loaded<Asset>, Option<String>)> {
+async fn load(path: PathBuf, cache: Option<&Path>) -> Result<(Loaded<Asset>, Option<String>)> {
     let (snapshot, reader) = solor_io::run_blocking(move || -> Result<_> {
         #[cfg(not(target_family = "wasm"))]
         let reader = Reader::from_file(solor_io::open_regular_file(&path)?.0)?;

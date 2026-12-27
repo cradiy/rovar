@@ -65,7 +65,10 @@ pub enum Action {
 
 fn split(studio: &mut Studio) -> Option<(&mut Canvas, &mut Gesture)> {
     let index = studio.active?;
-    Some((&mut studio.tabs.get_mut(index)?.editor, &mut studio.gesture))
+    Some((
+        studio.tabs.get_mut(index)?.editor_mut()?,
+        &mut studio.gesture,
+    ))
 }
 
 fn pos(p: Origin) -> Point {
@@ -527,7 +530,7 @@ pub fn bind(app: App, canvas: Div) -> Div {
 }
 
 pub fn key(app: App, event: &KeyEvent, cx: &mut KeyDownContext<'_>) -> Result<()> {
-    if *cx.read(app.typing)? || cx.read(app.state)?.active.is_none() {
+    if *cx.read(app.typing)? || cx.read(app.state)?.editor().is_none() {
         return Ok(());
     }
     let mods = event.modifiers;
