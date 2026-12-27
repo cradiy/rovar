@@ -37,11 +37,13 @@ pub struct Studio {
 pub struct App {
     pub state: Signal<Studio>,
     pub headers: SignalVec<TabItem>,
+    pub fonts: SignalVec<String>,
     pub images: Signal<crate::media::Images>,
     pub player: Signal<Option<crate::present::Player>>,
     pub focus: FocusHandle,
     pub rename: FocusHandle,
     pub menu: Signal<Option<ui::Menu>>,
+    pub paint: inspector::PaintEditor,
     pub error: Signal<String>,
     pub typing: Signal<bool>,
     pub colors: Palette,
@@ -67,6 +69,7 @@ enum Request {
     },
     Quit,
     Preferences,
+    LibraryColor(String, rovar_core::paint::ColorStyle),
 }
 
 impl Studio {
@@ -92,6 +95,13 @@ impl Studio {
 
     pub fn changed(&self) {
         self.request(Request::Change);
+    }
+
+    pub fn save_library_color(&mut self, id: String, style: rovar_core::paint::ColorStyle) {
+        if let Some(colors) = &mut self.library.colors {
+            colors.insert(id.clone(), style.clone());
+            self.request(Request::LibraryColor(id, style));
+        }
     }
 
     fn cancel_gesture(&mut self) {
@@ -331,6 +341,13 @@ impl App {
     }
 
     pub fn history(self, cx: &mut Context<'_>, redo: bool) -> Result<()> {
+        if cx.read(self.state)?.scrub.is_some() {
+            self.paint.cancel(self, cx)?;
+            return self.paint.sync(self, cx);
+        }
+        if matches!(cx.read(self.menu)?, Some(ui::Menu::Styles(_))) {
+            self.paint.dismiss(self, cx)?;
+        }
         let shaper = cx.text_shaper();
         let result = cx.update_in_place(self.state, |studio| -> Result<()> {
             if let Some(editor) = studio.editor_mut()
@@ -343,7 +360,7 @@ impl App {
         if let Err(error) = result {
             cx.set(self.error, format!("{error:#}"))?;
         }
-        Ok(())
+        self.paint.sync(self, cx)
     }
 }
 
@@ -521,6 +538,24 @@ impl Documents {
                 })?;
                 Library::save_config(path, config).await
             }
+            Request::LibraryColor(id, style) => {
+                let directory = cx.read(self.state, |s| s.library.directory.clone())?;
+                match Library::save_color(&directory, id.clone(), style).await {
+                    Ok(updated) => cx.update_in_place(self.state, |s| {
+                        if let Some(colors) = &mut s.library.colors {
+                            colors.extend(updated);
+                        }
+                    }),
+                    Err(error) => {
+                        cx.update_in_place(self.state, |s| {
+                            if let Some(colors) = &mut s.library.colors {
+                                colors.remove(&id);
+                            }
+                        })?;
+                        Err(error)
+                    }
+                }
+            }
             Request::Change | Request::Save => self.save(cx, None).await,
         }
     }
@@ -618,6 +653,8 @@ pub fn workspace(window: WindowHandle, library: Library) -> impl Render {
                         focus: FocusHandle::new(),
                         rename: FocusHandle::new(),
                         menu: cx.signal(None),
+                        paint: inspector::PaintEditor::new(cx),
+                        fonts: cx.signal_vec([]),
                         typing: cx.signal(false),
                     };
                     let theme = solor_widgets::WidgetThemeRuntime::new(cx, app.colors);
@@ -661,7 +698,8 @@ fn shell(app: App, cx: &mut Context<'_>) -> solor::Div {
                 return Ok(());
             }
             if event.key == Key::Escape && cx.read(app.menu)?.is_some() {
-                cx.set(app.menu, None)?;
+                app.paint.cancel(app, cx)?;
+                app.paint.dismiss(app, cx)?;
                 cx.prevent_default();
                 return Ok(());
             }

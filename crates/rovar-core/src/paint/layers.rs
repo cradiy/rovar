@@ -124,15 +124,17 @@ pub fn edit_shape<A: Clone + ImageAsset, R>(
     let before_fill = Fill::from_shape(shape);
     let before_stroke = shape.stroke.clone();
     let result = edit(shape);
-    if shape.color != before_fill.color
+    if (shape.color != before_fill.color
         || shape.fill_mode != before_fill.fill_mode
-        || shape.gradient != before_fill.gradient
+        || shape.gradient != before_fill.gradient)
+        && shape.color_style == before_fill.color_style
     {
         shape.color_style = None;
     }
-    if shape.stroke.color != before_stroke.color
+    if (shape.stroke.color != before_stroke.color
         || shape.stroke.fill_mode != before_stroke.fill_mode
-        || shape.stroke.gradient != before_stroke.gradient
+        || shape.stroke.gradient != before_stroke.gradient)
+        && shape.stroke.color_style == before_stroke.color_style
     {
         shape.stroke.color_style = None;
     }
@@ -157,9 +159,10 @@ pub fn edit_board<A: Clone + ImageAsset, R>(
     }
     let before = Fill::from_board(board);
     let result = edit(board);
-    if board.color != before.color
+    if (board.color != before.color
         || board.fill_mode != before.fill_mode
-        || board.gradient != before.gradient
+        || board.gradient != before.gradient)
+        && board.color_style == before.color_style
     {
         board.color_style = None;
     }

@@ -1,12 +1,20 @@
-use super::{App, Canvas, button, heading, properties::selected, row, segment, show, style_select};
+use super::{App, Canvas, button, field, heading, properties::selected, row, segment, show};
 use crate::{document::Asset, layers};
 use rovar_core::presentation::{Action, Interaction, ScrollAxis, Trigger};
 use rovar_i18n::t;
-use solor::{Context, Div, SharedString, Styled, component, div, px, text};
-use solor_widgets::{Select, SelectOption, Switch};
+use solor::{Context, Div, SharedString, Signal, Styled, component, div, px, text};
+use solor_widgets::{Select, SelectOption};
+use std::hash::{DefaultHasher, Hash, Hasher};
+
+fn scroll_container(e: &Canvas) -> bool {
+    selected(e)
+        .is_some_and(|id| e.hierarchy.layouts.contains_key(&id) || e.board_by_id(id).is_some())
+}
 
 fn edit(e: &mut Canvas, f: impl FnOnce(&mut Interaction<Asset>)) {
-    let Some(id) = selected(e) else { return };
+    let Some(id) = selected(e).filter(|&id| e.layer_editable(id)) else {
+        return;
+    };
     let before = e.snapshot_hierarchy();
     let item = e.hierarchy.interactions.entry(id).or_default();
     f(item);
@@ -34,23 +42,7 @@ fn description(e: &Canvas, action: &Action<Asset>) -> String {
     )
 }
 
-fn actions(app: App, cx: &mut Context<'_>) -> Div {
-    let c = app.colors;
-    let hover = cx.signal(false);
-    let click = hover.derived(cx, |v| !*v).expect("click");
-    let trigger = hover
-        .derived(cx, |v| if *v { Trigger::Hover } else { Trigger::Click })
-        .expect("trigger");
-    let current =
-        move |e: &Canvas, trigger| e.hierarchy.interactions.get(&selected(e)?)?.get(trigger);
-    let count = cx
-        .derived(move |r| {
-            Ok(r.read(app.state)?
-                .editor()
-                .and_then(|e| current(e, *r.read(trigger).ok()?))
-                .map_or(0, |a| a.steps().len()))
-        })
-        .expect("action count");
+fn add_action(app: App, cx: &mut Context<'_>, trigger: Signal<Trigger>) -> Select {
     let mut add = vec![
         SelectOption::new("back", t("prototype-back")),
         SelectOption::new("close", t("prototype-close-overlay")),
@@ -68,7 +60,7 @@ fn actions(app: App, cx: &mut Context<'_>) -> Div {
             }
         }
     }
-    let add_action = Select::new(None::<SharedString>, add)
+    field::select(app, None::<SharedString>, add)
         .placeholder(format!("＋  {}", t("prototype-add-action")))
         .on_change(move |value, cx| {
             let trigger = *cx.read(trigger)?;
@@ -105,7 +97,26 @@ fn actions(app: App, cx: &mut Context<'_>) -> Div {
                     item.set(trigger, Action::from_steps(actions));
                 });
             })
-        });
+        })
+}
+
+fn actions(app: App, cx: &mut Context<'_>, frames: Signal<u64>) -> Div {
+    let c = app.colors;
+    let hover = cx.signal(false);
+    let click = hover.derived(cx, |v| !*v).expect("click");
+    let trigger = hover
+        .derived(cx, |v| if *v { Trigger::Hover } else { Trigger::Click })
+        .expect("trigger");
+    let current =
+        move |e: &Canvas, trigger| e.hierarchy.interactions.get(&selected(e)?)?.get(trigger);
+    let count = cx
+        .derived(move |r| {
+            Ok(r.read(app.state)?
+                .editor()
+                .and_then(|e| current(e, *r.read(trigger).ok()?))
+                .map_or(0, |a| a.steps().len()))
+        })
+        .expect("action count");
     div()
         .items_stretch()
         .gap(px(14.))
@@ -175,11 +186,12 @@ fn actions(app: App, cx: &mut Context<'_>) -> Div {
                     }))
             })
         }))
-        .child(style_select(app, add_action))
+        .child_match(frames, move |_| {
+            Some(component(move |cx| add_action(app, cx, trigger)))
+        })
 }
 
-pub fn view(app: App, cx: &mut Context<'_>) -> Div {
-    let c = app.colors;
+fn starting_frame(app: App, cx: &mut Context<'_>) -> Select {
     let mut frames = vec![SelectOption::new("auto", t("prototype-auto"))];
     if let Some(e) = cx.read(app.state).ok().and_then(|s| s.editor()) {
         frames.extend(
@@ -195,7 +207,7 @@ pub fn view(app: App, cx: &mut Context<'_>) -> Div {
                 .map_or_else(|| "auto".into(), |id| id.to_string()),
         ))
     });
-    let start = Select::new(current, frames).on_change(move |value, cx| {
+    field::select(app, current, frames).on_change(move |value, cx| {
         app.edit(cx, |e| {
             let frame = value
                 .as_str()
@@ -208,7 +220,24 @@ pub fn view(app: App, cx: &mut Context<'_>) -> Div {
                 e.history.borrow_mut().record(vec![before], None);
             }
         })
-    });
+    })
+}
+
+pub fn view(app: App, cx: &mut Context<'_>) -> Div {
+    let c = app.colors;
+    // Select owns its options. Rebuild only the two menus when their choices change.
+    let frames = app
+        .state
+        .derived(cx, |s| {
+            let mut key = DefaultHasher::new();
+            if let Some(e) = s.editor() {
+                for board in &e.boards {
+                    (board.id, &board.name).hash(&mut key);
+                }
+            }
+            key.finish()
+        })
+        .expect("prototype frame choices");
     let mut body = div()
         .items_stretch()
         .gap(px(14.))
@@ -232,39 +261,49 @@ pub fn view(app: App, cx: &mut Context<'_>) -> Div {
             .find(|(_, a)| *a == axis)
             .map(|(key, _)| SharedString::from(*key))
     });
-    let axis = Select::new(current, axes.map(|(key, _)| SelectOption::new(key, t(key)))).on_change(
-        move |value, cx| {
-            if let Some((_, axis)) = axes.into_iter().find(|(key, _)| *key == value.as_str()) {
-                app.edit(cx, |e| edit(e, |item| item.scroll = axis))?;
-            }
-            Ok(())
-        },
-    );
+    let axis = field::select(
+        app,
+        current,
+        axes.map(|(key, _)| SelectOption::new(key, t(key))),
+    )
+    .on_change(move |value, cx| {
+        if cx.read(app.state)?.editor().is_some_and(scroll_container)
+            && let Some((_, axis)) = axes.into_iter().find(|(key, _)| *key == value.as_str())
+        {
+            app.edit(cx, |e| edit(e, |item| item.scroll = axis))?;
+        }
+        Ok(())
+    });
     body = body.child(
         row()
+            .display(
+                app.state
+                    .map(|s| show(s.editor().is_some_and(scroll_container))),
+            )
             .gap(px(10.))
             .child(text(t("prototype-scroll")).text_color(c.muted))
-            .child(div().flex_1().child(style_select(app, axis))),
+            .child(div().flex_1().child(axis)),
     );
     for (fixed, key) in [(true, "prototype-fixed"), (false, "prototype-pass-through")] {
-        let enabled = app.state.map(move |s| {
-            s.editor()
-                .and_then(|e| e.hierarchy.interactions.get(&selected(e)?))
-                .is_some_and(|item| if fixed { item.fixed } else { item.pass_through })
-        });
-        body = body.child(row().gap(px(8.)).child(text(t(key)).flex_1()).child(
-            Switch::new(enabled).on_change(move |v, cx| {
-                app.edit(cx, |e| {
-                    edit(e, |item| {
-                        if fixed {
-                            item.fixed = v
-                        } else {
-                            item.pass_through = v
-                        }
-                    })
+        let enabled = app
+            .state
+            .derived(cx, move |s| {
+                s.editor()
+                    .and_then(|e| e.hierarchy.interactions.get(&selected(e)?))
+                    .is_some_and(|item| if fixed { item.fixed } else { item.pass_through })
+            })
+            .expect("prototype behavior");
+        body = body.child(field::toggle(app, t(key), enabled, move |v, cx| {
+            app.edit(cx, |e| {
+                edit(e, |item| {
+                    if fixed {
+                        item.fixed = v
+                    } else {
+                        item.pass_through = v
+                    }
                 })
-            }),
-        ));
+            })
+        }));
     }
     let selected = app
         .state
@@ -278,13 +317,15 @@ pub fn view(app: App, cx: &mut Context<'_>) -> Div {
         .px(px(8.))
         .py(px(6.))
         .child(text(t("prototype-start")).text_color(c.muted))
-        .child(style_select(app, start))
+        .child_match(frames, move |_| {
+            Some(component(move |cx| starting_frame(app, cx)))
+        })
         .child(
             div()
                 .items_stretch()
                 .gap(px(12.))
                 .display(selected.map(|v| show(*v)))
-                .child(actions(app, cx))
+                .child(actions(app, cx, frames))
                 .child(body),
         )
 }

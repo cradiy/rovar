@@ -6,7 +6,7 @@ use rovar_core::{
     geometry::{normalize, set_dimension},
     history::Change,
     layer::LayerState,
-    paint::{FillMode, Rgba, layers as paints},
+    paint::{FillMode, layers as paints},
     property::{Property, Property::*, apply_board_field, apply_shape_field},
     shape::{Artboard, Shape},
     text::{StyleChange, TextBuffer},
@@ -49,6 +49,7 @@ pub struct Field {
     pub property: Property,
     pub stroke: bool,
     pub index: usize,
+    pub stop: Option<usize>,
 }
 
 impl From<Property> for Field {
@@ -57,6 +58,7 @@ impl From<Property> for Field {
             property,
             stroke: false,
             index: 0,
+            stop: None,
         }
     }
 }
@@ -90,54 +92,6 @@ impl Field {
         }
     }
 
-    pub fn color(self, e: &Canvas) -> Option<(Rgba, f32, bool)> {
-        if let Some(t) = e.selected_text() {
-            let style = t.editor.effective_style();
-            let color = if matches!(self.property, TextBackgroundColor | TextBackgroundOpacity) {
-                style.background?
-            } else {
-                style.editable_color(0)
-            };
-            return Some((color, color.a * 100., false));
-        }
-        let (color, mode, image, opacity, hidden) = if let Some(shape) = e.selected_shape() {
-            let (fill, stroke) = self.slots();
-            let s = paints::shape_at(shape, fill, stroke)?;
-            if self.stroke {
-                (
-                    s.paint_color(0, true),
-                    s.stroke.fill_mode,
-                    1.,
-                    s.stroke.opacity,
-                    s.stroke.hidden,
-                )
-            } else {
-                (
-                    s.paint_color(0, false),
-                    s.fill_mode,
-                    s.image_fill.opacity,
-                    s.fill_opacity,
-                    s.fill_hidden,
-                )
-            }
-        } else {
-            let b = paints::board_at(e.selected_board()?, self.index)?;
-            (
-                b.editable_color(0),
-                b.fill_mode,
-                b.image_fill.opacity,
-                b.fill_opacity,
-                b.fill_hidden,
-            )
-        };
-        let factor = match mode {
-            FillMode::Image => image,
-            FillMode::Solid => color.a,
-            _ => 1.,
-        };
-        Some((color, opacity * factor * 100., hidden))
-    }
-
     pub fn number(self, e: &Canvas) -> Option<f32> {
         let id = selected(e)?;
         let shape = e.selected_shape();
@@ -158,8 +112,15 @@ impl Field {
             StartY => shape?.display_path_point(0).y,
             EndX => shape?.display_path_point(1).x,
             EndY => shape?.display_path_point(1).y,
-            StrokeWidth => paints::shape_at(shape?, 0, self.index)?.stroke.width,
-            Opacity | TextBackgroundOpacity => self.color(e)?.1,
+            StrokeWidth => self.stroke_layer(shape?)?.width,
+            Opacity
+            | TextBackgroundOpacity
+            | GradientAngle
+            | GradientSeam
+            | GradientPosition
+            | PointX
+            | PointY
+            | PointRadius => self.paint(e)?.number(self)?,
             FontSize => text()?.size,
             FontWeight => text()?.weight,
             LineHeight => text()?.line_height,
@@ -172,17 +133,9 @@ impl Field {
             Name => selected(e)
                 .map(|id| layers::label(e, id))
                 .unwrap_or_default(),
-            Color | TextBackgroundColor => self
-                .color(e)
-                .map(|(c, _, _)| {
-                    format!(
-                        "{:02X}{:02X}{:02X}",
-                        (c.r * 255.).round() as u8,
-                        (c.g * 255.).round() as u8,
-                        (c.b * 255.).round() as u8
-                    )
-                })
-                .unwrap_or_default(),
+            Color | TextBackgroundColor => {
+                self.paint(e).map(|p| p.hex(self.stop)).unwrap_or_default()
+            }
             _ => self.number(e).map(|v| v.to_string()).unwrap_or_default(),
         }
     }
@@ -226,27 +179,14 @@ impl Field {
                 e.hierarchy.names.insert(id, value.to_owned());
             }
             e.history.borrow_mut().record(vec![before], None);
-        } else if let Some(t) = e.selected_text() {
-            let hex = value.trim().trim_start_matches('#');
-            if hex.len() == 6
-                && let Ok(rgb) = u32::from_str_radix(hex, 16)
-            {
-                let color = rovar_core::paint::rgb(rgb);
-                let change = if self.property == TextBackgroundColor {
-                    StyleChange::BackgroundColor(color)
-                } else {
-                    t.editor.color_change(color, 0, false)
-                };
-                style(e, change);
-            }
-        } else {
+        } else if e.selected_text.is_none() {
             self.edit(
                 e,
                 |s| {
-                    apply_shape_field(s, self.stroke, 0, self.property, value);
+                    apply_shape_field(s, self.stroke, self.stop.unwrap_or(0), self.property, value);
                 },
                 |b| {
-                    apply_board_field(b, 0, self.property, value);
+                    apply_board_field(b, self.stop.unwrap_or(0), self.property, value);
                 },
             );
         }
@@ -261,6 +201,10 @@ impl Field {
         match property {
             Rotation => layer(e, id, |l| l.rotation = normalize(value)),
             LayerOpacity => layer(e, id, |l| l.opacity = value / 100.),
+            GradientAngle | GradientPosition | GradientSeam => self.gradient(e, |g| {
+                g.set_number(self.stop.unwrap_or_default(), property, value);
+            }),
+            Opacity if self.stop.is_some() => self.stop_alpha(e, value / 100.),
             _ if e.selected_text.is_some() => self.text_number(e, id, value),
             Opacity => self.edit(
                 e,

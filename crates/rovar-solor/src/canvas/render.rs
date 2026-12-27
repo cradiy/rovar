@@ -179,17 +179,7 @@ impl Frame<'_> {
         fill: &ImageFill<Asset>,
         opacity: f32,
     ) -> Result<()> {
-        let Some(asset) = &fill.asset else {
-            return Ok(());
-        };
-        let dest = fill
-            .placement
-            .rect(rect, [asset.width, asset.height], fill.fit);
-        let paint = |cx: &mut PaintContext<'_>| {
-            cx.with_opacity(opacity * fill.opacity, |cx| {
-                self.images.paint(cx, asset, dest)
-            })
-        };
+        let paint = |cx: &mut PaintContext<'_>| self.images.paint_fill(cx, fill, rect, opacity);
         if let Some(path) = path {
             path.clip(cx, paint)
         } else {

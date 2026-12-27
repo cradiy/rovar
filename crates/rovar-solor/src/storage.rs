@@ -4,7 +4,10 @@ use std::{
 };
 
 use anyhow::{Context as _, Result};
-use rovar_core::session::Session;
+use rovar_core::{
+    paint::{ColorStyle, Palette},
+    session::Session,
+};
 use rovar_i18n::t;
 use solor_io::{
     DirectoryEntryKind, FileHandle, FileSystem, IoExecutor, LocationHandle, SystemLocation,
@@ -17,6 +20,7 @@ pub struct Library {
     pub session: Session,
     pub config: serde_json::Value,
     pub settings: PathBuf,
+    pub colors: Option<Palette>,
 }
 
 fn location(path: PathBuf) -> LocationHandle {
@@ -82,6 +86,31 @@ async fn locales(parent: &Path, config: &serde_json::Value) -> Vec<(PathBuf, Str
 }
 
 impl Library {
+    async fn read_colors(directory: &Path) -> Result<Palette> {
+        let file = FileHandle::from_path(directory.join("components/colors.json"));
+        let Some(bytes) = optional(file).await? else {
+            return Ok(Palette::new());
+        };
+        let palette: Palette = serde_json::from_slice(&bytes)?;
+        for (id, style) in &palette {
+            Uuid::parse_str(id)?;
+            style.validate()?;
+        }
+        Ok(palette)
+    }
+
+    pub async fn save_color(directory: &Path, id: String, color: ColorStyle) -> Result<Palette> {
+        location(directory.into()).create_dir("components").await?;
+        let mut palette = Self::read_colors(directory).await?;
+        palette.insert(id, color);
+        replace(
+            directory.join("components/colors.json"),
+            &serde_json::to_vec(&palette)?,
+        )
+        .await?;
+        Ok(palette)
+    }
+
     pub async fn open() -> Result<Self> {
         let system = FileSystem::current("rovar")?;
         let directory = match std::env::var_os("ROVAR_DATA_DIR") {
@@ -169,7 +198,15 @@ impl Library {
                 ));
             }
         }
+        let colors = match Self::read_colors(&directory).await {
+            Ok(colors) => Some(colors),
+            Err(error) => {
+                log::warn!("Could not open color library: {error:#}");
+                None
+            }
+        };
         Ok(Self {
+            colors,
             directory,
             session,
             config,

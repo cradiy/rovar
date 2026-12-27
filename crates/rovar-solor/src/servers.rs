@@ -11,7 +11,7 @@ use solor::{
     text::TextInputState,
 };
 use solor_io::FileHandle;
-use solor_widgets::{Dialog, TextInput};
+use solor_widgets::Dialog;
 use std::path::{Path, PathBuf};
 
 #[derive(Clone)]
@@ -155,20 +155,12 @@ fn panel(app: App, cx: &mut Context<'_>) -> Div {
             .items_stretch()
             .gap(px(6.))
             .child(text(t(label)).text_color(c.muted).text_size(px(12.)))
-            .child(
-                div()
-                    .bg(c.input)
-                    .rounded(px(8.))
-                    .p(px(3.))
-                    .items_stretch()
-                    .child(
-                        TextInput::new(value)
-                            .full_width(true)
-                            .placeholder(hint)
-                            .on_submit(move |_, cx| form.submit(app, cx))
-                            .style_with(move |s, _| ui::input_style(s, c)),
-                    ),
-            )
+            .child(ui::framed_input(
+                app,
+                ui::text_input(app, value)
+                    .placeholder(hint)
+                    .on_submit(move |_, cx| form.submit(app, cx)),
+            ))
     };
     div()
         .items_stretch()

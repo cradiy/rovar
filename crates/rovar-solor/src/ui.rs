@@ -4,13 +4,18 @@ use crate::app::App;
 pub use icons::Icons;
 pub use menu::{Menu, menu_button};
 use rovar_i18n::{Language, t};
-use solor::{Context, Div, Rgba, Styled, Svg, div, px, rgb, rgba, svg, text};
+use solor::{
+    Context, Div, Rgba, Signal, Styled, Svg, component, div, px, rgb, rgba, style::BoxShadow, svg,
+    text, text::TextInputState,
+};
+use std::rc::Rc;
 
 #[derive(Clone, Copy)]
 pub struct Palette {
     dark: bool,
     pub workspace: Rgba,
     pub panel: Rgba,
+    pub glass: Rgba,
     pub input: Rgba,
     pub surface: Rgba,
     pub border: Rgba,
@@ -30,6 +35,7 @@ impl Palette {
             dark,
             workspace: color(0x15171c, 0xe9eaf0),
             panel: color(0x1d2026, 0xfafafd),
+            glass: rgba(if dark { 0x20202acc } else { 0xf8f8fce8 }),
             input: color(0x282b33, 0xedeef4),
             surface: color(0x25252e, 0xffffff),
             border: color(0x30343d, 0xd5d7e0),
@@ -108,7 +114,12 @@ pub fn icon(name: impl Into<solor::SvgSource>, size: f32) -> Svg {
     svg(name).size(px(size)).flex_shrink(0.)
 }
 
-pub fn button(cx: &mut Context<'_>, colors: Palette, name: &'static str, size: f32) -> Div {
+pub fn button(
+    cx: &mut Context<'_>,
+    colors: Palette,
+    name: impl Into<solor::SvgSource>,
+    size: f32,
+) -> Div {
     let hover = cx.signal(false);
     center()
         .size(px(30.))
@@ -145,6 +156,26 @@ pub fn empty(colors: Palette, name: &'static str, label: &'static str) -> Div {
         )
 }
 
+pub fn popup(c: Palette) -> Div {
+    div()
+        .items_stretch()
+        .max_w(solor::percent(100.))
+        .max_h(solor::percent(94.))
+        .overflow_y_scroll()
+        .bg(c.panel)
+        .rounded(px(12.))
+        .border(px(1.))
+        .border_color(c.border)
+        .shadow(Rc::<[_]>::from([BoxShadow::new(
+            px(0.),
+            px(8.),
+            rgba(0x00000038),
+        )
+        .blur(px(24.))]))
+        .text_color(c.text)
+        .text_size(px(12.))
+}
+
 pub fn sidebar(app: App, width: f32) -> Div {
     let c = app.colors;
     div()
@@ -157,7 +188,8 @@ pub fn sidebar(app: App, width: f32) -> Div {
         .border_color(alpha(c.text, 72))
         .rounded(px(20.))
         .p(px(8.))
-        .bg(c.panel)
+        .bg(alpha(c.panel, 245))
+        .backdrop_blur(px(32.))
         .overflow_hidden()
         .on_pointer_down(|_, _| Ok(()))
 }
@@ -241,10 +273,61 @@ pub fn input_style(style: &mut solor_widgets::InputStyle, c: Palette) {
     style.text_color = c.text;
     style.placeholder_color = c.muted;
     style.caret_color = c.accent;
-    style.focus_ring.color = c.accent;
+    style.focus_ring = Default::default();
     style.selection_bg = alpha(c.accent, 81);
     style.padding = Default::default();
     style.shadows = Default::default();
+}
+
+pub fn text_input(app: App, draft: Signal<TextInputState>) -> solor_widgets::TextInput {
+    solor_widgets::TextInput::new(draft)
+        .full_width(true)
+        .on_focus(move |cx| cx.set(app.typing, true))
+        .on_blur(move |cx| cx.set(app.typing, false))
+        .style_with(move |style, _| input_style(style, app.colors))
+}
+
+pub fn input_frame(app: App, cx: &mut Context<'_>) -> Div {
+    let c = app.colors;
+    let focused = cx.signal(false);
+    row()
+        .min_w(px(0.))
+        .h(px(32.))
+        .rounded(px(8.))
+        .bg(c.input)
+        .border(px(1.))
+        .border_color(focused.map(move |f| if *f { c.accent } else { c.border }))
+        .on_focus_within(move |v, cx| cx.set(focused, v))
+}
+
+pub fn framed_input(app: App, input: solor_widgets::TextInput) -> Div {
+    div().items_stretch().child(component(move |cx| {
+        input_frame(app, cx)
+            .px(px(9.))
+            .child(div().flex_1().min_w(px(0.)).child(input))
+    }))
+}
+
+pub fn search_input(
+    app: App,
+    draft: Signal<TextInputState>,
+    hint: &'static str,
+    change: impl Fn(&mut Context<'_>) -> anyhow::Result<()> + 'static,
+) -> Div {
+    row()
+        .gap(px(8.))
+        .px(px(10.))
+        .h(px(32.))
+        .rounded(px(8.))
+        .text_color(app.colors.muted)
+        .child(icon("search", 13.))
+        .child(
+            div().flex_1().min_w(px(0.)).child(
+                text_input(app, draft)
+                    .placeholder(hint)
+                    .on_change(move |_, cx| change(cx)),
+            ),
+        )
 }
 
 pub fn settings(app: App, cx: &mut Context<'_>) -> Div {

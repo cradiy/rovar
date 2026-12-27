@@ -693,7 +693,10 @@ color-styles = Colors
 color-style-detach = Detach color style
 color-style-panel-title = Color styles
 color-style-search = Find a color or style
-color-style-count = { $count } styles
+color-style-count = { $count ->
+        [one] { $count } style
+       *[other] { $count } styles
+    }
 color-style-no-matches = No matching styles
 color-style-current = Current fill
 color-style-current-stroke = Current stroke

@@ -4,11 +4,8 @@ use rovar_core::tools::Tool;
 use rovar_i18n::{Language, t};
 use solor::{
     AnchorHandle, AnchorOptions, Context, Div, Overlay, OverlayAlignment, OverlayPlacement,
-    ParentElement, Styled, component, div, px, rgba,
-    style::{BoxShadow, Cursor},
-    text,
+    ParentElement, Styled, component, div, px, rgba, style::Cursor, text,
 };
-use std::rc::Rc;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum Menu {
@@ -20,13 +17,18 @@ pub enum Menu {
     Pen,
     Zoom,
     Sort,
+    Font,
+    Picker(crate::inspector::Field),
+    Styles(bool),
 }
 
 pub fn menu_button(app: App, menu: Menu, button: Div) -> Div {
     let anchor = AnchorHandle::new();
     let options = AnchorOptions::new().gap(px(6.)).viewport_padding(px(8.));
     let options = match menu {
-        Menu::Source | Menu::Language | Menu::Sort => options.alignment(OverlayAlignment::End),
+        Menu::Source | Menu::Language | Menu::Sort | Menu::Font => {
+            options.alignment(OverlayAlignment::End)
+        }
         Menu::Move | Menu::Draw | Menu::Pen => options
             .placement(OverlayPlacement::Above)
             .alignment(OverlayAlignment::Center)
@@ -54,22 +56,7 @@ pub fn menu_button(app: App, menu: Menu, button: Div) -> Div {
 
 fn popup(app: App, menu: Menu, cx: &mut Context<'_>) -> Div {
     let c = app.colors;
-    let mut popup = div()
-        .items_stretch()
-        .p(px(6.))
-        .w(px(188.))
-        .bg(c.panel)
-        .rounded(px(12.))
-        .border(px(1.))
-        .border_color(c.border)
-        .shadow(Rc::<[_]>::from([BoxShadow::new(
-            px(0.),
-            px(8.),
-            rgba(0x00000038),
-        )
-        .blur(px(24.))]))
-        .text_color(c.text)
-        .text_size(px(12.));
+    let mut popup = super::popup(c).p(px(6.)).w(px(188.));
     if menu == Menu::Application {
         return application(app, cx, popup);
     }
@@ -92,7 +79,8 @@ fn popup(app: App, menu: Menu, cx: &mut Context<'_>) -> Div {
     };
 
     match menu {
-        Menu::Application | Menu::Source => unreachable!(),
+        Menu::Application | Menu::Source | Menu::Picker(_) | Menu::Styles(_) => unreachable!(),
+        Menu::Font => return crate::inspector::typography::font_menu(app, cx, popup),
         Menu::Language => {
             for lang in Language::available() {
                 popup = popup.child(

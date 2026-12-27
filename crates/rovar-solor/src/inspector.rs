@@ -1,8 +1,13 @@
 mod field;
+mod paint;
 mod paints;
+mod picker;
 mod properties;
 mod prototype;
+mod styles;
+pub(crate) mod typography;
 pub use field::Scrub;
+pub use picker::PaintEditor;
 
 use crate::{
     app::App,
@@ -11,18 +16,18 @@ use crate::{
     layers,
     ui::{self, Menu, alpha, button, center, empty, icon, menu_button, row, segment, show},
 };
-use field::{number, string};
-use properties::{Field, layer, selected};
+use field::number;
+pub(crate) use properties::Field;
+use properties::{layer, selected};
 use rovar_core::{
     arrangement::{Arrangement, LayoutAction},
     blend::Mode,
     property::Property::*,
     shape::ShapeKind,
-    text::TextFormat,
 };
 use rovar_i18n::{count, t};
 use solor::{Context, Div, SharedString, Styled, component, div, px, text};
-use solor_widgets::{Select, SelectOption};
+use solor_widgets::SelectOption;
 
 fn section(app: App) -> Div {
     let c = app.colors;
@@ -42,25 +47,6 @@ fn heading(label: &'static str) -> Div {
         .gap(px(8.))
         .font_weight(600)
         .child(text(t(label)))
-}
-
-fn style_select(app: App, select: Select) -> Select {
-    let c = app.colors;
-    select.full_width().style_with(move |s, _| {
-        s.height = px(32.);
-        s.min_width = px(0.).into();
-        s.radius = px(7.);
-        s.bg = c.input.into();
-        s.border_width = px(1.);
-        s.border_color = c.border;
-        s.font_size = px(12.);
-        s.value_fg = c.text;
-        s.placeholder_fg = c.muted;
-        s.chevron_fg = c.muted;
-        s.padding_x = px(8.);
-        s.gap = px(4.);
-        s.shadows = Default::default();
-    })
 }
 
 fn title(app: App, cx: &mut Context<'_>) -> Div {
@@ -116,17 +102,12 @@ fn title(app: App, cx: &mut Context<'_>) -> Div {
                 ),
         )
         .child(
-            row()
-                .h(px(32.))
+            field::frame(app, cx)
                 .px(px(8.))
                 .gap(px(10.))
-                .rounded(px(8.))
-                .bg(c.input)
-                .border(px(1.))
-                .border_color(c.border)
                 .display(selection.map(|s| show(s.2)))
                 .child(icon("pencil", 14.).text_color(c.muted))
-                .child(string(app, Name)),
+                .child(field::string(app, Name)),
         )
 }
 
@@ -198,8 +179,8 @@ fn layout(app: App, cx: &mut Context<'_>) -> Div {
         "align-start-horizontal",
         "align-center-horizontal",
         "align-end-horizontal",
-        "move-horizontal",
-        "move-vertical",
+        "columns-3",
+        "rows-3",
     ]
     .into_iter()
     .enumerate()
@@ -235,12 +216,7 @@ fn layout(app: App, cx: &mut Context<'_>) -> Div {
             .items_stretch()
             .gap(px(8.))
             .display(geometry.map(|v| show(*v)))
-            .child(
-                row()
-                    .gap(px(8.))
-                    .child(number(app, X, "X"))
-                    .child(number(app, Y, "Y")),
-            )
+            .child(field::pair(app, X, Y, ["X", "Y"]))
             .child(
                 row()
                     .gap(px(8.))
@@ -268,12 +244,128 @@ fn layout(app: App, cx: &mut Context<'_>) -> Div {
                             e.selected_shape.is_some() || e.selected_text.is_some()
                         }))
                     }))
-                    .child(number(app, Rotation, "↻")),
+                    .child(number(app, Rotation, t("rotation"))),
             ),
     )
 }
 
-fn appearance(app: App) -> Div {
+fn corners(app: App, cx: &mut Context<'_>) -> Div {
+    use rovar_core::property::Corner::*;
+    let c = app.colors;
+    let independent = app
+        .state
+        .derived(cx, |s| {
+            s.editor()?
+                .selected_shape()
+                .filter(|s| s.kind.supports_corners())
+                .map(|s| s.independent_corners)
+        })
+        .expect("corner controls");
+    let full = app
+        .state
+        .derived(cx, |s| {
+            s.editor()
+                .and_then(|e| e.selected_shape())
+                .is_some_and(|s| {
+                    let limit = s.rect.width.min(s.rect.height) / 2.;
+                    s.displayed_radii().iter().all(|&r| r == limit)
+                })
+        })
+        .expect("full corners");
+    div()
+        .items_stretch()
+        .display(independent.map(|v| show(v.is_some())))
+        .child_match(independent, move |&state| {
+            state.map(|split| {
+                component(move |cx| {
+                    let mut options = row()
+                        .p(px(3.))
+                        .gap(px(2.))
+                        .bg(c.workspace)
+                        .rounded(px(6.))
+                        .flex_shrink(0.);
+                    for (value, glyph) in [(false, "link"), (true, "scan")] {
+                        options = options.child(
+                            field::choice(app, cx, glyph, split == value)
+                                .size(px(26.))
+                                .rounded(px(4.))
+                                .on_click(move |cx| {
+                                    app.edit(cx, |e| {
+                                        e.edit_shape(|s| s.set_independent_corners(value));
+                                    })
+                                }),
+                        );
+                    }
+                    let radius = if split {
+                        row().pl(px(10.)).flex_1().child(
+                            text(t("corner-radius"))
+                                .text_color(c.muted)
+                                .text_size(px(11.)),
+                        )
+                    } else {
+                        field::inline_number(app, Radius, t("corner-radius"))
+                    };
+                    let max = center()
+                        .h(px(22.))
+                        .px(px(6.))
+                        .rounded(px(4.))
+                        .flex_shrink(0.)
+                        .cursor_pointer()
+                        .text_size(px(10.))
+                        .font_weight(500)
+                        .text_color(full.map(move |&v| if v { c.accent } else { c.muted }))
+                        .bg(full.map(move |&v| alpha(c.accent, if v { 24 } else { 0 })))
+                        .child(text(t("corners-full")))
+                        .on_click(move |cx| {
+                            if *cx.read(full)? {
+                                return Ok(());
+                            }
+                            app.edit(cx, |e| {
+                                e.edit_shape(|s| {
+                                    let radius = s.rect.width.min(s.rect.height) / 2.;
+                                    if s.independent_corners {
+                                        s.corners = Some([radius; 4])
+                                    } else {
+                                        s.radius = radius
+                                    }
+                                });
+                            })
+                        });
+                    div()
+                        .items_stretch()
+                        .gap(px(8.))
+                        .child(
+                            row()
+                                .gap(px(6.))
+                                .child(
+                                    field::frame(app, cx)
+                                        .flex_1()
+                                        .pr(px(3.))
+                                        .child(radius)
+                                        .child(max),
+                                )
+                                .child(options),
+                        )
+                        .when(split, |d| {
+                            d.child(field::pair(
+                                app,
+                                Corner(TopLeft),
+                                Corner(TopRight),
+                                [t("top-left"), t("top-right")],
+                            ))
+                            .child(field::pair(
+                                app,
+                                Corner(BottomLeft),
+                                Corner(BottomRight),
+                                [t("bottom-left"), t("bottom-right")],
+                            ))
+                        })
+                })
+            })
+        })
+}
+
+fn appearance(app: App, cx: &mut Context<'_>) -> Div {
     let current = app.state.map(|s| {
         s.editor().and_then(|e| {
             Some(SharedString::from(
@@ -281,7 +373,8 @@ fn appearance(app: App) -> Div {
             ))
         })
     });
-    let blend = Select::new(
+    let blend = field::select(
+        app,
         current,
         Mode::ALL.map(|m| SelectOption::new(m.css(), t(m.key()))),
     )
@@ -303,38 +396,10 @@ fn appearance(app: App) -> Div {
         .child(
             row()
                 .gap(px(8.))
-                .child(div().w(px(156.)).child(style_select(app, blend)))
+                .child(div().w(px(158.)).child(blend))
                 .child(number(app, LayerOpacity, "%")),
         )
-        .child(
-            row()
-                .gap(px(8.))
-                .display(app.state.map(|s| {
-                    show(
-                        s.editor()
-                            .and_then(|e| e.selected_shape())
-                            .is_some_and(|s| s.kind.supports_corners()),
-                    )
-                }))
-                .child(number(app, Radius, "R"))
-                .child(
-                    center()
-                        .h(px(32.))
-                        .px(px(12.))
-                        .rounded(px(8.))
-                        .cursor_pointer()
-                        .bg(app.colors.input)
-                        .child(text(t("corners-full")))
-                        .on_click(move |cx| {
-                            app.edit(cx, |e| {
-                                e.edit_shape(|s| {
-                                    s.radius = s.rect.width.min(s.rect.height) / 2.;
-                                    s.corners = None;
-                                });
-                            })
-                        }),
-                ),
-        )
+        .child(corners(app, cx))
         .child(
             row()
                 .gap(px(8.))
@@ -361,54 +426,6 @@ fn appearance(app: App) -> Div {
         )
 }
 
-fn typography(app: App) -> Div {
-    let c = app.colors;
-    let mut styles = row().gap(px(6.));
-    for (label, format) in [
-        ("B", TextFormat::Bold),
-        ("I", TextFormat::Italic),
-        ("U", TextFormat::Underline),
-        ("S", TextFormat::Strikethrough),
-    ] {
-        let active = move |e: &Canvas| {
-            e.selected_text()
-                .is_some_and(|t| t.editor.format_active(format))
-        };
-        styles = styles.child(
-            center()
-                .flex_1()
-                .h(px(30.))
-                .rounded(px(6.))
-                .cursor_pointer()
-                .bg(app.state.map(move |s| {
-                    if s.editor().is_some_and(active) {
-                        c.selected
-                    } else {
-                        c.input
-                    }
-                }))
-                .child(text(label))
-                .on_click(move |cx| {
-                    app.edit(cx, |e| properties::style(e, format.change(!active(e))))
-                }),
-        );
-    }
-    section(app)
-        .child(heading("typography"))
-        .child(
-            row()
-                .gap(px(8.))
-                .child(number(app, FontSize, "T"))
-                .child(number(app, FontWeight, "W")),
-        )
-        .child(
-            row()
-                .gap(px(8.))
-                .child(number(app, LineHeight, "↕"))
-                .child(number(app, LetterSpacing, "↔")),
-        )
-        .child(styles)
-}
 fn design(app: App, cx: &mut Context<'_>) -> Div {
     let c = app.colors;
     let selection = app
@@ -436,15 +453,16 @@ fn design(app: App, cx: &mut Context<'_>) -> Div {
                     .pb(px(8.))
                     .child(title(app, cx))
                     .child(layout(app, cx))
-                    .child(appearance(app))
+                    .child(appearance(app, cx))
                     .child(
-                        typography(app).display(
+                        typography::view(app, cx).display(
                             app.state.map(|s| {
                                 show(s.editor().is_some_and(|e| e.selected_text.is_some()))
                             }),
                         ),
                     )
                     .child(paints::section(app, cx, false))
+                    .child(paints::highlight(app, cx))
                     .child(paints::section(app, cx, true))
             })
         })

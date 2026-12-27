@@ -9,6 +9,11 @@ pub trait CacheSource: Sized {
     fn cache(path: &Path) -> Result<(Arc<Self>, String)>;
 }
 
+pub fn content_hash(bytes: &[u8]) -> String {
+    use sha2::{Digest, Sha256};
+    hex::encode(Sha256::digest(bytes))
+}
+
 pub trait Decode<S>: Sized {
     fn decode(path: &Path, source: &S) -> Result<(u32, u32, Self)>;
 }

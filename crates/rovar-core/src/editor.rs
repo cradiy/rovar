@@ -99,22 +99,37 @@ impl<A: Clone, T> Editor<A, T> {
     }
 
     pub fn selected_board(&self) -> Option<&Artboard<A>> {
-        self.boards.iter().find(|b| Some(b.id) == self.selected)
+        self.board_by_id(self.selected?)
     }
 
     pub fn selected_shape(&self) -> Option<&Shape<A>> {
-        self.shapes
-            .iter()
-            .find(|s| Some(s.id) == self.selected_shape)
+        let id = self.selected_shape?;
+        self.scene_index
+            .borrow()
+            .current()
+            .and_then(|index| index.shapes.get(&id))
+            .and_then(|&i| self.shapes.get(i))
+            .filter(|s| s.id == id)
+            .or_else(|| self.shapes.iter().find(|s| s.id == id))
+    }
+
+    fn selected_text_index(&self) -> Option<usize> {
+        let id = self.selected_text?;
+        self.scene_index
+            .borrow()
+            .current()
+            .and_then(|index| index.texts.get(&id).copied())
+            .filter(|&i| self.texts.get(i).is_some_and(|t| t.id == id))
+            .or_else(|| self.texts.iter().position(|t| t.id == id))
     }
 
     pub fn selected_text(&self) -> Option<&TextBox<T>> {
-        self.texts.iter().find(|t| Some(t.id) == self.selected_text)
+        self.texts.get(self.selected_text_index()?)
     }
+
     pub fn selected_text_mut(&mut self) -> Option<&mut TextBox<T>> {
-        self.texts
-            .iter_mut()
-            .find(|t| Some(t.id) == self.selected_text)
+        let index = self.selected_text_index()?;
+        self.texts.get_mut(index)
     }
 
     pub fn selection_ids(&self) -> BTreeSet<usize> {

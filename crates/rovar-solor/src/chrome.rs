@@ -74,7 +74,7 @@ pub fn titlebar(app: App, cx: &mut Context<'_>) -> Div {
         .min_tab_width(px(88.))
         .max_tab_width(px(224.))
         .chrome_wings(false)
-        .style_with_cx(move |s, r| {
+        .style_with(move |s| {
             s.root_bg = rgba(0).into();
             s.height = px(39.);
             s.tab_height = px(39.);
@@ -89,12 +89,8 @@ pub fn titlebar(app: App, cx: &mut Context<'_>) -> Div {
             s.label_font_weight = 400;
             s.tab_rest.bg = rgba(0).into();
             s.tab_rest.fg = c.muted;
-            if r.read(active)?.is_some() {
-                s.tab_selected.bg = c.hover.into();
-                s.tab_selected.fg = c.text;
-            } else {
-                s.tab_selected = s.tab_rest.clone();
-            }
+            s.tab_selected.bg = c.hover.into();
+            s.tab_selected.fg = c.text;
             s.tab_hover.bg = c.panel.into();
             s.tab_hover.fg = c.text;
             s.add_size = px(26.);
@@ -112,7 +108,6 @@ pub fn titlebar(app: App, cx: &mut Context<'_>) -> Div {
             s.preview_radius = px(12.);
             s.preview_bg = c.surface.into();
             s.preview_border_color = c.border;
-            Ok(())
         });
     let home_background = cx
         .derived(move |r| {

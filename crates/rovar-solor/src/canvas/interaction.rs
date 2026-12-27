@@ -119,6 +119,9 @@ pub fn select(editor: &mut Canvas, id: usize, add: bool) {
     } else {
         editor.select_layer(Some(id));
     }
+    if let Some(t) = editor.selected_text_mut() {
+        t.editor.editing = false;
+    }
     editor.reveal_selected_layer();
 }
 
@@ -145,42 +148,45 @@ impl Gesture {
         if self.drag.is_some() {
             return;
         }
+        let pan = event.button == Some(PointerButton::Middle) || self.space || editor.tools.hand;
+        if !pan && let Some(t) = editor.selected_text_mut() {
+            t.editor.editing = false;
+        }
         let screen = pos(event.content_position());
         let start = editor.view.unproject(screen);
         let mods = event.sample.modifiers;
-        let action =
-            if event.button == Some(PointerButton::Middle) || self.space || editor.tools.hand {
-                Action::Pan(editor.view.pan)
-            } else if let Some(tool) = editor.tools.drawing {
-                editor.select_layer(None);
-                match tool {
-                    DrawTool::Shape(ShapeKind::Bezier) => {
-                        if let Some(draft) = self.pen.as_mut() {
-                            if draft.place(start, editor.view.zoom) {
-                                self.finish_pen(editor);
-                                return;
-                            }
-                        } else {
-                            self.pen = Some(BezierDraft::new(
-                                shape(editor, ShapeKind::Bezier, start),
-                                start,
-                                start,
-                            ));
+        let action = if pan {
+            Action::Pan(editor.view.pan)
+        } else if let Some(tool) = editor.tools.drawing {
+            editor.select_layer(None);
+            match tool {
+                DrawTool::Shape(ShapeKind::Bezier) => {
+                    if let Some(draft) = self.pen.as_mut() {
+                        if draft.place(start, editor.view.zoom) {
+                            self.finish_pen(editor);
+                            return;
                         }
-                        Action::Pen
+                    } else {
+                        self.pen = Some(BezierDraft::new(
+                            shape(editor, ShapeKind::Bezier, start),
+                            start,
+                            start,
+                        ));
                     }
-                    DrawTool::Shape(kind) => Action::Draw(Box::new(Draft::new(
-                        shape(editor, kind, start),
-                        start,
-                        editor.shapes.iter().rev().find(|s| s.kind == kind),
-                    ))),
-                    _ => Action::Box(tool, drag_rect(start, start)),
+                    Action::Pen
                 }
-            } else if let Some(action) = self.pick(editor, start, screen, mods) {
-                action
-            } else {
-                return;
-            };
+                DrawTool::Shape(kind) => Action::Draw(Box::new(Draft::new(
+                    shape(editor, kind, start),
+                    start,
+                    editor.shapes.iter().rev().find(|s| s.kind == kind),
+                ))),
+                _ => Action::Box(tool, drag_rect(start, start)),
+            }
+        } else if let Some(action) = self.pick(editor, start, screen, mods) {
+            action
+        } else {
+            return;
+        };
         self.drag = Some(Motion {
             pointer: event.pointer_id(),
             screen,
@@ -246,8 +252,7 @@ impl Gesture {
                     && d.x.hypot(d.y) < 5.
             });
             self.last = Some((now, id, screen));
-            if double && let Some(item) = editor.texts.iter_mut().find(|item| item.id == id) {
-                item.editor.editing = true;
+            if double && editor.texts.iter().any(|item| item.id == id) {
                 select(editor, id, false);
                 self.text = Some(id);
                 return None;

@@ -79,13 +79,10 @@ pub fn apply_shape_field<A>(
             };
             target.a = value / 100.;
         }
-        GradientAngle if (0. ..=360.).contains(&value) => {
-            shape.paint_gradient_mut(stroke).angle = value
-        }
-        GradientPosition if (0. ..=100.).contains(&value) => {
+        GradientAngle | GradientPosition | GradientSeam => {
             return shape
                 .paint_gradient_mut(stroke)
-                .set_position(stop, value / 100.);
+                .set_number(stop, property, value);
         }
         PointX | PointY | PointRadius if !stroke => {
             return match &mut shape.fill_mode {
@@ -170,15 +167,14 @@ pub fn apply_board_field<A>(
             };
             target.a = value / 100.;
         }
-        GradientAngle if (0. ..=360.).contains(&value) => board.gradient.angle = value,
+        GradientAngle | GradientPosition | GradientSeam => {
+            return board.gradient.set_number(stop, property, value);
+        }
         PointX | PointY | PointRadius => {
             return match &mut board.fill_mode {
                 FillMode::Points(g) => g.set_number(stop, property, value),
                 _ => false,
             };
-        }
-        GradientPosition if (0. ..=100.).contains(&value) => {
-            return board.gradient.set_position(stop, value / 100.);
         }
         _ => return false,
     }

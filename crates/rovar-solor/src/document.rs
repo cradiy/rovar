@@ -11,12 +11,12 @@ use rovar_core::{
     editor::Editor,
     session::Recent,
 };
-use rovar_format::{BlockHandle, Reader, Writer};
+use rovar_format::{Reader, Writer};
 use rovar_i18n::message;
 use solor_io::FileHandle;
 use uuid::Uuid;
 
-pub type Asset = Arc<FileAsset<BlockHandle, crate::media::Picture>>;
+pub type Asset = Arc<FileAsset<crate::media::Source, crate::media::Picture>>;
 pub type Canvas = Editor<Asset>;
 
 pub struct Tab {
@@ -149,7 +149,7 @@ pub async fn load(path: PathBuf, cache: Option<&Path>) -> Result<(Loaded<Asset>,
         let snapshot = Loaded::read(&reader, |media, hash, block| {
             FileAsset::deferred(
                 media.name.clone().into(),
-                Arc::new(block),
+                Arc::new(crate::media::Source::Block(block)),
                 hash.into(),
                 media.size,
             )

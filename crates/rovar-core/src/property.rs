@@ -56,6 +56,7 @@ pub enum Property {
     Color,
     Opacity,
     GradientAngle,
+    GradientSeam,
     GradientPosition,
     PointX,
     PointY,
@@ -87,6 +88,7 @@ impl Property {
             }
             PointRadius => (1., 400., 1., 1.),
             GradientAngle => (0., 360., 1., 1.),
+            GradientSeam => (0., 50., 1., 1.),
             FontSize => (1., 1000., 1., 1.),
             LineHeight => (0.5, 10., 0.01, 0.01),
             LetterSpacing => (-1000., 1000., 0.1, 0.1),
@@ -119,7 +121,9 @@ impl Property {
             Self::LineHeight => TextProperty::LineHeight,
             Self::LetterSpacing => TextProperty::Spacing,
             Self::FontWeight => TextProperty::Weight,
-            Self::GradientAngle | Self::GradientPosition => TextProperty::Gradient,
+            Self::GradientAngle | Self::GradientSeam | Self::GradientPosition => {
+                TextProperty::Gradient
+            }
             _ => return None,
         })
     }

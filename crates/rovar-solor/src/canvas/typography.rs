@@ -10,7 +10,7 @@ use rovar_core::{
     text::{self, SYSTEM_FONT, StyledText, TextStyle},
 };
 use solor::{
-    Context, Div, PaintContext, Rgba, Styled, TextShaper, div,
+    Context, Div, PaintContext, Rgba, Signal, Styled, TextShaper, div,
     layout::Query,
     px,
     style::{FontStyle, TextAlign, TextAttributes, Typography},
@@ -212,37 +212,63 @@ pub fn label(
     })
 }
 
-fn change(app: App, cx: &mut Context<'_>, id: usize, content: &str) -> Result<()> {
-    app.edit(cx, |e| {
-        let Some(t) = e.texts.iter_mut().find(|t| t.id == id) else {
-            return;
-        };
-        let old = &t.editor.content;
-        if old == content {
+fn sync(
+    app: App,
+    cx: &mut Context<'_>,
+    id: usize,
+    uid: Uuid,
+    input: Signal<TextInputState>,
+) -> Result<()> {
+    let buffer = cx.read(input)?;
+    let selection = buffer.selection();
+    let Some(active) = cx
+        .read(app.state)?
+        .editor()
+        .and_then(|e| e.selected_text())
+        .filter(|t| t.uid == uid)
+    else {
+        return Ok(());
+    };
+    let changed = (active.editor.content != buffer.text()).then(|| buffer.text().to_owned());
+    cx.update_in_place(app.state, |s| {
+        if s.gesture.text != Some(id) {
             return;
         }
-        let common = |a: char, b: char| a == b;
-        let start = old
-            .chars()
-            .zip(content.chars())
-            .take_while(|&(a, b)| common(a, b))
-            .map(|(ch, _)| ch.len_utf8())
-            .sum::<usize>();
-        let suffix = old[start..]
-            .chars()
-            .rev()
-            .zip(content[start..].chars().rev())
-            .take_while(|&(a, b)| common(a, b))
-            .map(|(ch, _)| ch.len_utf8())
-            .sum::<usize>();
-        let range = start..old.len() - suffix;
-        e.history.borrow_mut().replace_text(
-            id,
-            &mut t.editor,
-            range,
-            &content[start..content.len() - suffix],
-            true,
-        );
+        let Some(e) = s.editor_mut() else { return };
+        let Some(t) = e.texts.iter_mut().find(|t| t.uid == uid) else {
+            return;
+        };
+        t.editor.editing = true;
+        if let Some(content) = changed.as_deref() {
+            let old = &t.editor.content;
+            let common = |a: char, b: char| a == b;
+            let start = old
+                .chars()
+                .zip(content.chars())
+                .take_while(|&(a, b)| common(a, b))
+                .map(|(ch, _)| ch.len_utf8())
+                .sum::<usize>();
+            let suffix = old[start..]
+                .chars()
+                .rev()
+                .zip(content[start..].chars().rev())
+                .take_while(|&(a, b)| common(a, b))
+                .map(|(ch, _)| ch.len_utf8())
+                .sum::<usize>();
+            let range = start..old.len() - suffix;
+            e.history.borrow_mut().replace_text(
+                id,
+                &mut t.editor,
+                range,
+                &content[start..content.len() - suffix],
+                true,
+            );
+        }
+        t.editor.move_cursor(selection.anchor, false);
+        t.editor.move_cursor(selection.head, true);
+        if changed.is_some() {
+            s.changed();
+        }
     })
 }
 
@@ -259,6 +285,7 @@ pub fn input(app: App, cx: &mut Context<'_>, id: usize) -> Div {
     let rect = project(editor.view, editor.world_rect(id).expect("mounted text"));
     let zoom = editor.view.zoom;
     let style = t.editor.styles.default.clone();
+    let uid = t.uid;
     let mut buffer = TextInputState::new(t.editor.content.clone());
     if !t.editor.content.is_empty() {
         buffer
@@ -267,6 +294,13 @@ pub fn input(app: App, cx: &mut Context<'_>, id: usize) -> Div {
         buffer.select_all();
     }
     let input = cx.signal(buffer);
+    let version = input
+        .derived(cx, |v| (v.text_revision(), v.selection()))
+        .expect("text revision");
+    let applied = cx.signal(None);
+    let changed = cx
+        .derived(move |r| Ok(*r.read(applied)? != Some(*r.read(version)?)))
+        .expect("text editing");
     let height = rect.height.max(style.size * style.line_height * zoom);
     div()
         .absolute()
@@ -274,8 +308,15 @@ pub fn input(app: App, cx: &mut Context<'_>, id: usize) -> Div {
         .top(px(rect.y))
         .w(px(rect.width.max(1.)))
         .h(px(height))
+        .on_frame_when(changed, move |_, cx| {
+            cx.set(applied, Some(*cx.read(version)?))?;
+            sync(app, cx, id, uid, input)
+        })
         .on_key_down(move |event, cx| {
             if event.key == solor::keyboard::Key::Escape {
+                cx.update_in_place(input, |buffer| {
+                    buffer.select(solor::text::TextSelection::caret(buffer.selection().head))
+                })??;
                 cx.focus(app.focus)?;
                 cx.prevent_default();
             }
@@ -289,19 +330,21 @@ pub fn input(app: App, cx: &mut Context<'_>, id: usize) -> Div {
                 .on_focus(move |cx| cx.set(app.typing, true))
                 .on_blur(move |cx| {
                     cx.set(app.typing, false)?;
+                    sync(app, cx, id, uid, input)?;
                     cx.update_in_place(app.state, |s| {
                         if s.gesture.text == Some(id) {
                             s.gesture.text = None;
                             if let Some(e) = s.editor_mut() {
                                 e.seal_text_edits();
-                                if let Some(t) = e.texts.iter_mut().find(|t| t.id == id) {
-                                    t.editor.editing = false;
+                                if let Some(t) = e.texts.iter_mut().find(|t| t.uid == uid) {
+                                    // Retain a non-empty range while focus moves to a property.
+                                    t.editor.editing = e.selected_text == Some(id)
+                                        && !t.editor.selection().is_empty();
                                 }
                             }
                         }
                     })
                 })
-                .on_change(move |value, cx| change(app, cx, id, value))
                 .style_with(move |input, _| {
                     input_style(input, app.colors);
                     input.focus_ring = Default::default();

@@ -256,6 +256,22 @@ impl LinearGradient {
         }
     }
 
+    pub fn set_number(
+        &mut self,
+        stop: usize,
+        property: super::property::Property,
+        value: f32,
+    ) -> bool {
+        use super::property::Property::*;
+        match property {
+            GradientAngle if property.accepts_number(value) => self.angle = value,
+            GradientSeam if property.accepts_number(value) => self.seam_width = value / 100.,
+            GradientPosition => return self.set_position(stop, value / 100.),
+            _ => return false,
+        }
+        true
+    }
+
     pub fn set_position(&mut self, id: usize, position: f32) -> bool {
         if !position.is_finite() || !(0. ..=1.).contains(&position) {
             return false;
