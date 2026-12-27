@@ -1,7 +1,5 @@
 use super::*;
-use crate::document::Page;
 use crate::scene::image_fill::ImagePaint;
-use crate::scene::layer::LayerGroup;
 #[cfg(test)]
 mod tests;
 use crate::{
@@ -116,18 +114,18 @@ impl Workspace {
                         let Some(AssetContent::Svg(svg)) = asset.content() else {
                             return;
                         };
-                        let [width, height] = svg.size;
-                        let scale = (0.8 * (size.width - left - right).max(1.) / view.zoom / width)
-                            .min(0.8 * (size.height - 160.).max(1.) / view.zoom / height)
-                            .min(320. / view.zoom / width.max(height))
-                            .min(1.);
+                        let [width, height] = rovar_core::asset::placement_size(
+                            svg.size,
+                            [size.width - left - right, size.height - 160.],
+                            view.zoom,
+                        );
                         let center =
                             view.world(point((left + size.width - right) / 2., size.height / 2.));
                         let rect = Rect {
-                            x: origin.map_or(center.x - width * scale / 2., |p| p.x),
-                            y: origin.map_or(center.y - height * scale / 2., |p| p.y),
-                            width: width * scale,
-                            height: height * scale,
+                            x: origin.map_or(center.x - width / 2., |p| p.x),
+                            y: origin.map_or(center.y - height / 2., |p| p.y),
+                            width,
+                            height,
                         };
                         this.import_svg(Pending { asset, page, rect }, window, cx);
                     }
@@ -188,9 +186,15 @@ impl Workspace {
             (None, pending.rect)
         };
         let root = if let Some(nodes) = svg.editable.as_ref().ok().filter(|_| convert) {
-            let root = add_group(&mut page, &pending.asset.name(), 1., board, None);
-            insert_nodes(&mut page, nodes, board, root, rect, svg.size);
-            root
+            rovar_core::svg::Import {
+                board,
+                parent: None,
+                name: &pending.asset.name(),
+                rect,
+                size: svg.size,
+                nodes,
+            }
+            .insert(&mut page, path_name)
         } else {
             let id = page.next_id;
             page.next_id += 1;
@@ -366,104 +370,9 @@ impl Workspace {
     }
 }
 
-pub(in crate::editor) fn add_group(
-    page: &mut Page,
-    name: &str,
-    opacity: f32,
-    board: Option<usize>,
-    parent: Option<usize>,
-) -> usize {
-    let id = page.next_id;
-    page.next_id += 1;
-    page.hierarchy.groups.insert(
-        id,
-        LayerGroup {
-            uid: uuid::Uuid::new_v4(),
-            name: if name.is_empty() {
-                "SVG group".into()
-            } else {
-                name.into()
-            },
-            board,
-            boolean: None,
-            mask: None,
-            layer: crate::scene::layer::LayerState {
-                opacity,
-                ..Default::default()
-            },
-        },
-    );
-    if let Some(parent) = parent {
-        page.hierarchy.parents.insert(id, parent);
-    }
-    page.hierarchy.order.push(id);
-    id
-}
-
-pub(in crate::editor) fn insert_nodes(
-    page: &mut Page,
-    nodes: &[rovar_svg::Node],
-    board: Option<usize>,
-    parent: usize,
-    rect: Rect,
-    size: [f32; 2],
-) {
-    for node in nodes {
-        match node {
-            rovar_svg::Node::Group {
-                name,
-                opacity,
-                children,
-            } => {
-                let id = add_group(page, name, *opacity, board, Some(parent));
-                insert_nodes(page, children, board, id, rect, size);
-            }
-            rovar_svg::Node::Path {
-                name,
-                color,
-                points,
-                closed,
-                stroke_width,
-            } => {
-                let id = page.next_id;
-                page.next_id += 1;
-                let mut shape = Shape::new(id, board, ShapeKind::Bezier, rect);
-                if !name.is_empty() {
-                    shape.name = name.clone();
-                }
-                let transform = |p: [f32; 2]| {
-                    rovar_core::geometry::point(
-                        rect.x + p[0] * rect.width / size[0],
-                        rect.y + p[1] * rect.height / size[1],
-                    )
-                };
-                let nodes: Vec<_> = points
-                    .iter()
-                    .map(|p| crate::scene::bezier::Node {
-                        anchor: transform(p.anchor),
-                        incoming: transform(p.incoming),
-                        outgoing: transform(p.outgoing),
-                        smooth: false,
-                    })
-                    .collect();
-                shape.set_bezier(&nodes, *closed);
-                shape.color = rovar_core::paint::Rgba {
-                    r: color[0],
-                    g: color[1],
-                    b: color[2],
-                    a: color[3],
-                };
-                if let Some(width) = stroke_width {
-                    shape.fill_enabled = false;
-                    shape.stroke.enabled = true;
-                    shape.stroke.align = crate::scene::shape::StrokeAlign::Center;
-                    shape.stroke.width = width * rect.width / size[0];
-                    shape.stroke.color = shape.color;
-                }
-                page.shapes.push(shape);
-                page.hierarchy.parents.insert(id, parent);
-                page.hierarchy.order.push(id);
-            }
-        }
-    }
+pub(super) fn path_name(id: usize) -> String {
+    crate::i18n::message(
+        "object-name",
+        &[("kind", t("tool-pen").into()), ("id", id.to_string())],
+    )
 }

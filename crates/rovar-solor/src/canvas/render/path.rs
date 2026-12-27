@@ -11,6 +11,7 @@ use std::rc::Rc;
 
 pub struct Path {
     rect: Rect,
+    pub rotation: f32,
     contours: Vec<Rc<[Origin]>>,
     closed: bool,
     radius: Option<f32>,
@@ -86,6 +87,7 @@ impl Path {
         .then_some(key.radii[0]);
         Self {
             rect,
+            rotation,
             contours,
             closed: !key.kind.is_path() || key.closed,
             radius,

@@ -39,35 +39,9 @@ impl Workspace {
             .map(|s| self.editable_path(s))
     }
     fn commit_nodes(&mut self, path: EditablePath, cx: &mut Context<Self>) {
-        self.vector_hover = None;
-        let Some(index) = self
-            .shapes
-            .iter()
-            .position(|s| Some(s.id) == self.selected_shape)
-        else {
+        self.seal_text_edits(cx);
+        if !self.apply_node_path(&path) {
             return;
-        };
-        let before = self.shapes[index].clone();
-        if !path.apply(&mut self.shapes[index]) {
-            return;
-        }
-        let node_before = self.selected_node;
-        self.selected_node = path.selected().map(|i| (before.id, i));
-        if self.shapes[index] != before {
-            self.seal_text_edits(cx);
-            let mut changes: Vec<_> = self
-                .remove_unsupported_background_blur(before.id)
-                .into_iter()
-                .collect();
-            changes.extend([
-                Change::NodeSelection { value: node_before },
-                Change::Shape {
-                    id: before.id,
-                    index,
-                    value: Some(Box::new(before)),
-                },
-            ]);
-            self.history.borrow_mut().record(changes, None);
         }
         if !path.closed() {
             self.inspector.stroke_editing = true;

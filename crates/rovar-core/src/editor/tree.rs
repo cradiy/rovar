@@ -33,16 +33,21 @@ impl LayerTree {
 }
 
 impl<A: Clone + PartialEq, T> Editor<A, T> {
+    pub fn reveal_layer(&mut self, id: usize) {
+        for parent in self.ancestors(id) {
+            self.layer_tree.folded.remove(&parent);
+        }
+        self.layer_tree.reveal.set(Some(id));
+    }
+
     pub fn reveal_selected_layer(&mut self) {
         let selection = (self.pages.generation, self.selection_ids());
         if self.layer_tree.selection.as_ref() == Some(&selection) {
             return;
         }
-        self.layer_tree.reveal.set(selection.1.first().copied());
-        for &id in &selection.1 {
-            for parent in self.ancestors(id) {
-                self.layer_tree.folded.remove(&parent);
-            }
+        self.layer_tree.reveal.set(None);
+        for &id in selection.1.iter().rev() {
+            self.reveal_layer(id);
         }
         self.layer_tree.selection = Some(selection);
     }

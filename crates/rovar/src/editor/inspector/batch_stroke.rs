@@ -2,7 +2,7 @@ use super::effects::button;
 use super::*;
 use crate::scene::paint::PaintBackground;
 use crate::scene::shape::Stroke;
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeSet;
 use uic::components::popover::PopoverState;
 
 pub(super) struct Controls {
@@ -26,20 +26,7 @@ impl Workspace {
             self.inspector.batch_stroke = None;
             return;
         }
-        let mut targets = Vec::new();
-        let mut shared = None;
-        for s in &self.model.shapes {
-            if !ids.contains(&s.id) || s.kind.is_asset() {
-                continue;
-            }
-            let top = s.stroke_layers.last().unwrap_or(&s.stroke);
-            if targets.is_empty() {
-                shared = top.enabled.then_some(top);
-            } else if shared != Some(top) {
-                shared = None;
-            }
-            targets.push((s.id, s.stroke_layers.len()));
-        }
+        let (targets, shared) = self.model.batch_stroke_targets(ids);
         if targets.is_empty() {
             self.inspector.batch_stroke = None;
             return;
@@ -234,34 +221,7 @@ impl Workspace {
         {
             return;
         }
-        // The first drag update already saved the complete inverse.
-        if self.history.borrow().is_previewing() && self.history.borrow().can_merge(None) {
-            for shape in &mut self.shapes {
-                if ids.contains(&shape.id) && !shape.kind.is_asset() {
-                    edit(shape);
-                }
-            }
-            self.history.borrow_mut().mark_changed();
-            cx.notify();
-            return;
-        }
-        let mut values = BTreeMap::new();
-        for shape in &mut self.shapes {
-            if !ids.contains(&shape.id) || shape.kind.is_asset() {
-                continue;
-            }
-            let before = (shape.stroke.clone(), shape.stroke_layers.clone());
-            edit(shape);
-            if shape.stroke != before.0 || shape.stroke_layers != before.1 {
-                values.insert(shape.id, before);
-            }
-        }
-        if !values.is_empty() {
-            let change = Change::Strokes {
-                values,
-                selection: self.selection_ids(),
-            };
-            self.history.borrow_mut().record(vec![change], None);
+        if self.edit_strokes(&ids, edit) {
             cx.notify();
         }
     }

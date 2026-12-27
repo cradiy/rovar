@@ -37,7 +37,7 @@ fn scan(app: App, cx: &mut Context<'_>, loading: Signal<bool>) -> Result<()> {
     Ok(())
 }
 
-fn family_name(family: &str) -> &str {
+pub(crate) fn family_name(family: &str) -> &str {
     if family == SYSTEM_FONT {
         t("settings-system-font")
     } else {
@@ -45,15 +45,16 @@ fn family_name(family: &str) -> &str {
     }
 }
 
-fn font_item(app: App, cx: &mut Context<'_>, family: String) -> Div {
+fn font_item(
+    app: App,
+    cx: &mut Context<'_>,
+    family: String,
+    active: bool,
+    choose: impl Fn(&str, &mut Context<'_>) -> Result<()> + 'static,
+) -> Div {
     let hover = cx.signal(false);
     let c = app.colors;
     let label = family_name(&family).to_owned();
-    let active = cx
-        .read(app.state)
-        .ok()
-        .and_then(|s| s.editor()?.selected_text())
-        .is_some_and(|t| t.editor.effective_style().family.as_ref() == family);
     row()
         .h(px(32.))
         .px(px(8.))
@@ -73,16 +74,36 @@ fn font_item(app: App, cx: &mut Context<'_>, family: String) -> Div {
         .when(active, |el| {
             el.child(icon("check", 14.).text_color(c.accent))
         })
-        .on_click(move |cx| {
-            cx.focus(app.focus)?;
-            cx.set(app.menu, None)?;
-            app.edit(cx, |e| {
-                properties::style(e, StyleChange::Family(family.as_str().into()))
-            })
-        })
+        .on_click(move |cx| choose(&family, cx))
 }
 
 pub(crate) fn font_menu(app: App, cx: &mut Context<'_>, popup: Div) -> Div {
+    family_picker(
+        app,
+        cx,
+        popup,
+        |s, family| {
+            s.editor()
+                .and_then(|e| e.selected_text())
+                .is_some_and(|t| t.editor.effective_style().family.as_ref() == family)
+        },
+        move |family, cx| {
+            cx.focus(app.focus)?;
+            cx.set(app.menu, None)?;
+            app.edit(cx, |e| {
+                properties::style(e, StyleChange::Family(family.into()))
+            })
+        },
+    )
+}
+
+pub(crate) fn family_picker(
+    app: App,
+    cx: &mut Context<'_>,
+    popup: Div,
+    active: impl Fn(&crate::app::Studio, &str) -> bool + Copy + 'static,
+    choose: impl Fn(&str, &mut Context<'_>) -> Result<()> + Copy + 'static,
+) -> Div {
     let c = app.colors;
     let loading = cx.signal(false);
     if app.fonts.items(cx).expect("font families").is_empty() {
@@ -140,7 +161,11 @@ pub(crate) fn font_menu(app: App, cx: &mut Context<'_>, popup: Div) -> Div {
                 }
                 div().h(px(258.)).items_stretch().child(
                     uniform_list(fonts, px(32.), move |family| {
-                        component(move |cx| font_item(app, cx, family))
+                        component(move |cx| {
+                            let checked =
+                                cx.read(app.state).ok().is_some_and(|s| active(s, &family));
+                            font_item(app, cx, family, checked, choose)
+                        })
                     })
                     .flex_1()
                     .min_h(px(0.)),

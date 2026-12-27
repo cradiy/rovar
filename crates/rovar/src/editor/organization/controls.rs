@@ -46,38 +46,7 @@ impl Workspace {
             return;
         };
         let name = self.rename_input.read(cx).value().trim().to_owned();
-        if commit && self.layer_editable(id) && !name.is_empty() && name != self.layer_name(id, cx)
-        {
-            let change = if let Some((index, b)) =
-                self.boards.iter_mut().enumerate().find(|(_, b)| b.id == id)
-            {
-                let before = b.clone();
-                b.name = name;
-                Change::Board {
-                    id,
-                    index,
-                    value: Some(before),
-                }
-            } else if let Some((index, s)) =
-                self.shapes.iter_mut().enumerate().find(|(_, s)| s.id == id)
-            {
-                let before = s.clone();
-                s.name = name;
-                Change::Shape {
-                    id,
-                    index,
-                    value: Some(Box::new(before)),
-                }
-            } else {
-                let before = self.snapshot_hierarchy();
-                if let Some(g) = self.hierarchy.groups.get_mut(&id) {
-                    g.name = name;
-                } else {
-                    self.hierarchy.names.insert(id, name);
-                }
-                before
-            };
-            self.history.borrow_mut().record(vec![change], None);
+        if commit && name != self.layer_name(id, cx) && self.rename_layer(id, &name) {
             self.sync_fields(cx);
         }
         if self.rename_input.focus_handle(cx).is_focused(window) {
@@ -159,16 +128,7 @@ impl Workspace {
         let Some((target, above)) = drag.target.filter(|_| drag.moved) else {
             return;
         };
-        let parent = self.layer_parent(target);
-        if let Some(order) = rovar_core::layer::order::move_to(
-            self.ordered_children(parent),
-            &drag.ids,
-            target,
-            above,
-        ) {
-            let before = self.snapshot_hierarchy();
-            self.set_sibling_order(&order);
-            self.history.borrow_mut().record(vec![before], None);
+        if self.move_layers_to(&drag.ids, target, above) {
             cx.notify();
         }
     }

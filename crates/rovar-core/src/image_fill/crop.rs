@@ -1,10 +1,11 @@
 use super::{ImageFill, ImageFit, Placement};
 use crate::{
     asset::FileAsset,
+    editor::Editor,
     geometry::{Point, Rect, around, center, vector},
     history::Change,
     paint::FillMode,
-    presentation::{Trigger, property::Property},
+    presentation::{Action, Trigger, property::Property},
     shape::{Artboard, Shape, ShapeKind},
 };
 use std::sync::Arc;
@@ -16,6 +17,7 @@ pub enum Target<A> {
         generation: usize,
         source: usize,
         trigger: Trigger,
+        step: usize,
         property: Box<Property<A>>,
     },
 }
@@ -100,11 +102,22 @@ impl<A: Clone> ImageFill<A> {
     }
 }
 
-pub fn primary<A: Clone>(
+fn layer<A: Clone>(
     id: usize,
+    index: usize,
     shapes: &[Shape<A>],
     boards: &[Artboard<A>],
 ) -> Option<(ImageFill<A>, Target<A>)> {
+    if index > 0 {
+        let fills = shapes
+            .iter()
+            .find(|s| s.id == id)
+            .map(|s| &s.fill_layers)
+            .or_else(|| boards.iter().find(|b| b.id == id).map(|b| &b.fill_layers))?;
+        let fill = fills.get(index - 1)?;
+        return (fill.enabled && fill.fill_mode == FillMode::Image)
+            .then(|| (fill.image_fill.clone(), Target::Fill(index)));
+    }
     if let Some(shape) = shapes.iter().find(|s| s.id == id) {
         if shape.kind == ShapeKind::Image {
             return Some((ImageFill::media(shape), Target::Media));
@@ -118,44 +131,130 @@ pub fn primary<A: Clone>(
         .map(|b| (b.image_fill.clone(), Target::Fill(0)))
 }
 
-impl<A: Clone + PartialEq> Crop<A> {
-    pub fn commit_primary(
-        &self,
-        shapes: &mut [Shape<A>],
-        boards: &mut [Artboard<A>],
-    ) -> Option<Change<A>> {
-        let id = self.id;
-        let (current, target) = primary(id, shapes, boards)?;
-        if !matches!(
-            (&self.target, target),
-            (Target::Media, Target::Media) | (Target::Fill(0), Target::Fill(0))
-        ) || current.asset != self.image.asset
-            || current.placement == self.image.placement
-        {
+type Asset<S, C> = Arc<FileAsset<S, C>>;
+
+impl<S, C, T> Editor<Asset<S, C>, T> {
+    pub fn layer_crop(&self, id: usize, index: usize) -> Option<Crop<Asset<S, C>>> {
+        if !self.layer_editable(id) {
             return None;
         }
-        if let Some(index) = shapes.iter().position(|s| s.id == id) {
-            let shape = &mut shapes[index];
-            let before = Box::new(shape.clone());
-            if matches!(self.target, Target::Media) {
-                shape.media_placement = self.image.placement;
-            } else {
-                shape.image_fill.placement = self.image.placement;
-            }
-            Some(Change::Shape {
-                id,
-                index,
-                value: Some(before),
-            })
-        } else {
-            let index = boards.iter().position(|b| b.id == id)?;
-            let before = boards[index].clone();
-            boards[index].image_fill.placement = self.image.placement;
-            Some(Change::Board {
-                id,
-                index,
-                value: Some(before),
-            })
+        let (image, target) = layer(id, index, &self.shapes, &self.boards)?;
+        Crop::new(
+            id,
+            target,
+            self.world_rect(id)?,
+            self.object_rotation(id),
+            image,
+        )
+    }
+
+    pub fn action_crop(
+        &self,
+        source: usize,
+        trigger: Trigger,
+        step: usize,
+    ) -> Option<Crop<Asset<S, C>>> {
+        if !self.layer_editable(source) {
+            return None;
         }
+        let action = self.hierarchy.interactions.get(&source)?.action(trigger)?;
+        let Action::SetProperty {
+            target: id,
+            property,
+        } = action.steps().get(step)?
+        else {
+            return None;
+        };
+        let paint = property.paint().filter(|p| p.mode == FillMode::Image)?;
+        let target = Target::Action {
+            generation: self.pages.generation,
+            source,
+            trigger,
+            step,
+            property: Box::new(property.clone()),
+        };
+        Crop::new(
+            *id,
+            target,
+            self.world_rect(*id)?,
+            self.object_rotation(*id),
+            paint.image.clone(),
+        )
+    }
+}
+
+impl<A: Clone + PartialEq, T> Editor<A, T> {
+    pub fn commit_crop(&mut self, crop: &Crop<A>) {
+        let id = crop.id;
+        let placement = crop.image.placement;
+        let index = match &crop.target {
+            Target::Action {
+                generation,
+                source,
+                trigger,
+                step,
+                property,
+            } => {
+                if self.pages.generation == *generation && self.is_selected(*source) {
+                    self.edit_interaction(*source, |item| {
+                        if let Some(Action::SetProperty {
+                            target,
+                            property: current,
+                        }) = item.step_mut(*trigger, *step)
+                            && *target == id
+                            && current == property.as_ref()
+                            && let Some(paint) = current.paint_mut()
+                        {
+                            paint.image.placement = placement;
+                        }
+                    });
+                }
+                return;
+            }
+            Target::Media => 0,
+            Target::Fill(index) => *index,
+        };
+        let Some((current, target)) = layer(id, index, &self.shapes, &self.boards) else {
+            return;
+        };
+        if !self.layer_editable(id)
+            || matches!(crop.target, Target::Media) != matches!(target, Target::Media)
+            || current.asset != crop.image.asset
+            || current.placement == placement
+        {
+            return;
+        }
+        let change = if let Some(i) = self.shapes.iter().position(|s| s.id == id) {
+            let shape = &mut self.shapes[i];
+            let before = Box::new(shape.clone());
+            match target {
+                Target::Media => shape.media_placement = placement,
+                Target::Fill(0) => shape.image_fill.placement = placement,
+                Target::Fill(n) => shape.fill_layers[n - 1].image_fill.placement = placement,
+                Target::Action { .. } => unreachable!(),
+            }
+            Change::Shape {
+                id,
+                index: i,
+                value: Some(before),
+            }
+        } else {
+            let Some(i) = self.boards.iter().position(|b| b.id == id) else {
+                return;
+            };
+            let board = &mut self.boards[i];
+            let before = board.clone();
+            if index == 0 {
+                board.image_fill.placement = placement;
+            } else {
+                board.fill_layers[index - 1].image_fill.placement = placement;
+            }
+            Change::Board {
+                id,
+                index: i,
+                value: Some(before),
+            }
+        };
+        self.history.borrow_mut().record(vec![change], None);
     }
 }

@@ -1,14 +1,18 @@
-use super::{Edit, choose, commands::context_target, zoom};
+use super::{Edit, Zoom, choose, commands::context_target, vector, zoom};
+use super::{Inline, corners, spacing};
 use anyhow::Result;
 use rovar_core::{
     drawing::{BezierDraft, Draft},
     geometry::{Point, Rect, around, center, point, snap_line},
     history::Change,
+    layer::LayerState,
+    presentation::connections::Connection,
     selection::{
         Marquee, drag_rect,
         resize::{Drag, Handle, Item},
     },
     shape::{Shape, ShapeKind},
+    snapping::Snapping,
     text::TextBuffer,
     tools::{DrawTool, Tool},
 };
@@ -33,6 +37,13 @@ pub struct Gesture {
     pub size: Cell<Size>,
     pub paragraphs: super::typography::Cache,
     pub pen: Option<BezierDraft<Asset>>,
+    pub crop: Option<Box<super::crop::State>>,
+    pub(super) corner_hover: Option<rovar_core::drawing::corners::Target>,
+    pub(super) snapping: Snapping,
+    pub(super) measure_target: Option<usize>,
+    pointer: Cell<Option<Point>>,
+    pub inline: Option<Inline>,
+    pub(super) gap_hover: Option<usize>,
     pub text: Option<usize>,
     pub drag: Option<Motion>,
     pub space: bool,
@@ -45,12 +56,22 @@ pub struct Motion {
     pointer: PointerId,
     start: Point,
     screen: Point,
-    pub action: Action,
+    pub(super) action: Action,
     moved: bool,
 }
 
-pub enum Action {
+pub(super) enum Action {
     Pan(Point),
+    Path(Box<vector::Drag>),
+    Corner(Box<corners::Edit>),
+    Gradient(Box<super::gradient::Drag>),
+    Spacing(Box<spacing::Drag>),
+    Rotate {
+        id: usize,
+        pivot: Point,
+        before: LayerState,
+    },
+    Connect(Box<Connection<Asset>>, (f32, f32)),
     Move(Vec<Change<Asset>>),
     Marquee(Marquee),
     Resize {
@@ -90,7 +111,8 @@ pub fn shape_label(kind: ShapeKind) -> &'static str {
         ShapeKind::Polygon => "shape-polygon",
         ShapeKind::Star => "shape-star",
         ShapeKind::Arrow => "shape-arrow",
-        ShapeKind::Image | ShapeKind::Svg => "shape-image",
+        ShapeKind::Image => "shape-image",
+        ShapeKind::Svg => return "SVG",
         ShapeKind::Video => "shape-video",
         ShapeKind::Audio => "shape-audio",
         ShapeKind::Line => "shape-line",
@@ -128,7 +150,11 @@ pub struct ResizeFrame {
 
 impl ResizeFrame {
     pub fn new(e: &Canvas) -> Option<Self> {
-        if e.tools.hand || e.tools.drawing.is_some() {
+        if e.tools.hand
+            || e.tools.drawing.is_some()
+            || e.vector_edit.is_some()
+            || e.selected_shape().is_some_and(|s| s.kind.is_line())
+        {
             return None;
         }
         if !e.multi_selection.is_empty() {
@@ -195,9 +221,49 @@ pub(super) fn commit_shape(editor: &mut Canvas, shape: Shape<Asset>) {
     editor.tools.choose(Tool::Move);
 }
 
+fn rotation_handle(e: &Canvas, p: Point) -> Option<(usize, Point, LayerState)> {
+    let id = e.selected_text.or(e.selected_shape)?;
+    if !e.multi_selection.is_empty()
+        || e.vector_edit.is_some()
+        || e.tools.hand
+        || e.tools.drawing.is_some()
+        || !e.layer_editable(id)
+    {
+        return None;
+    }
+    let rect = e.world_rect(id)?;
+    let layer = e.layer_info(id)?.0;
+    let pivot = center(rect);
+    let local = around(p, pivot, -layer.rotation) - pivot;
+    let dx = (local.x.abs() - rect.width * 0.5) * e.view.zoom;
+    let dy = (local.y.abs() - rect.height * 0.5) * e.view.zoom;
+    ((9. ..=25.).contains(&dx) && (9. ..=25.).contains(&dy)).then_some((
+        id,
+        e.view.project(pivot),
+        layer,
+    ))
+}
+
 impl Gesture {
     pub fn idle(&self) -> bool {
         self.drag.is_none() && self.pen.is_none()
+    }
+
+    pub(super) fn port(
+        &self,
+        e: &Canvas,
+        index: &rovar_core::scene_index::Index,
+    ) -> Option<(usize, Point)> {
+        if !self.idle()
+            || e.vector_edit.is_some()
+            || self.space
+            || self.text.is_some()
+            || e.tools.hand
+            || e.tools.drawing.is_some()
+        {
+            return None;
+        }
+        e.connection_port(index)
     }
 
     fn finish_pen(&mut self, editor: &mut Canvas) {
@@ -208,7 +274,7 @@ impl Gesture {
         }
     }
 
-    fn press(&mut self, editor: &mut Canvas, event: &PointerEvent) {
+    fn press(&mut self, editor: &mut Canvas, event: &PointerEvent, handle: Option<Action>) {
         if self.drag.is_some() {
             return;
         }
@@ -217,12 +283,26 @@ impl Gesture {
             t.editor.editing = false;
         }
         let screen = pos(event.content_position());
-        let start = editor.view.unproject(screen);
+        self.measure_target = None;
+        let mut start = editor.view.unproject(screen);
         let mods = event.sample.modifiers;
+        self.snapping.bypass = mods.alt;
         let action = if pan {
             Action::Pan(editor.view.pan)
+        } else if let Some(action) = handle {
+            if matches!(action, Action::Gradient(_)) {
+                self.last = None;
+                editor.history.borrow_mut().begin_preview();
+            }
+            action
         } else if let Some(tool) = editor.tools.drawing {
             editor.select_layer(None);
+            if !matches!(tool, DrawTool::Shape(ShapeKind::Pen | ShapeKind::Bezier)) {
+                editor.prepare_snapping(&mut self.snapping, &Default::default(), false);
+                start = self
+                    .snapping
+                    .snap_point(editor.view.zoom, start, [true; 2], None);
+            }
             match tool {
                 DrawTool::Shape(ShapeKind::Bezier) => {
                     if let Some(draft) = self.pen.as_mut() {
@@ -251,6 +331,7 @@ impl Gesture {
         } else {
             return;
         };
+        self.corner_hover = None;
         self.drag = Some(Motion {
             pointer: event.pointer_id(),
             screen,
@@ -260,6 +341,18 @@ impl Gesture {
         });
     }
 
+    fn double_click(&mut self, id: usize, screen: Point) -> bool {
+        let now = Instant::now();
+        let double = self.last.is_some_and(|(time, last, p)| {
+            let d = screen - p;
+            last == id
+                && now.duration_since(time) < Duration::from_millis(400)
+                && d.x.hypot(d.y) < 5.
+        });
+        self.last = (!double).then_some((now, id, screen));
+        double
+    }
+
     fn pick(
         &mut self,
         editor: &mut Canvas,
@@ -267,6 +360,43 @@ impl Gesture {
         screen: Point,
         mods: Modifiers,
     ) -> Option<Action> {
+        if let Some(id) = editor.vector_edit {
+            if let Some(hit) = vector::hit(editor, p) {
+                let double = self.double_click(id, screen);
+                return vector::Drag::begin(editor, hit, double).map(Action::Path);
+            }
+            editor.selected_node = None;
+            editor.vector_hover = None;
+            if Self::hit_layer(editor, p, screen) == Some(id) {
+                self.last = None;
+                return None;
+            }
+            editor.end_vector_edit();
+            self.last = None;
+        }
+        if let Some(drag) = spacing::Drag::begin(editor, screen) {
+            self.last = None;
+            return Some(Action::Spacing(drag));
+        }
+        if let Some((target, true)) = corners::near(editor, screen, self.corner_hover) {
+            if self.double_click(target.id, screen) {
+                editor.start_vector_edit(target.id);
+                return None;
+            }
+            let edit = corners::Edit::new(target, editor.selected_shape()?.clone(), mods.alt);
+            return Some(Action::Corner(Box::new(edit)));
+        }
+        if let Some(end) = vector::Drag::endpoint(editor, screen) {
+            self.last = None;
+            return Some(Action::Path(vector::Drag::line(
+                editor.selected_shape()?,
+                end,
+            )));
+        }
+        if let Some((id, pivot, before)) = rotation_handle(editor, p) {
+            self.last = None;
+            return Some(Action::Rotate { id, pivot, before });
+        }
         let selected = editor.selection_ids();
         if let Some(frame) = ResizeFrame::new(editor)
             && let Some(handle) = frame.hit(p, editor.view.zoom)
@@ -293,17 +423,20 @@ impl Gesture {
             });
         }
         if let Some(id) = Self::hit_layer(editor, p, screen) {
-            let now = Instant::now();
-            let double = self.last.is_some_and(|(time, last, point)| {
-                let d = screen - point;
-                last == id
-                    && now.duration_since(time) < Duration::from_millis(400)
-                    && d.x.hypot(d.y) < 5.
-            });
-            self.last = Some((now, id, screen));
+            let double = !mods.shift && self.double_click(id, screen);
+            if double && let Some(crop) = editor.layer_crop(id, 0) {
+                select(editor, id, false);
+                self.last = None;
+                self.crop = Some(Box::new(crop));
+                return None;
+            }
             if double && editor.texts.iter().any(|item| item.id == id) {
                 select(editor, id, false);
                 self.text = Some(id);
+                return None;
+            }
+            if double && editor.start_vector_edit(id) {
+                editor.reveal_selected_layer();
                 return None;
             }
             let target = if mods.secondary() || double || selected.contains(&id) {
@@ -313,9 +446,14 @@ impl Gesture {
             };
             if mods.shift {
                 select(editor, target, true);
+                if editor.is_selected(target) {
+                    editor.reveal_layer(target);
+                }
                 return None;
             }
-            if !selected.contains(&target) {
+            if selected.contains(&target) {
+                editor.reveal_layer(target);
+            } else {
                 select(editor, target, false);
             }
             Some(Action::Move(editor.before_geometry()))
@@ -355,12 +493,35 @@ impl Gesture {
 
     fn motion(&mut self, editor: &mut Canvas, event: &PointerEvent) {
         let screen = pos(event.content_position());
-        let world = editor.view.unproject(screen);
-        let Some(motion) = self
+        self.pointer.set(Some(screen));
+        if self
             .drag
-            .as_mut()
-            .filter(|drag| drag.pointer == event.pointer_id())
-        else {
+            .as_ref()
+            .is_some_and(|d| d.pointer != event.pointer_id())
+        {
+            return;
+        }
+        self.update_drag(editor, screen, event.sample.modifiers);
+    }
+
+    fn measurement(&self, e: &Canvas, alt: bool) -> Option<usize> {
+        if !alt
+            || self.space
+            || self.crop.is_some()
+            || self.text.is_some()
+            || !self.idle()
+            || e.tools.hand
+            || e.tools.drawing.is_some()
+            || e.vector_edit.is_some()
+        {
+            return None;
+        }
+        e.measurement_target(e.view.unproject(self.pointer.get()?))
+    }
+
+    fn update_drag(&mut self, editor: &mut Canvas, screen: Point, mods: Modifiers) {
+        let world = editor.view.unproject(screen);
+        let Some(motion) = self.drag.as_mut() else {
             if let Some(draft) = &mut self.pen {
                 draft.hover = Some(world);
             }
@@ -370,24 +531,58 @@ impl Gesture {
         if !motion.moved && delta.x.hypot(delta.y) < 2. {
             return;
         }
+        if !motion.moved
+            && (matches!(
+                motion.action,
+                Action::Move(_) | Action::Resize { .. } | Action::ResizeSelection { .. }
+            ) || matches!(motion.action, Action::Path(_) if editor.vector_edit.is_none()))
+        {
+            editor.prepare_snapping(
+                &mut self.snapping,
+                &editor.selection_ids(),
+                matches!(motion.action, Action::Move(_)),
+            );
+        }
         motion.moved = true;
-        let shift = event.sample.modifiers.shift;
+        self.snapping.bypass = mods.alt;
+        self.last = None;
+        let shift = mods.shift;
         let start = motion.start;
         let d = world - start;
         let z = editor.view.zoom;
         match &mut motion.action {
             Action::Pan(pan) => editor.view.pan = *pan + delta,
+            Action::Path(drag) => drag.update(editor, start, world, shift, &mut self.snapping),
+            Action::Gradient(drag) => drag.update(editor, delta, shift),
+            Action::Spacing(drag) => drag.update(editor, delta, shift),
+            Action::Rotate { id, pivot, before } => {
+                if let Some(angle) = rovar_core::selection::rotation(
+                    before.rotation,
+                    *pivot,
+                    motion.screen,
+                    screen,
+                    shift,
+                ) && let Some(layer) = editor.layer_state_mut(*id)
+                {
+                    layer.rotation = angle;
+                }
+            }
+            Action::Corner(edit) => corners::update(editor, edit, d, mods.alt),
+            Action::Connect(drag, (left, right)) => {
+                let size = self.size.get();
+                let inside = screen.x >= *left
+                    && screen.x <= size.width.get() - *right
+                    && screen.y >= 0.
+                    && screen.y <= size.height.get();
+                drag.update(editor, world, inside);
+            }
             Action::Move(before) => {
-                let d = if shift {
-                    if d.x.abs() > d.y.abs() {
-                        point(d.x, 0.)
-                    } else {
-                        point(0., d.y)
-                    }
-                } else {
-                    d
+                let (d, axes) = match (shift, d.x.abs() > d.y.abs()) {
+                    (true, true) => (point(d.x, 0.), [true, false]),
+                    (true, false) => (point(0., d.y), [false, true]),
+                    _ => (d, [true; 2]),
                 };
-                editor.move_selection(before, d);
+                editor.move_selection(before, self.snapping.snap_delta_on_axes(z, d, axes));
             }
             Action::Resize {
                 id,
@@ -397,14 +592,21 @@ impl Gesture {
                 ..
             } => {
                 let locked = editor.layer_info(*id).is_some_and(|(s, _)| s.aspect_locked);
+                let origin = editor.board_origin(*parent);
                 let resize = Drag::single(
-                    *original,
+                    Rect {
+                        x: original.x + origin.x,
+                        y: original.y + origin.y,
+                        ..*original
+                    },
                     *handle,
                     editor.object_rotation(*id),
                     shift,
                     locked,
                 );
-                let (rect, _) = resize.apply(d, z, |p, _, _| p);
+                let mut rect = self.snapping.resize_bounds_with_snapping(z, resize, d);
+                rect.x -= origin.x;
+                rect.y -= origin.y;
                 editor.set_object_rect(*id, *parent, rect);
             }
             Action::ResizeSelection {
@@ -416,7 +618,7 @@ impl Gesture {
                 editor.restore_batch(before, TextBuffer::restore);
                 let proportional = shift || items.iter().any(|item| item.proportional);
                 let drag = Drag::selection(*original, *handle, proportional, items);
-                let (rect, _) = drag.apply(d, z, |p, _, _| p);
+                let rect = self.snapping.resize_bounds_with_snapping(z, drag, d);
                 let scale = point(rect.width / original.width, rect.height / original.height);
                 editor.transform_selection_items(items, *original, rect, scale);
             }
@@ -440,24 +642,24 @@ impl Gesture {
                     editor.select_layers(ids);
                 }
             }
-            Action::Box(_, rect) => *rect = drag_rect(start, world),
+            Action::Box(_, rect) => *rect = self.snapping.snap_box_rect(z, start, world, shift),
             Action::Draw(draft) => {
                 if draft.shape.kind.is_line() {
-                    draft.set_line_end(if shift {
+                    let p = if shift {
                         snap_line(start, world)
                     } else {
                         world
-                    });
+                    };
+                    draft.set_line_end(self.snapping.snap_point(
+                        z,
+                        p,
+                        [true; 2],
+                        shift.then_some(p - start),
+                    ));
                 } else if draft.shape.kind == ShapeKind::Pen {
                     draft.sample(world, z);
                 } else {
-                    let size = d.x.abs().max(d.y.abs());
-                    let end = if shift {
-                        start + point(size.copysign(d.x), size.copysign(d.y))
-                    } else {
-                        world
-                    };
-                    draft.shape.rect = drag_rect(start, end);
+                    draft.shape.rect = self.snapping.snap_box_rect(z, start, world, shift);
                 }
             }
             Action::Pen => {
@@ -469,9 +671,26 @@ impl Gesture {
     }
 
     pub fn cancel(&mut self, editor: &mut Canvas) {
+        self.snapping.clear();
+        self.measure_target = None;
+        self.gap_hover = None;
+        self.corner_hover = None;
         if let Some(motion) = self.drag.take() {
             match motion.action {
                 Action::Pan(pan) => editor.view.pan = pan,
+                Action::Path(drag) => drag.cancel(editor),
+                Action::Gradient(_) => editor.finish_property_preview(false, TextBuffer::restore),
+                Action::Spacing(drag) => {
+                    drag.finish(editor, false, motion.moved);
+                }
+                Action::Rotate { id, before, .. } => {
+                    if let Some(layer) = editor.layer_state_mut(id) {
+                        *layer = before;
+                    }
+                }
+                Action::Corner(edit) => {
+                    corners::finish(editor, *edit, false);
+                }
                 Action::Move(before) => editor.move_selection(&before, Point::default()),
                 Action::Resize { before, .. } | Action::ResizeSelection { before, .. } => {
                     editor.restore_batch(&before, TextBuffer::restore);
@@ -486,6 +705,8 @@ impl Gesture {
                 }
                 _ => {}
             }
+        } else if editor.vector_edit.is_some() {
+            editor.end_vector_edit();
         } else if self.pen.take().is_none() {
             editor.tools.choose(Tool::Move);
             editor.select_layer(None);
@@ -501,10 +722,27 @@ impl Gesture {
             return;
         }
         self.motion(editor, event);
+        self.snapping.clear();
         let Some(motion) = self.drag.take() else {
             return;
         };
         match motion.action {
+            Action::Connect(drag, _) => drag.finish(editor),
+            Action::Gradient(_) => editor.finish_property_preview(true, TextBuffer::restore),
+            Action::Rotate { id, before, .. } if editor.object_rotation(id) != before.rotation => {
+                editor
+                    .history
+                    .borrow_mut()
+                    .record(vec![Change::Layer { id, value: before }], None);
+            }
+            Action::Path(drag) if motion.moved => drag.finish(editor),
+            Action::Corner(edit) => {
+                self.inline = corners::finish(editor, *edit, true).map(Inline::Corner)
+            }
+            Action::Spacing(drag) => {
+                self.gap_hover = None;
+                self.inline = drag.finish(editor, true, motion.moved);
+            }
             Action::Move(before) if motion.moved => editor.finish_selection_move(before),
             Action::ResizeSelection { items, before, .. }
                 if motion.moved && editor.batch_changed(&before, TextBuffer::snapshot) =>
@@ -522,12 +760,14 @@ impl Gesture {
                 id,
                 original,
                 ..
-            } if editor
-                .object_rect(id)
-                .is_some_and(|(_, rect)| rect != original) =>
-            {
-                editor.duplicate = None;
-                editor.history.borrow_mut().record(before, None)
+            } if motion.moved => {
+                if let Some((_, after)) = editor.object_rect(id)
+                    && after != original
+                {
+                    editor.fix_layout_size(id, original, after);
+                    editor.duplicate = None;
+                    editor.history.borrow_mut().record(before, None);
+                }
             }
             Action::Draw(draft) if draft.large_enough(editor.view.zoom) => {
                 commit_shape(editor, draft.shape)
@@ -563,8 +803,50 @@ impl Gesture {
     }
 }
 
+pub fn modifiers(app: App, event: &KeyEvent, cx: &mut Context<'_>) -> Result<()> {
+    use solor::keyboard::{KeyState, NamedKey};
+    let mut mods = event.modifiers;
+    let down = event.state == KeyState::Down;
+    match event.key {
+        Key::Named(NamedKey::Alt) => mods.alt = down,
+        Key::Named(NamedKey::Shift) => mods.shift = down,
+        _ => return Ok(()),
+    }
+    let s = cx.read(app.state)?;
+    if event.repeat || s.editor().is_none() || s.gesture.pointer.get().is_none() {
+        return Ok(());
+    }
+    cx.update_in_place(app.state, |s| {
+        if let Some((e, g)) = split(s) {
+            if let Some(drag) = &g.drag
+                && drag.moved
+                && let Some(screen) = g.pointer.get()
+            {
+                g.update_drag(e, screen, mods);
+            }
+            g.measure_target = g.measurement(e, mods.alt);
+        }
+    })
+}
+
 pub fn bind(app: App, cx: &mut Context<'_>, canvas: Div) -> Div {
     let s = app.state;
+    let port = cx
+        .derived(move |r| {
+            if !*r.read(app.prototype.enabled)? {
+                return Ok(None);
+            }
+            let studio = r.read(s)?;
+            Ok(studio
+                .editor()
+                .and_then(|e| studio.gesture.port(e, &e.scene_index())))
+        })
+        .expect("prototype port");
+    let port_hit = move |port: &Option<(usize, Point)>, event: &PointerEvent| {
+        let (source, center) = (*port)?;
+        let d = pos(event.content_position()) - center;
+        (d.x.abs() <= 8. && d.y.abs() <= 8.).then_some(source)
+    };
     let hover = cx.signal(Cursor::Default);
     let cursor = cx
         .derived(move |r| {
@@ -576,7 +858,12 @@ pub fn bind(app: App, cx: &mut Context<'_>, canvas: Div) -> Div {
                     } else {
                         Cursor::Grab
                     }
-                } else if studio.editor().is_some_and(|e| e.tools.drawing.is_some()) {
+                } else if studio.editor().is_some_and(|e| e.tools.drawing.is_some())
+                    || matches!(
+                        studio.gesture.drag.as_ref().map(|d| &d.action),
+                        Some(Action::Connect(..))
+                    )
+                {
                     Cursor::Crosshair
                 } else {
                     *r.read(hover)?
@@ -589,6 +876,24 @@ pub fn bind(app: App, cx: &mut Context<'_>, canvas: Div) -> Div {
         .on_hover(move |over, cx| {
             if !over {
                 cx.set(hover, Cursor::Default)?;
+                cx.read(s)?.gesture.pointer.set(None);
+                if cx.read(s)?.gesture.corner_hover.is_some()
+                    || cx.read(s)?.gesture.gap_hover.is_some()
+                    || cx.read(s)?.gesture.measure_target.is_some()
+                    || cx
+                        .read(s)?
+                        .editor()
+                        .is_some_and(|e| e.vector_hover.is_some())
+                {
+                    cx.update_in_place(s, |s| {
+                        s.gesture.corner_hover = None;
+                        s.gesture.gap_hover = None;
+                        s.gesture.measure_target = None;
+                        if let Some(e) = s.editor_mut() {
+                            e.vector_hover = None;
+                        }
+                    })?;
+                }
             }
             Ok(())
         })
@@ -596,9 +901,24 @@ pub fn bind(app: App, cx: &mut Context<'_>, canvas: Div) -> Div {
             if event.button == Some(PointerButton::Secondary) && cx.read(s)?.gesture.idle() {
                 cx.focus(app.focus)?;
                 let screen = pos(event.content_position());
+                if let Some(e) = cx.read(s)?.editor() {
+                    let hits = e.layers_at(e.view.unproject(screen));
+                    app.picker.prepare(cx, hits)?;
+                }
                 return cx.update_in_place(s, |studio| {
-                    let Some(e) = studio.editor() else { return };
+                    let Some(e) = studio.editor_mut() else { return };
                     let origin = e.view.unproject(screen);
+                    if let Some(id) = e.vector_edit
+                        && let Some(hit) = vector::hit(e, origin)
+                    {
+                        if let vector::Hit::Handle(i, ..) = hit {
+                            e.selected_node = Some((id, i));
+                        }
+                        studio.gesture.inactive_layer = None;
+                        studio.gesture.context_origin = origin;
+                        studio.gesture.last = None;
+                        return;
+                    }
                     let target = Gesture::hit_layer(e, origin, screen).map(|id| {
                         if event.sample.modifiers.secondary() || e.is_selected(id) {
                             id
@@ -614,9 +934,28 @@ pub fn bind(app: App, cx: &mut Context<'_>, canvas: Div) -> Div {
             if event.is_primary_action() || event.button == Some(PointerButton::Middle) {
                 cx.focus(app.focus)?;
                 cx.capture_pointer();
+                let handle = if event.is_primary_action()
+                    && let Some(source) = port_hit(cx.read(port)?, event)
+                    && let Some(e) = cx.read(s)?.editor()
+                {
+                    let world = e.view.unproject(pos(event.content_position()));
+                    let insets = super::insets(app, cx)?;
+                    app.prototype
+                        .connection(cx, cx.read(s)?, source, world)?
+                        .map(|drag| Action::Connect(Box::new(drag), insets))
+                } else if event.is_primary_action()
+                    && let Some(points) = *cx.read(app.paint.points)?
+                    && let Some(e) = cx.read(s)?.editor()
+                    && let Some(drag) = points.hit(e.view, pos(event.content_position()))
+                {
+                    app.paint.select_point(app, cx, drag.field())?;
+                    Some(Action::Gradient(Box::new(drag)))
+                } else {
+                    None
+                };
                 cx.update_in_place(s, |studio| {
                     if let Some((e, g)) = split(studio) {
-                        g.press(e, event);
+                        g.press(e, event, handle);
                     }
                 })?;
             }
@@ -627,14 +966,87 @@ pub fn bind(app: App, cx: &mut Context<'_>, canvas: Div) -> Div {
                 cx.update_in_place(s, |studio| {
                     if let Some((e, g)) = split(studio) {
                         g.motion(e, event);
+                        if let Some(Motion {
+                            moved: true,
+                            action: Action::Resize { id, .. },
+                            ..
+                        }) = g.drag.as_ref()
+                        {
+                            let sizing = e.sizing(*id);
+                            use rovar_core::auto_layout::Mode;
+                            if sizing.constraints.is_none()
+                                && sizing.width == Mode::Fixed
+                                && sizing.height == Mode::Fixed
+                            {
+                                studio.reflow(true);
+                            }
+                        }
                     }
                 })?;
             } else if let Some(e) = cx.read(s)?.editor() {
-                let p = e.view.unproject(pos(event.content_position()));
-                let next = cx
-                    .read(app.resize)?
-                    .and_then(|frame| frame.hit(p, e.view.zoom).map(|handle| frame.cursor(handle)))
-                    .unwrap_or(Cursor::Default);
+                let screen = pos(event.content_position());
+                let p = e.view.unproject(screen);
+                let g = &cx.read(s)?.gesture;
+                g.pointer.set(Some(screen));
+                let measure = g.measurement(e, event.sample.modifiers.alt);
+                let gap = spacing::hit(e, screen);
+                let corner = if g.space || g.inline.is_some() {
+                    None
+                } else {
+                    corners::near(e, screen, g.corner_hover)
+                };
+                let next = if let Some(id) = e.vector_edit
+                    && !cx.read(s)?.gesture.space
+                {
+                    let (segment, cursor) = match vector::hit(e, p) {
+                        Some(vector::Hit::Midpoint(i)) => (Some((id, i)), Cursor::Crosshair),
+                        Some(vector::Hit::Segment(i, _)) => {
+                            ((!e.vector_bend).then_some((id, i)), Cursor::Grab)
+                        }
+                        Some(vector::Hit::Handle(..)) => (None, Cursor::Pointer),
+                        None => (None, Cursor::Default),
+                    };
+                    if e.vector_hover != segment {
+                        cx.update_in_place(s, |s| {
+                            if let Some(e) = s.editor_mut() {
+                                e.vector_hover = segment;
+                            }
+                        })?;
+                    }
+                    cursor
+                } else if port_hit(cx.read(port)?, event).is_some()
+                    || vector::Drag::endpoint(e, screen).is_some()
+                    || rotation_handle(e, p).is_some()
+                {
+                    Cursor::Crosshair
+                } else if cx
+                    .read(app.paint.points)?
+                    .is_some_and(|p| p.hit(e.view, screen).is_some())
+                {
+                    Cursor::Grabbing
+                } else if let Some((_, cursor)) = gap {
+                    cursor
+                } else if matches!(corner, Some((_, true))) {
+                    Cursor::Pointer
+                } else {
+                    cx.read(app.resize)?
+                        .and_then(|frame| {
+                            frame.hit(p, e.view.zoom).map(|handle| frame.cursor(handle))
+                        })
+                        .unwrap_or(Cursor::Default)
+                };
+                let target = corner.map(|v| v.0);
+                let gap = gap.map(|(h, _)| h.index);
+                if cx.read(s)?.gesture.corner_hover != target
+                    || cx.read(s)?.gesture.gap_hover != gap
+                    || cx.read(s)?.gesture.measure_target != measure
+                {
+                    cx.update_in_place(s, |s| {
+                        s.gesture.corner_hover = target;
+                        s.gesture.gap_hover = gap;
+                        s.gesture.measure_target = measure;
+                    })?;
+                }
                 if *cx.read(hover)? != next {
                     cx.set(hover, next)?;
                 }
@@ -655,6 +1067,7 @@ pub fn bind(app: App, cx: &mut Context<'_>, canvas: Div) -> Div {
                     && g.drag.as_ref().is_some_and(|drag| drag.pointer == pointer)
                 {
                     g.cancel(e);
+                    studio.reflow(false);
                 }
             })
         })
@@ -675,6 +1088,9 @@ pub fn key(app: App, event: &KeyEvent, cx: &mut KeyDownContext<'_>) -> Result<()
     let mods = event.modifiers;
     if mods.secondary() {
         match *Shortcut::from(event.key.clone()).key() {
+            Key::K if mods.shift && !event.repeat && cx.read(app.state)?.gesture.idle() => {
+                choose(app, cx, Tool::Image)?
+            }
             Key::C => Edit::Copy.run(app, cx)?,
             Key::X => Edit::Cut.run(app, cx)?,
             Key::V if mods.shift => Edit::PasteInPlace.run(app, cx)?,
@@ -690,31 +1106,41 @@ pub fn key(app: App, event: &KeyEvent, cx: &mut KeyDownContext<'_>) -> Result<()
             })?,
             Key::G if mods.shift => Edit::Ungroup.run(app, cx)?,
             Key::G => Edit::Group.run(app, cx)?,
-            Key::Digit0 => zoom(app, cx, 1.)?,
-            Key::Equal | Key::Minus => {
-                let scale = if event.key == Key::Equal { 1.25 } else { 0.8 };
-                let current = cx.read(app.state)?.editor().map_or(1., |e| e.view.zoom);
-                zoom(app, cx, current * scale)?;
-            }
+            Key::Digit0 => zoom(app, cx, Zoom::Scale(1.))?,
+            Key::Equal | Key::Character('+') => zoom(app, cx, Zoom::In)?,
+            Key::Minus => zoom(app, cx, Zoom::Out)?,
             _ => return Ok(()),
         }
     } else {
         match event.key {
             Key::F2 => Edit::Rename.run(app, cx)?,
+            Key::Character('A' | 'a') if mods.shift => Edit::AutoLayout.run(app, cx)?,
             Key::Character('H' | 'h') if mods.shift => Edit::FlipHorizontal.run(app, cx)?,
             Key::Character('V' | 'v') if mods.shift => Edit::FlipVertical.run(app, cx)?,
             Key::Escape => cx.update_in_place(app.state, |s| {
                 if let Some((e, g)) = split(s) {
                     g.cancel(e);
+                    s.reflow(false);
                 }
             })?,
             Key::Space => cx.update_in_place(app.state, |s| s.gesture.space = true)?,
-            Key::Digit1 if mods.shift => zoom(app, cx, 0.)?,
+            Key::Digit1 | Key::Character('!') if mods.shift => zoom(app, cx, Zoom::Fit)?,
+            Key::Digit2 | Key::Character('@') if mods.shift => zoom(app, cx, Zoom::Selection)?,
+            Key::Delete | Key::Backspace if cx.read(app.nodes)?.is_some() => {
+                vector::perform(app, cx, rovar_core::drawing::nodes::NodeAction::Delete)?
+            }
             Key::Delete | Key::Backspace => Edit::Delete.run(app, cx)?,
             Key::Enter => cx.update_in_place(app.state, |s| {
                 if let Some((e, g)) = split(s) {
-                    if g.pen.is_some() {
+                    if g.drag.is_some() || event.repeat {
+                        return;
+                    }
+                    if e.vector_edit.is_some() {
+                        e.end_vector_edit();
+                    } else if g.pen.is_some() {
                         g.finish_pen(e);
+                    } else if let Some(id) = e.selected_shape {
+                        e.start_vector_edit(id);
                     } else {
                         g.text = e.selected_text;
                     }
@@ -733,6 +1159,10 @@ pub fn key(app: App, event: &KeyEvent, cx: &mut KeyDownContext<'_>) -> Result<()
                         Key::ArrowLeft => point(-d, 0.),
                         _ => point(d, 0.),
                     };
+                    if e.vector_edit.is_some() {
+                        vector::nudge(e, delta);
+                        return;
+                    }
                     let before = e.before_geometry();
                     e.move_selection(&before, delta);
                     e.finish_selection_move(before);

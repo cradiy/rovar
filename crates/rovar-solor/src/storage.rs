@@ -23,7 +23,7 @@ pub struct Library {
     pub colors: Option<Palette>,
 }
 
-fn location(path: PathBuf) -> LocationHandle {
+pub fn location(path: PathBuf) -> LocationHandle {
     LocationHandle::from_path(path, IoExecutor::default())
 }
 
@@ -125,16 +125,20 @@ impl Library {
         Ok(palette)
     }
 
-    pub async fn save_color(directory: &Path, id: String, color: ColorStyle) -> Result<Palette> {
+    pub async fn save_color(directory: &Path, id: &str, color: Option<&ColorStyle>) -> Result<()> {
         location(directory.into()).create_dir("components").await?;
         let mut palette = Self::read_colors(directory).await?;
-        palette.insert(id, color);
+        if let Some(color) = color {
+            color.validate()?;
+            palette.insert(id.to_owned(), color.clone());
+        } else {
+            palette.remove(id);
+        }
         replace(
             directory.join("components/colors.json"),
             &serde_json::to_vec(&palette)?,
         )
-        .await?;
-        Ok(palette)
+        .await
     }
 
     pub async fn open() -> Result<Self> {
@@ -149,11 +153,17 @@ impl Library {
                 .await?
                 .join("settings.json"),
         };
-        let config = match optional(FileHandle::from_path(settings.clone())).await? {
+        let mut config = match optional(FileHandle::from_path(settings.clone())).await? {
             Some(bytes) => serde_json::from_slice(&bytes)?,
             None => serde_json::json!({}),
         };
         anyhow::ensure!(config.is_object(), "Settings must be a JSON object");
+        if cfg!(target_os = "linux") && config["titlebar"].is_null() {
+            config["titlebar"] = crate::chrome::Mode::from_config(&config).id().into();
+            if let Err(error) = Self::save_config(settings.clone(), config.clone()).await {
+                log::warn!("Could not save the title bar preference: {error:#}");
+            }
+        }
         let parent = settings.parent().context("Invalid settings path")?;
         rovar_i18n::init(
             config["language"].as_str().unwrap_or("system"),
@@ -197,7 +207,10 @@ impl Library {
                 .filter_map(|entry| entry.name.into_string().ok())
                 .collect();
             for file in &mut session.recent {
-                file.preview = file.preview.take().filter(|name| cached.contains(name));
+                file.preview = file
+                    .preview
+                    .take()
+                    .filter(|name| name.ends_with("-transparent.png") && cached.contains(name));
             }
         }
         session.removed_recent = root

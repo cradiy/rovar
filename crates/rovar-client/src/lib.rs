@@ -3,6 +3,10 @@ use futures_util::StreamExt;
 use serde::de::DeserializeOwned;
 mod download;
 mod media;
+#[cfg(any(unix, windows))]
+pub mod release;
+#[cfg(any(unix, windows))]
+pub mod skill;
 
 #[derive(Debug)]
 pub struct HttpError {

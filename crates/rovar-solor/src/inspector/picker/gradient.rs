@@ -26,6 +26,31 @@ fn edit(
     app.paint.sync(app, cx)
 }
 
+#[derive(Clone, Copy)]
+pub(in crate::inspector) enum Target {
+    Layer(Field),
+    Style,
+}
+
+impl Target {
+    fn preview(
+        self,
+        app: App,
+        cx: &mut Context<'_>,
+        change: impl FnOnce(&mut LinearGradient),
+    ) -> Result<()> {
+        match self {
+            Self::Layer(field) => {
+                cx.update_in_place(app.state, |s| {
+                    s.preview_property(field, |e| field.gradient(e, change))
+                })?;
+                app.paint.sync(app, cx)
+            }
+            Self::Style => app.assets.styles.edit_gradient(cx, change),
+        }
+    }
+}
+
 fn kind(app: App, cx: &mut Context<'_>, field: Field) -> Div {
     use GradientKind::*;
     let c = app.colors;
@@ -147,7 +172,7 @@ pub(super) fn view(app: App, cx: &mut Context<'_>, field: Field) -> Div {
                     t("gradient-seam-width"),
                 )),
         )
-        .child(track(app, field))
+        .child(track(app, Target::Layer(field)))
         .child(
             row()
                 .h(px(30.))
@@ -220,26 +245,36 @@ enum Drag {
     Midpoint { id: usize, initial: f32, span: f32 },
 }
 
-fn track(app: App, field: Field) -> Div {
+pub(in crate::inspector) fn track(app: App, source: Target) -> Div {
     const INSET: f32 = 9.;
     let c = app.colors;
     let drag = Rc::new(Cell::new(None));
     let press = drag.clone();
     let motion = drag.clone();
     let cancel = drag.clone();
+    let editor = app.assets.styles;
+    let active = match source {
+        Target::Layer(_) => app.paint.stop,
+        Target::Style => editor.stop,
+    };
     div()
         .h(px(60.))
         .flex_shrink(0.)
         .cursor_pointer()
         .paint(move |cx| {
             let width = (cx.size.width.get() - INSET * 2.).max(1.);
-            let Some(p) = cx.read(app.state)?.editor().and_then(|e| field.paint(e)) else {
-                return Ok(());
+            let mut g = match source {
+                Target::Layer(field) => {
+                    let Some(p) = cx.read(app.state)?.editor().and_then(|e| field.paint(e)) else {
+                        return Ok(());
+                    };
+                    p.gradient.clone()
+                }
+                Target::Style => cx.read(editor.gradient)?.clone(),
             };
-            let mut g = p.gradient.clone();
             g.kind = GradientKind::Linear;
             g.angle = 90.;
-            let active = *cx.read(app.paint.stop)?;
+            let active = *cx.read(active)?;
             let offset = origin(point(INSET, 17.));
             let extent = size(width, 22.);
             cx.fill_rounded_rect(
@@ -252,7 +287,7 @@ fn track(app: App, field: Field) -> Div {
                 offset,
                 extent,
                 px(5.),
-                color::fill(FillMode::Linear, p.color, &g, 1.),
+                color::fill(FillMode::Linear, g.stops()[0].color, &g, 1.),
             )?;
             for m in g.midpoints() {
                 let x = INSET + m.position * width;
@@ -303,11 +338,19 @@ fn track(app: App, field: Field) -> Div {
                 return Ok(());
             }
             let x = pos.x.get() - INSET;
-            cx.focus(app.focus)?;
-            let Some(p) = cx.read(app.state)?.editor().and_then(|e| field.paint(e)) else {
-                return Ok(());
+            let mut g = match source {
+                Target::Layer(field) => {
+                    cx.focus(app.focus)?;
+                    let Some(p) = cx.read(app.state)?.editor().and_then(|e| field.paint(e)) else {
+                        return Ok(());
+                    };
+                    p.gradient.clone()
+                }
+                Target::Style => {
+                    editor.begin_drag(cx)?;
+                    cx.read(editor.gradient)?.clone()
+                }
             };
-            let mut g = p.gradient.clone();
             let next = if pos.y.get() < 15. {
                 let Some(m) = g.midpoints().find(|m| (m.position * width - x).abs() <= 8.) else {
                     return Ok(());
@@ -322,11 +365,12 @@ fn track(app: App, field: Field) -> Div {
                     return Ok(());
                 };
                 if stop.inserted {
-                    cx.update_in_place(app.state, |s| {
-                        s.preview_property(field, |e| field.gradient(e, |gradient| *gradient = g))
-                    })?;
+                    source.preview(app, cx, |gradient| *gradient = g)?;
                 }
-                app.paint.select(app, cx, Some(stop.id))?;
+                match source {
+                    Target::Layer(_) => app.paint.select(app, cx, Some(stop.id))?,
+                    Target::Style => editor.select(cx, stop.id)?,
+                }
                 Drag::Stop {
                     id: stop.id,
                     initial: stop.original,
@@ -341,36 +385,37 @@ fn track(app: App, field: Field) -> Div {
                 return Ok(());
             };
             let delta = event.content_position().x.get() - INSET - start;
-            cx.update_in_place(app.state, |s| {
-                s.preview_property(field, |e| {
-                    field.gradient(e, |g| match target {
-                        Drag::Stop { id, initial } => {
-                            g.set_position(
-                                id,
-                                gradient::stop_position(
-                                    initial,
-                                    delta,
-                                    width,
-                                    event.sample.modifiers.shift,
-                                ),
-                            );
-                        }
-                        Drag::Midpoint { id, initial, span } => {
-                            g.set_midpoint(id, gradient::midpoint(initial, delta, width * span));
-                        }
-                    })
-                })
-            })?;
-            app.paint.sync(app, cx)
+            source.preview(app, cx, |g| match target {
+                Drag::Stop { id, initial } => {
+                    g.set_position(
+                        id,
+                        gradient::stop_position(
+                            initial,
+                            delta,
+                            width,
+                            event.sample.modifiers.shift,
+                        ),
+                    );
+                }
+                Drag::Midpoint { id, initial, span } => {
+                    g.set_midpoint(id, gradient::midpoint(initial, delta, width * span));
+                }
+            })
         })
         .on_pointer_up(move |_, cx| {
             if drag.take().is_some() {
-                field::finish(app, cx, field, true)?;
+                match source {
+                    Target::Layer(field) => field::finish(app, cx, field, true)?,
+                    Target::Style => editor.end_drag(cx, true)?,
+                }
             }
             Ok(())
         })
         .on_pointer_cancel(move |_, cx| {
             cancel.take();
-            field::finish(app, cx, field, false)
+            match source {
+                Target::Layer(field) => field::finish(app, cx, field, false),
+                Target::Style => editor.end_drag(cx, false),
+            }
         })
 }

@@ -1,6 +1,7 @@
 use super::properties::{self, Field, selected};
 use crate::{
     app::{App, Studio},
+    document::Canvas,
     ui::{self, row},
 };
 use rovar_core::property::Property;
@@ -15,7 +16,7 @@ pub use crate::ui::input_frame as frame;
 pub fn choice(
     app: App,
     cx: &mut Context<'_>,
-    name: &'static str,
+    name: impl Into<solor::SvgSource>,
     active: impl Into<solor::style::Property<bool>>,
 ) -> Div {
     let c = app.colors;
@@ -126,9 +127,22 @@ fn styled_select(
         })
 }
 
+#[derive(Clone, Copy, PartialEq)]
+pub(super) enum Target {
+    Layer(Field),
+    Canvas(crate::canvas::Inline),
+    Layout(super::layout::Value),
+    Effect(usize, usize),
+    Prototype {
+        source: usize,
+        trigger: rovar_core::presentation::Trigger,
+        step: Option<usize>,
+    },
+}
+
 #[derive(Clone, Copy)]
 pub struct Scrub {
-    field: Field,
+    field: Target,
     initial_number: Option<f32>,
 }
 
@@ -138,6 +152,10 @@ impl Studio {
         field: Field,
         edit: impl FnOnce(&mut crate::document::Canvas),
     ) {
+        self.preview_field(Target::Layer(field), edit)
+    }
+
+    fn preview_field(&mut self, field: Target, edit: impl FnOnce(&mut Canvas)) {
         if self.scrub.is_some_and(|s| s.field != field) {
             self.finish_scrub(true);
         }
@@ -150,29 +168,46 @@ impl Studio {
                 e.history.borrow_mut().begin_preview();
             }
             edit(e);
+            if matches!(field, Target::Layout(_))
+                || matches!(field, Target::Layer(f) if f.source == super::Source::Layer
+                    && (f.property.is_geometry() || f.property.text_style().is_some()))
+            {
+                self.reflow(true);
+            }
         }
     }
 
-    fn preview_number(&mut self, field: Field, value: f32, committing: bool) {
+    fn preview_number(
+        &mut self,
+        field: Target,
+        property: Option<Property>,
+        value: f32,
+        committing: bool,
+        read: impl FnOnce(&Canvas) -> Option<f32>,
+        write: impl FnOnce(&mut Canvas, f32),
+    ) {
         if self.scrub.is_some_and(|s| s.field != field) {
             self.finish_scrub(true);
         }
-        let Some(current) = self.editor().and_then(|e| field.number(e)) else {
+        let Some(current) = self.editor().and_then(read) else {
             return;
         };
         let start = self.scrub.and_then(|s| s.initial_number).unwrap_or(current);
-        let (_, _, step, quantum) = field.property.numeric_limits();
-        let next = if committing || step == quantum {
-            value
+        let next = if !committing
+            && let Some(property) = property
+            && let (_, _, step, quantum) = property.numeric_limits()
+            && step != quantum
+        {
+            property.scrub(start, (value - start) / step, false)
         } else {
-            field.property.scrub(start, (value - start) / step, false)
+            value
         };
         self.scrub = Some(Scrub {
             field,
             initial_number: Some(start),
         });
         if next != current {
-            self.preview_property(field, |e| field.set_number(e, next));
+            self.preview_field(field, |e| write(e, next));
         }
     }
 
@@ -188,14 +223,25 @@ impl Studio {
 }
 
 pub fn finish(app: App, cx: &mut Context<'_>, field: Field, commit: bool) -> anyhow::Result<()> {
+    finish_target(app, cx, Target::Layer(field), commit)
+}
+
+fn finish_target(
+    app: App,
+    cx: &mut Context<'_>,
+    field: Target,
+    commit: bool,
+) -> anyhow::Result<()> {
     if cx.read(app.state)?.scrub.is_some_and(|s| s.field == field) {
         cx.update_in_place(app.state, |s| s.finish_scrub(commit))?;
-        app.paint.sync(app, cx)?;
+        if matches!(field, Target::Layer(_)) {
+            app.paint.sync(app, cx)?;
+        }
     }
     Ok(())
 }
 
-fn decimal(x: f32) -> f64 {
+pub(crate) fn decimal(x: f32) -> f64 {
     (f64::from(x) * 100.).round() / 100.
 }
 
@@ -235,67 +281,19 @@ pub fn inline_number(app: App, kind: impl Into<Field>, label: &'static str) -> D
         Property::StrokeWidth => Some("minus"),
         _ => None,
     };
-    let (min, max, step, _) = field.property.numeric_limits();
-    let value = app
-        .state
-        .map(move |s| decimal(s.editor().and_then(|e| field.number(e)).unwrap_or_default()));
-    let control = NumberInput::new()
-        .value(value)
-        .range(min.into(), max.into())
-        .step(decimal(step))
-        .large_step(decimal(10. * step))
-        .fine_step(decimal(step))
-        .full_width(true)
-        .wheel(false)
-        .stepper_buttons(false)
-        .prefix(if glyph.is_some() { "" } else { label })
-        .scrub_sensitivity(1.)
-        .accessible_label(label)
-        .on_change(move |v, cx| {
-            cx.update_in_place(app.state, |s| s.preview_number(field, v as f32, false))?;
-            app.paint.sync(app, cx)
-        })
-        .on_commit(move |value, cx| {
-            // NumberInput commits the controlled value for a drag, or the exact typed value.
-            if cx.read(app.state)?.scrub.is_some_and(|s| s.field == field) {
-                cx.update_in_place(app.state, |s| {
-                    s.preview_number(field, value as f32, true);
-                })?;
-                finish(app, cx, field, true)?;
-            }
-            cx.focus(app.focus)
-        })
-        .on_cancel(move |_, cx| {
-            finish(app, cx, field, false)?;
-            cx.focus(app.focus)
-        })
-        .on_focus(move |cx| cx.set(app.typing, true))
-        .on_blur(move |cx| {
-            finish(app, cx, field, true)?;
-            cx.set(app.typing, false)
-        })
-        .style_with(move |style, _| {
-            style.bg = rgba(0).into();
-            style.min_width = px(0.);
-            style.height = px(30.);
-            style.border_width = px(0.);
-            style.prefix_padding_left = px(if glyph.is_some() { 16. } else { 9. });
-            style.prefix_padding_right = px(if glyph.is_some() { 16. } else { 11. });
-            style.prefix_fg = c.muted;
-            style.prefix_font_size = px(11.);
-            style.suffix_fg = c.muted;
-            style.suffix_font_size = px(11.);
-            style.input_padding_x = px(2.);
-            style.input_fg = c.text;
-            style.input_font_size = px(12.);
-            style.caret_fg = c.accent;
-            style.selection_bg = ui::alpha(c.accent, 80);
-            style.focus_ring = Default::default();
-        });
-    let control = match field.property {
-        Property::GradientSeam => control.suffix("%"),
-        _ => control,
-    };
+    let control = bind_number(
+        app,
+        Target::Layer(field),
+        Some(field.property),
+        numeric_input(
+            app,
+            field.property,
+            if glyph.is_some() { "" } else { label },
+        )
+        .accessible_label(label),
+        move |e| field.number(e),
+        move |e, v| field.set_number(e, v),
+    );
     let mut input = div().relative().flex_1().min_w(px(0.)).child(control);
     if let Some(glyph) = glyph {
         // The native prefix owns pointer capture and all scrub gestures.
@@ -309,6 +307,213 @@ pub fn inline_number(app: App, kind: impl Into<Field>, label: &'static str) -> D
         );
     }
     input
+}
+
+pub(super) fn bind_number(
+    app: App,
+    field: Target,
+    property: Option<Property>,
+    control: NumberInput,
+    read: impl Fn(&Canvas) -> Option<f32> + Copy + 'static,
+    write: impl Fn(&mut Canvas, f32) + Copy + 'static,
+) -> NumberInput {
+    let value = app
+        .state
+        .map(move |s| decimal(s.editor().and_then(read).unwrap_or_default()));
+    control
+        .value(value)
+        .on_change(move |v, cx| {
+            cx.update_in_place(app.state, |s| {
+                s.preview_number(field, property, v as f32, false, read, write)
+            })?;
+            if matches!(field, Target::Layer(_)) {
+                app.paint.sync(app, cx)?;
+            }
+            Ok(())
+        })
+        .on_commit(move |v, cx| {
+            if cx.read(app.state)?.scrub.is_some_and(|s| s.field == field) {
+                cx.update_in_place(app.state, |s| {
+                    s.preview_number(field, property, v as f32, true, read, write)
+                })?;
+                finish_target(app, cx, field, true)?;
+            }
+            cx.focus(app.focus)
+        })
+        .on_cancel(move |_, cx| {
+            finish_target(app, cx, field, false)?;
+            cx.focus(app.focus)
+        })
+        .on_blur(move |cx| {
+            finish_target(app, cx, field, true)?;
+            cx.set(app.typing, false)
+        })
+}
+
+pub(crate) fn canvas_input(app: App, editor: crate::canvas::Inline) -> NumberInput {
+    use crate::canvas::Inline;
+    let input = match editor {
+        Inline::Corner(input) => input,
+        Inline::Gap {
+            index, horizontal, ..
+        } => {
+            let prefix = if horizontal { "↔" } else { "↕" };
+            let control = control(
+                app,
+                prefix,
+                0.,
+                rovar_core::geometry::MAX_SIZE,
+                1.,
+                Format::Compact,
+            )
+            .auto_focus(true)
+            .accessible_label(rovar_i18n::t("layout-gap"));
+            return bind_number(
+                app,
+                Target::Canvas(editor),
+                None,
+                control,
+                move |e| e.spacing_plan()?.gap(index),
+                move |e, value| {
+                    if let Some(plan) = e.spacing_plan() {
+                        let before = e.before_geometry();
+                        e.apply_spacing(&plan, value);
+                        e.history.borrow_mut().record(before, None);
+                    }
+                },
+            );
+        }
+    };
+    let target = input.target;
+    let control = control(app, "R", 0., input.limit, 1., Format::Compact)
+        .auto_focus(true)
+        .accessible_label(rovar_i18n::t("corner-radius"));
+    bind_number(
+        app,
+        Target::Canvas(editor),
+        Some(Property::Radius),
+        control,
+        move |e| {
+            e.selected_shape()
+                .filter(|s| s.id == target.id)
+                .map(|s| s.displayed_radii()[target.corner])
+        },
+        move |e, r| {
+            e.edit_shape_at(target.id, |s| {
+                let edit = rovar_core::drawing::corners::Edit::new(target, s.clone(), input.single);
+                edit.apply(s, r, false);
+            });
+        },
+    )
+}
+
+pub(super) fn numeric_input(app: App, property: Property, prefix: &'static str) -> NumberInput {
+    let (min, max, step, _) = property.numeric_limits();
+    let control = number_input(app, prefix, min, max, step);
+    match property {
+        Property::GradientSeam if prefix != "%" => control.suffix("%"),
+        _ => control,
+    }
+}
+
+pub(crate) fn number_input(
+    app: App,
+    prefix: &'static str,
+    min: f32,
+    max: f32,
+    step: f32,
+) -> NumberInput {
+    control(app, prefix, min, max, step, Format::Inline)
+}
+
+/// Keep labeled rows on the same native numeric editor and pointer capture
+/// as inline fields. The prefix covers the entire label column.
+pub(super) fn labeled_number(
+    app: App,
+    caption: solor::style::Property<SharedString>,
+    min: f32,
+    max: f32,
+    bind: impl FnOnce(NumberInput) -> NumberInput,
+) -> Div {
+    let c = app.colors;
+    let input = bind(control(app, "", min, max, 1., Format::Label));
+    row()
+        .relative()
+        .flex_shrink(0.)
+        .h(px(26.))
+        .child(
+            div()
+                .absolute()
+                .right(px(0.))
+                .w(px(70.))
+                .h_full()
+                .bg(c.input)
+                .rounded(px(5.)),
+        )
+        .child(
+            row()
+                .absolute()
+                .left(px(0.))
+                .h_full()
+                .text_color(c.muted)
+                .pointer_events(solor::style::PointerEvents::None)
+                .child(text(caption).pointer_events(solor::style::PointerEvents::None)),
+        )
+        .child(div().flex_1().min_w(px(0.)).child(input))
+}
+
+enum Format {
+    Inline,
+    Label,
+    Compact,
+}
+
+fn control(
+    app: App,
+    prefix: &'static str,
+    min: f32,
+    max: f32,
+    step: f32,
+    format: Format,
+) -> NumberInput {
+    let c = app.colors;
+    let (height, left, right, padding) = match format {
+        Format::Inline if prefix.is_empty() => (30., 16., 16., 2.),
+        Format::Inline => (30., 9., 11., 2.),
+        Format::Label => (26., 0., 174., 6.),
+        Format::Compact => (24., 6., 6., 2.),
+    };
+    NumberInput::new()
+        .range(min.into(), max.into())
+        .step(decimal(step))
+        .large_step(decimal(10. * step))
+        .fine_step(decimal(step))
+        .full_width(true)
+        .wheel(false)
+        .stepper_buttons(false)
+        .prefix(prefix)
+        .scrub_sensitivity(1.)
+        .accessible_label(prefix)
+        .on_focus(move |cx| cx.set(app.typing, true))
+        .on_blur(move |cx| cx.set(app.typing, false))
+        .style_with(move |style, _| {
+            style.bg = rgba(0).into();
+            style.min_width = px(0.);
+            style.height = px(height);
+            style.border_width = px(0.);
+            style.prefix_padding_left = px(left);
+            style.prefix_padding_right = px(right);
+            style.prefix_fg = c.muted;
+            style.prefix_font_size = px(11.);
+            style.suffix_fg = c.muted;
+            style.suffix_font_size = px(11.);
+            style.input_padding_x = px(padding);
+            style.input_fg = c.text;
+            style.input_font_size = px(12.);
+            style.caret_fg = c.accent;
+            style.selection_bg = ui::alpha(c.accent, 80);
+            style.focus_ring = Default::default();
+        })
 }
 
 pub fn string(app: App, kind: impl Into<Field>) -> Div {
@@ -336,7 +541,11 @@ fn input(app: App, cx: &mut Context<'_>, field: Field) -> Div {
         if hex.len() != 6
             || !hex.bytes().all(|b| b.is_ascii_hexdigit())
             || cx.read(target)?.is_none()
-            || *cx.read(target)? != cx.read(app.state)?.editor().and_then(selected)
+            || *cx.read(target)?
+                != cx
+                    .read(app.state)?
+                    .editor()
+                    .and_then(|e| field.input_target(e))
         {
             return Ok(false);
         }
@@ -355,7 +564,12 @@ fn input(app: App, cx: &mut Context<'_>, field: Field) -> Div {
             let mut buffer = TextInputState::new(cx.read(value)?.as_str());
             buffer.select_all();
             cx.update_in_place(draft, |state| *state = buffer)?;
-            cx.set(target, cx.read(app.state)?.editor().and_then(selected))?;
+            cx.set(
+                target,
+                cx.read(app.state)?
+                    .editor()
+                    .and_then(|e| field.input_target(e)),
+            )?;
             cx.set(app.typing, true)
         })
         .on_submit(move |_, cx| cx.focus(app.focus))
@@ -383,7 +597,7 @@ fn input(app: App, cx: &mut Context<'_>, field: Field) -> Div {
             style.placeholder_color = c.text;
         });
     let control = if field.property == Property::Name {
-        control.focus_handle(app.rename)
+        control
     } else {
         control.on_change(move |_, cx| preview_hex(cx).map(|_| ()))
     };

@@ -9,27 +9,21 @@ type Asset = std::sync::Arc<crate::asset::FileAsset>;
 pub(super) type State = crop::Crop<Asset>;
 
 impl Workspace {
-    fn crop_source(&self, id: usize) -> Option<(ImageFill, Target<Asset>)> {
+    fn crop_source(&self, id: usize) -> Option<State> {
         if self.action_property_target() == Some(id) {
-            let (source, trigger, property) = self.inspector_action()?;
-            let paint = self.action_paint().filter(|p| p.mode == FillMode::Image)?;
-            return Some((
-                paint.image.clone(),
-                Target::Action {
-                    generation: self.pages.generation,
-                    source,
-                    trigger,
-                    property: Box::new(property.clone()),
-                },
-            ));
+            let (source, trigger, _) = self.inspector_action()?;
+            return self.action_crop(
+                source,
+                trigger,
+                self.prototype_action_index(source, trigger),
+            );
         }
-        let layer = self.paint_layer_index(false);
-        if self.selected_shape.or(self.selected) == Some(id) && layer > 0 {
-            return self
-                .current_image_fill()
-                .map(|f| (f.clone(), Target::Fill(layer)));
-        }
-        crop::primary(id, &self.shapes, &self.boards)
+        let layer = if self.selected_shape.or(self.selected) == Some(id) {
+            self.paint_layer_index(false)
+        } else {
+            0
+        };
+        self.layer_crop(id, layer)
     }
 
     pub(super) fn start_image_crop(
@@ -41,20 +35,7 @@ impl Workspace {
         if self.preview_read_only() || self.gesture.is_some() {
             return false;
         }
-        let Some((image, target)) = self.crop_source(id) else {
-            return false;
-        };
-        let owner = match &target {
-            Target::Action { source, .. } => *source,
-            _ => id,
-        };
-        if !self.layer_editable(owner) {
-            return false;
-        }
-        let Some(frame) = self.world_rect(id) else {
-            return false;
-        };
-        let Some(crop) = State::new(id, target, frame, self.object_rotation(id), image) else {
+        let Some(crop) = self.crop_source(id) else {
             return false;
         };
         self.finish_bezier(cx);
@@ -176,54 +157,28 @@ impl Workspace {
         let Some(crop) = self.image_crop.take() else {
             return;
         };
-        if let Target::Action {
-            generation,
-            source,
-            trigger,
-            ref property,
-        } = crop.target
-        {
-            if commit
-                && self.pages.generation == generation
-                && self.action_property_target() == Some(crop.id)
-                && self.inspector_action() == Some((source, trigger, property.as_ref()))
-            {
-                self.history.borrow_mut().break_group();
-                self.edit_action_paint(|b| b.image_fill.placement = crop.image.placement, cx);
+        let active = match &crop.target {
+            Target::Action {
+                source,
+                trigger,
+                step,
+                ..
+            } => {
+                self.action_property_target() == Some(crop.id)
+                    && self.presentation.trigger == *trigger
+                    && self.prototype_action_index(*source, *trigger) == *step
+            }
+            Target::Fill(layer) if *layer > 0 => {
+                self.selected_shape.or(self.selected) == Some(crop.id)
+                    && self.paint_layer_index(false) == *layer
+            }
+            _ => true,
+        };
+        if commit && active {
+            self.commit_crop(&crop);
+            if matches!(crop.target, Target::Action { .. }) {
                 self.sync_fields(cx);
             }
-            self.focus.focus(window, cx);
-            cx.notify();
-            return;
-        }
-        if let Target::Fill(layer) = crop.target
-            && layer > 0
-        {
-            if commit
-                && self.selected_shape.or(self.selected) == Some(crop.id)
-                && self.paint_layer_index(false) == layer
-                && self.layer_editable(crop.id)
-                && self
-                    .current_image_fill()
-                    .is_some_and(|f| f.asset == crop.image.asset)
-            {
-                self.history.borrow_mut().break_group();
-                if self.selected_shape.is_some() {
-                    self.edit_shape_paint(|s| s.image_fill.placement = crop.image.placement);
-                } else {
-                    self.edit_board_paint(None, |b| b.image_fill.placement = crop.image.placement);
-                }
-            }
-            self.focus.focus(window, cx);
-            cx.notify();
-            return;
-        }
-        if commit
-            && self.layer_editable(crop.id)
-            && let Some(change) =
-                crop.commit_primary(&mut self.model.shapes, &mut self.model.boards)
-        {
-            self.history.borrow_mut().record(vec![change], None);
         }
         self.focus.focus(window, cx);
         cx.notify();

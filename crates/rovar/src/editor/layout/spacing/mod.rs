@@ -47,33 +47,6 @@ fn label(value: f32) -> String {
 }
 
 impl Workspace {
-    fn spacing_plan(&self) -> Option<Plan> {
-        let ids = self.selection_ids();
-        let parent = self.layer_parent(*ids.first()?);
-        if ids.len() < 2
-            || ids.iter().any(|id| {
-                !self.layer_editable(*id)
-                    || self.layer_parent(*id) != parent
-                    || self.is_layout_flow_item(*id)
-            })
-        {
-            return None;
-        }
-        let rects = ids
-            .into_iter()
-            .map(|id| self.world_bounds(id).map(|r| (id, r)))
-            .collect::<Option<Vec<_>>>()?;
-        Plan::new(rects)
-    }
-
-    fn apply_spacing(&mut self, plan: &Plan, gap: f32) {
-        for (id, target) in plan.positions(gap) {
-            if let Some(current) = self.world_bounds(id) {
-                self.translate_root(id, ui(plan.delta(current, target)));
-            }
-        }
-    }
-
     fn begin_spacing(
         &mut self,
         index: usize,

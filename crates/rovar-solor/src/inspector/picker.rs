@@ -1,4 +1,4 @@
-mod gradient;
+pub(super) mod gradient;
 pub(super) mod image;
 
 use super::{App, Field, field, paints, properties::selected, styles};
@@ -23,20 +23,67 @@ pub struct PaintEditor {
     pub(super) stop: Signal<Option<usize>>,
     stops: solor::SignalVec<usize>,
     pub(super) active: Signal<[Option<(Uuid, Field)>; 2]>,
+    pub(crate) points: Signal<Option<crate::canvas::gradient::Handles>>,
 }
 
 impl PaintEditor {
-    pub fn new(cx: &mut Context<'_>) -> Self {
+    pub fn new(cx: &mut Context<'_>, state: Signal<crate::app::Studio>) -> Self {
+        let active = cx.signal([None; 2]);
+        let points = cx
+            .derived(move |r| {
+                let s = r.read(state)?;
+                if s.gesture.space || s.gesture.crop.is_some() {
+                    return Ok(None);
+                }
+                let entry = r.read(active)?[0];
+                Ok(s.editor().and_then(|e| {
+                    if e.selected_text.is_some()
+                        || !e.multi_selection.is_empty()
+                        || e.vector_edit.is_some()
+                        || e.tools.hand
+                        || e.tools.drawing.is_some()
+                        || e.selected_shape()
+                            .is_some_and(|shape| shape.kind.is_asset())
+                    {
+                        return None;
+                    }
+                    let field = paints::current(e, false, entry)?;
+                    let paint = field.paint(e)?;
+                    let FillMode::Points(gradient) = paint.mode else {
+                        return None;
+                    };
+                    let id = selected(e)?;
+                    if paint.hidden || !e.layer_editable(id) {
+                        return None;
+                    }
+                    Some(crate::canvas::gradient::Handles {
+                        field,
+                        gradient,
+                        rect: e.world_rect(id)?,
+                        angle: e.object_rotation(id),
+                    })
+                }))
+            })
+            .expect("point gradient handles");
         Self {
             picker: ColorPickerState::new(cx, rgba(0x000000ff)),
             stop: cx.signal(None),
             stops: cx.signal_vec([]),
-            active: cx.signal([None; 2]),
+            active,
+            points,
         }
     }
 
+    pub(crate) fn select_point(self, app: App, cx: &mut Context<'_>, field: Field) -> Result<()> {
+        if let Some(owner) = cx.read(app.state)?.editor().and_then(Field::owner) {
+            cx.update(self.active, |active| active[0] = Some((owner, field)))?;
+        }
+        self.select(app, cx, field.stop)
+    }
+
     pub fn activate(self, app: App, cx: &mut Context<'_>, field: Field) -> Result<()> {
-        if !field.background()
+        if field.source == super::Source::Layer
+            && !field.background()
             && let Some(owner) = cx.read(app.state)?.editor().and_then(Field::owner)
         {
             cx.update(self.active, |layers| {
@@ -78,7 +125,8 @@ impl PaintEditor {
             rgb.alpha = (f32::from(rgb.alpha) * p.opacity).round() as u8;
         }
         cx.set(self.stop, stop)?;
-        if !field.background()
+        if field.source == super::Source::Layer
+            && !field.background()
             && let Some(owner) = cx.read(app.state)?.editor().and_then(Field::owner)
         {
             cx.update(self.active, |layers| {
@@ -123,7 +171,11 @@ impl PaintEditor {
         if cx.read(app.state)?.scrub.is_some() {
             cx.update_in_place(app.state, |s| s.finish_scrub(true))?;
         }
-        cx.set(app.menu, None)
+        let parent = match *cx.read(app.menu)? {
+            Some(Menu::Picker(field)) => field.action().map(|a| a.menu()),
+            _ => None,
+        };
+        cx.set(app.menu, parent)
     }
 
     fn sample(
@@ -207,8 +259,11 @@ pub(super) fn trigger(app: App, menu: Menu, el: Div) -> Div {
             cx.set(app.menu, Some(menu))?;
             if let Menu::Picker(field) = menu {
                 app.paint.activate(app, cx, field)?;
-                let stop =
-                    cx.read(app.paint.active)?[field.stroke as usize].and_then(|(_, f)| f.stop);
+                let stop = if field.source != super::Source::Layer {
+                    None
+                } else {
+                    cx.read(app.paint.active)?[field.stroke as usize].and_then(|(_, f)| f.stop)
+                };
                 app.paint.select(app, cx, stop)?;
             }
             Ok(())
@@ -223,15 +278,30 @@ pub(super) fn close(app: App, cx: &mut Context<'_>) -> Div {
 }
 
 fn controls(app: App, field: Field) -> Div {
+    color_controls(app, app.paint.picker, 152., move |event, alpha, cx| {
+        app.paint.sample(app, cx, field, event, alpha)
+    })
+    .on_pointer_cancel(move |_, cx| {
+        app.paint.cancel(app, cx)?;
+        app.paint.sync(app, cx)
+    })
+}
+
+pub(super) fn color_controls(
+    app: App,
+    state: ColorPickerState,
+    height: f32,
+    apply: impl Fn(ColorPickerEvent, bool, &mut Context<'_>) -> Result<()> + Copy + 'static,
+) -> Div {
     let c = app.colors;
-    let picker = ColorPicker::new(app.paint.picker)
+    let picker = ColorPicker::new(state)
         .horizontal_hue(true)
         .show_alpha(false)
-        .area_height(px(152.))
+        .area_height(px(height))
         .hue_thickness(px(14.))
         .marker_size(px(12.))
         .sv_accessible_label(t("color"))
-        .on_event(move |event, cx| app.paint.sample(app, cx, field, event, false))
+        .on_event(move |event, cx| apply(event, false, cx))
         .style_with(|s| {
             s.width = px(306.);
             s.padding = px(0.);
@@ -244,9 +314,9 @@ fn controls(app: App, field: Field) -> Div {
             s.marker_color = rgba(0xffffffff);
         })
         .w_full();
-    let alpha_slider = AlphaSlider::new(app.paint.picker)
+    let alpha_slider = AlphaSlider::new(state)
         .accessible_label(t("opacity"))
-        .on_event(move |event, cx| app.paint.sample(app, cx, field, event, true))
+        .on_event(move |event, cx| apply(event, true, cx))
         .style_with(move |s| {
             s.alpha_height = px(12.);
             s.alpha_radius = px(0.);
@@ -258,10 +328,6 @@ fn controls(app: App, field: Field) -> Div {
         .gap(px(8.))
         .items_stretch()
         .flex_shrink(0.)
-        .on_pointer_cancel(move |_, cx| {
-            app.paint.cancel(app, cx)?;
-            app.paint.sync(app, cx)
-        })
         .child(picker)
         .child(alpha_slider)
 }
@@ -292,9 +358,29 @@ fn view(app: App, cx: &mut Context<'_>, field: Field) -> Div {
     let Some(editor) = cx.read(app.state).ok().and_then(|s| s.editor()) else {
         return div();
     };
-    let image_allowed = !field.stroke && editor.selected_text.is_none();
-    let points_allowed =
-        image_allowed && editor.selected_shape().is_none_or(|s| !s.kind.is_asset());
+    let (image_allowed, points_allowed) = if field.solid_only() {
+        (false, false)
+    } else if let Some(action) = field.action() {
+        let Some((id, _)) = action.property(editor) else {
+            return div();
+        };
+        let index = editor.scene_index();
+        let enabled = !field.stroke && !index.texts.contains_key(&id);
+        (
+            enabled,
+            enabled
+                && index
+                    .shapes
+                    .get(&id)
+                    .is_none_or(|i| !editor.shapes[*i].kind.is_asset()),
+        )
+    } else {
+        let enabled = !field.stroke && editor.selected_text.is_none();
+        (
+            enabled,
+            enabled && editor.selected_shape().is_none_or(|s| !s.kind.is_asset()),
+        )
+    };
     let mut header = row()
         .gap(px(4.))
         .pb(px(8.))
@@ -303,7 +389,7 @@ fn view(app: App, cx: &mut Context<'_>, field: Field) -> Div {
         .border_color(c.border);
     for (kind, icon_name, allowed) in [
         (Mode::Solid, "paint-bucket", true),
-        (Mode::Gradient, "blend", !field.background()),
+        (Mode::Gradient, "blend", !field.solid_only()),
         (Mode::Image, "image", image_allowed),
         (Mode::Points, "palette", points_allowed),
     ] {

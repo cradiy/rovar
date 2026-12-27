@@ -1,5 +1,6 @@
 use super::*;
 use crate::editor::tests::{click, draw, open};
+use crate::scene::auto_layout::Sizing;
 use gpui::{TestAppContext, VisualTestContext};
 use std::collections::BTreeSet;
 

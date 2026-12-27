@@ -1,5 +1,4 @@
 use super::*;
-use crate::scene::bezier::local;
 use rovar_core::editor::{LayerClipboard, LayerFragment, Paste};
 
 type Asset = std::sync::Arc<crate::asset::FileAsset>;
@@ -124,27 +123,6 @@ impl Workspace {
         }
         self.record_page_edit(before);
         cx.notify();
-    }
-
-    pub(in crate::editor) fn insert_component_page(
-        &mut self,
-        document: crate::document::Page,
-        name: String,
-        offset: Point<f32>,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        self.cancel_gesture(window, cx);
-        self.seal_text_edits(cx);
-        self.tools.drawing = None;
-        self.vector_edit = None;
-        let paste = Paste {
-            offset: local(offset),
-            in_place: false,
-            same_document: true,
-            copy_name: None,
-        };
-        self.insert_copies(Fragment::component(document, name), paste, window, cx);
     }
 
     fn insert_copies(

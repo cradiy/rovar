@@ -80,27 +80,10 @@ pub enum Direction {
     Grid,
 }
 
-pub fn color(value: &str) -> Option<crate::paint::Rgba> {
-    let hex = value.strip_prefix('#')?;
-    if !hex.bytes().all(|byte| byte.is_ascii_hexdigit()) {
-        return None;
-    }
-    let value = u32::from_str_radix(hex, 16).ok()?;
-    match hex.len() {
-        6 => Some(crate::paint::rgb(value)),
-        8 => Some(crate::paint::rgba(value)),
-        _ => None,
-    }
-}
+pub use crate::paint::hex;
 
-pub fn hex(color: crate::paint::Rgba) -> String {
-    format!(
-        "#{:02X}{:02X}{:02X}{:02X}",
-        (color.r * 255.).round() as u8,
-        (color.g * 255.).round() as u8,
-        (color.b * 255.).round() as u8,
-        (color.a * 255.).round() as u8
-    )
+pub fn color(value: &str) -> Option<crate::paint::Rgba> {
+    crate::paint::parse_hex(value.strip_prefix('#')?)
 }
 
 impl<A: Clone> Property<A> {
@@ -143,6 +126,51 @@ impl<A: Clone> Property<A> {
             Self::Padding(_) => "padding",
             Self::LayoutDirection(_) => "layout_direction",
             Self::LayoutWrap(_) => "layout_wrap",
+        }
+    }
+
+    pub fn label(&self) -> &'static str {
+        use Property::*;
+        match self {
+            Visible(_) => "prototype-property-visible",
+            Opacity(_) => "prototype-property-opacity",
+            X(_) => "prototype-property-x",
+            Y(_) => "prototype-property-y",
+            Width(_) => "prototype-property-width",
+            Height(_) => "prototype-property-height",
+            Rotation(_) => "prototype-property-rotation",
+            Fill(_) => "prototype-property-fill",
+            FillEnabled(_) => "prototype-property-fill-enabled",
+            Stroke(_) => "prototype-property-stroke",
+            StrokeWidth(_) => "prototype-property-stroke-width",
+            StrokeEnabled(_) => "prototype-property-stroke-enabled",
+            Radius(_) => "prototype-property-radius",
+            Content(_) => "prototype-property-content",
+            FontFamily(_) => "prototype-property-font-family",
+            FontSize(_) => "prototype-property-font-size",
+            FontWeight(_) => "prototype-property-font-weight",
+            LineHeight(_) => "prototype-property-line-height",
+            LetterSpacing(_) => "prototype-property-letter-spacing",
+            TextAlign(_) => "prototype-property-text-align",
+            Gap(_) => "prototype-property-gap",
+            LineGap(_) => "prototype-property-line-gap",
+            Padding(_) => "prototype-property-padding",
+            LayoutDirection(_) => "prototype-property-layout-direction",
+            LayoutWrap(_) => "prototype-property-layout-wrap",
+        }
+    }
+
+    pub fn set_numeric(&mut self, value: f32) {
+        use Property::*;
+        if self.numeric().is_none_or(|(p, _)| !p.accepts_number(value)) {
+            return;
+        }
+        match self {
+            Opacity(v) => *v = value / 100.,
+            X(v) | Y(v) | Width(v) | Height(v) | Rotation(v) | StrokeWidth(v) | Radius(v)
+            | FontSize(v) | FontWeight(v) | LineHeight(v) | LetterSpacing(v) | Gap(v)
+            | LineGap(v) | Padding(v) => *v = value,
+            _ => {}
         }
     }
 

@@ -34,7 +34,7 @@ fn slant(s: &TextStyle) -> FontStyle {
         FontStyle::Normal
     }
 }
-fn attributes(s: &TextStyle, zoom: f32) -> Typography {
+pub(crate) fn attributes(s: &TextStyle, zoom: f32) -> Typography {
     Typography {
         size: px(s.size * zoom),
         line_height: px(s.size * s.line_height * zoom),
@@ -53,7 +53,7 @@ fn attributes(s: &TextStyle, zoom: f32) -> Typography {
         ..Default::default()
     }
 }
-fn runs(styles: &StyledText, zoom: f32) -> TextRuns {
+pub(crate) fn runs(styles: &StyledText, zoom: f32) -> TextRuns {
     let mut runs = TextRuns::default();
     for run in &styles.runs {
         if run.range.is_empty() {
@@ -190,6 +190,48 @@ impl Cache {
     }
 }
 
+fn label_style() -> Typography {
+    Typography {
+        size: px(11.),
+        line_height: px(16.),
+        ..Default::default()
+    }
+}
+
+pub(super) fn centered(
+    cx: &mut PaintContext<'_>,
+    label: String,
+    at: Point,
+    text: Rgba,
+) -> Result<()> {
+    let paragraph = cx.shape_text(label, &label_style(), Query::Natural)?;
+    let width = paragraph.content.width.get().ceil();
+    cx.with_offset(
+        origin(at - rovar_core::geometry::point(width / 2., 0.)),
+        |cx| {
+            cx.draw_paragraph(paragraph, size(width, 16.), text);
+            Ok(())
+        },
+    )
+}
+
+pub(super) fn badge(
+    cx: &mut PaintContext<'_>,
+    label: String,
+    text: Rgba,
+    background: Rgba,
+    place: impl FnOnce(f32) -> Point,
+) -> Result<()> {
+    let paragraph = cx.shape_text(label, &label_style(), Query::Natural)?;
+    let width = paragraph.content.width.get().ceil();
+    let at = place(width + 10.);
+    cx.fill_rounded_rect(origin(at), size(width + 10., 20.), px(4.), background)?;
+    cx.with_offset(origin(at + rovar_core::geometry::point(5., 2.)), |cx| {
+        cx.draw_paragraph(paragraph, size(width, 16.), text);
+        Ok(())
+    })
+}
+
 pub fn label(
     cx: &mut PaintContext<'_>,
     name: &str,
@@ -197,12 +239,7 @@ pub fn label(
     width: f32,
     color: Rgba,
 ) -> Result<()> {
-    let ty = Typography {
-        size: px(11.),
-        line_height: px(16.),
-        ..Default::default()
-    };
-    let paragraph = cx.shape_text(name.to_owned(), &ty, Query::Natural)?;
+    let paragraph = cx.shape_text(name.to_owned(), &label_style(), Query::Natural)?;
     let area = size(width, 16.);
     cx.with_clip(origin(at), area, |cx| {
         cx.with_offset(origin(at), |cx| {

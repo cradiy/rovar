@@ -13,13 +13,7 @@ use rovar_core::{
 };
 
 pub fn selected(e: &Canvas) -> Option<usize> {
-    if e.multi_selection.len() > 1 {
-        return None;
-    }
-    e.selected_text
-        .or(e.selected_shape)
-        .or(e.selected)
-        .or_else(|| e.multi_selection.first().copied())
+    e.single_selection()
 }
 
 pub fn layer(e: &mut Canvas, id: usize, f: impl FnOnce(&mut LayerState)) {
@@ -45,11 +39,20 @@ pub fn style(e: &mut Canvas, change: StyleChange) {
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Source {
+    Layer,
+    Action(super::ActionField),
+    Effect,
+    BatchStroke,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
 pub struct Field {
     pub property: Property,
     pub stroke: bool,
     pub index: usize,
     pub stop: Option<usize>,
+    pub source: Source,
 }
 
 impl From<Property> for Field {
@@ -59,11 +62,31 @@ impl From<Property> for Field {
             stroke: false,
             index: 0,
             stop: None,
+            source: Source::Layer,
         }
     }
 }
 
 impl Field {
+    pub fn action(self) -> Option<super::ActionField> {
+        match self.source {
+            Source::Action(action) => Some(action),
+            _ => None,
+        }
+    }
+
+    pub(super) fn solid_only(self) -> bool {
+        self.background() || matches!(self.source, Source::Effect | Source::BatchStroke)
+    }
+
+    pub(super) fn input_target(self, e: &Canvas) -> Option<usize> {
+        if matches!(self.source, Source::Effect | Source::BatchStroke) {
+            e.multi_selection.first().copied().or_else(|| selected(e))
+        } else {
+            selected(e)
+        }
+    }
+
     pub fn with(self, property: Property) -> Self {
         Self { property, ..self }
     }
@@ -93,6 +116,12 @@ impl Field {
     }
 
     pub fn number(self, e: &Canvas) -> Option<f32> {
+        if self.source == Source::BatchStroke && self.property == StrokeWidth {
+            return Some(super::effects::stroke(e)?.width);
+        }
+        if self.property == Opacity {
+            return self.paint(e)?.number(self);
+        }
         let id = selected(e)?;
         let shape = e.selected_shape();
         let text = || e.selected_text().map(|t| t.editor.effective_style());
@@ -114,13 +143,17 @@ impl Field {
             Corner(c) => shape?.corners.unwrap_or([shape?.radius; 4])[c.index()],
             Vertices => shape?.vertices as f32,
             InnerRadius => shape?.inner_radius * 100.,
-            StartX => shape?.display_path_point(0).x,
-            StartY => shape?.display_path_point(0).y,
-            EndX => shape?.display_path_point(1).x,
-            EndY => shape?.display_path_point(1).y,
+            StartX | StartY | EndX | EndY => {
+                let line = shape.filter(|s| s.kind.is_line() && s.points.0.len() >= 2)?;
+                let p = line.display_path_point(usize::from(matches!(self.property, EndX | EndY)));
+                if matches!(self.property, StartX | EndX) {
+                    p.x
+                } else {
+                    p.y
+                }
+            }
             StrokeWidth => self.stroke_layer(e.selected_paint_shape()?)?.width,
-            Opacity
-            | TextBackgroundOpacity
+            TextBackgroundOpacity
             | GradientAngle
             | GradientSeam
             | GradientPosition
@@ -152,6 +185,14 @@ impl Field {
         shape: impl FnOnce(&mut Shape<Asset>),
         board: impl FnOnce(&mut Artboard<Asset>),
     ) {
+        if let Some(action) = self.action() {
+            action.edit(e, |paint| {
+                let mut target = paint.board();
+                board(&mut target);
+                *paint = *rovar_core::presentation::paint::Paint::from_board(&target);
+            });
+            return;
+        }
         if e.selected_text.is_some() {
             return;
         }
@@ -172,20 +213,13 @@ impl Field {
     }
 
     pub fn set_string(self, e: &mut Canvas, value: &str) {
-        if self.property == Name
-            && let Some(id) = selected(e)
-            && (e.hierarchy.groups.contains_key(&id) || e.selected_text.is_some())
-            && e.layer_editable(id)
-            && value != layers::label(e, id)
-        {
-            let before = e.snapshot_hierarchy();
-            if let Some(group) = e.hierarchy.groups.get_mut(&id) {
-                group.name = value.to_owned();
-            } else {
-                e.hierarchy.names.insert(id, value.to_owned());
+        if self.property == Name {
+            if let Some(id) = selected(e)
+                && value != layers::label(e, id)
+            {
+                e.rename_layer(id, value);
             }
-            e.history.borrow_mut().record(vec![before], None);
-        } else if e.selected_text.is_none() {
+        } else if self.action().is_some() || e.selected_text.is_none() {
             self.edit(
                 e,
                 |s| {
@@ -203,8 +237,56 @@ impl Field {
         if !property.accepts_number(value) {
             return;
         }
+        match self.source {
+            Source::Effect => {
+                if property == Opacity {
+                    super::effects::edit(e, self.index, |effect| effect.set_number(5, value));
+                }
+                return;
+            }
+            Source::BatchStroke => {
+                super::effects::edit_stroke(e, |stroke| match property {
+                    StrokeWidth => stroke.width = value,
+                    Opacity => {
+                        stroke.color.a = value / 100.;
+                        stroke.opacity = 1.;
+                        stroke.color_style = None;
+                    }
+                    _ => {}
+                });
+                return;
+            }
+            _ => {}
+        }
         let Some(id) = selected(e) else { return };
         match property {
+            _ if property.is_geometry()
+                && e.hierarchy.groups.contains_key(&id)
+                && e.hierarchy.layouts.contains_key(&id) =>
+            {
+                let Some((parent, old)) = e.object_rect(id) else {
+                    return;
+                };
+                let mut rect = old;
+                match property {
+                    X => rect.x = value,
+                    Y => rect.y = value,
+                    _ => {
+                        set_dimension(
+                            &mut rect,
+                            property,
+                            value,
+                            e.hierarchy.groups[&id].layer.aspect_locked,
+                        );
+                    }
+                }
+                if rect != old {
+                    let before = e.before_geometry();
+                    e.set_object_rect(id, parent, rect);
+                    e.fix_layout_size(id, old, rect);
+                    e.history.borrow_mut().record(before, None);
+                }
+            }
             _ if property.is_geometry() && e.selected_boolean() == Some(id) => {
                 let before = e.before_geometry();
                 if e.set_boolean_numeric(id, property, value) {
@@ -217,7 +299,9 @@ impl Field {
                 g.set_number(self.stop.unwrap_or_default(), property, value);
             }),
             Opacity if self.stop.is_some() => self.stop_alpha(e, value / 100.),
-            _ if e.selected_text.is_some() => self.text_number(e, id, value),
+            _ if self.source == Source::Layer && e.selected_text.is_some() => {
+                self.text_number(e, id, value)
+            }
             Opacity => self.edit(
                 e,
                 |s| {
@@ -237,6 +321,14 @@ impl Field {
                     }
                 },
                 |b| {
+                    if self.action().is_some() {
+                        match b.fill_mode {
+                            FillMode::Solid => b.color.a = value / 100.,
+                            FillMode::Image => b.image_fill.opacity = value / 100.,
+                            _ => {}
+                        }
+                        return;
+                    }
                     b.fill_opacity = value / 100.;
                     match b.fill_mode {
                         FillMode::Solid => b.color.a = 1.,

@@ -42,12 +42,6 @@ impl State {
 }
 
 impl Workspace {
-    fn size_limit_target(&self) -> Option<usize> {
-        self.layout_target().filter(|id| {
-            !self.hierarchy.groups.contains_key(id) || self.hierarchy.layouts.contains_key(id)
-        })
-    }
-
     pub(super) fn refresh_limit_inputs(&mut self, cx: &mut Context<Self>) {
         let limits = self
             .size_limit_target()
@@ -114,28 +108,8 @@ impl Workspace {
     }
 
     fn set_size_limits(&mut self, id: usize, limits: Limits, cx: &mut Context<Self>) {
-        if !self.layer_editable(id) {
-            return;
-        }
-        let current = self
-            .hierarchy
-            .sizing
-            .get(&id)
-            .map(|s| s.limits)
-            .unwrap_or_default();
-        if current != limits {
-            let before = self.page_edit(std::slice::from_ref(&self.pages.active), cx);
-            let sizing = self.hierarchy.sizing.entry(id).or_default();
-            sizing.limits = limits;
-            if *sizing == Sizing::default() {
-                self.hierarchy.sizing.remove(&id);
-            }
-            self.record_page_edit(before);
-            self.auto_layout.revision = None;
-            self.reflow_layout(cx);
-        }
-        self.refresh_limit_inputs(cx);
-        cx.notify();
+        self.model.set_size_limits(id, limits);
+        self.layout_changed(cx);
     }
 
     pub(in crate::editor) fn size_limit_controls(&self, cx: &mut Context<Self>) -> Div {

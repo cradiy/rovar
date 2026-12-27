@@ -176,7 +176,13 @@ impl Shadow {
 }
 
 pub fn bounds(rect: Rect, effects: &[Effect]) -> Rect {
-    let (mut l, mut t, mut r, mut b) = (rect.x, rect.y, rect.x + rect.width, rect.y + rect.height);
+    let glow = glow::padding(effects);
+    let (mut l, mut t, mut r, mut b) = (
+        rect.x - glow,
+        rect.y - glow,
+        rect.x + rect.width + glow,
+        rect.y + rect.height + glow,
+    );
     for shadow in effects
         .iter()
         .filter_map(Effect::shadow)

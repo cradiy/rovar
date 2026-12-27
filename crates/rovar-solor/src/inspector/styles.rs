@@ -1,10 +1,15 @@
+mod assets;
+mod editor;
 use super::{App, Field, field, paints, picker, properties::selected};
+use crate::assets::Scope;
 use crate::{
     canvas::render::color,
     ui::{self, alpha, button, center, icon, row, show},
 };
 use anyhow::Result;
-use rovar_core::paint::{ColorStyle, Palette};
+pub(crate) use assets::color_assets;
+pub(crate) use editor::StyleEditor;
+use rovar_core::paint::ColorStyle;
 use rovar_i18n::{count, t};
 use solor::{
     Context, Div, SharedString, Signal, SignalVec, Styled, component, div, px, text,
@@ -12,26 +17,6 @@ use solor::{
 };
 use solor_widgets::{Select, SelectOption};
 use uuid::Uuid;
-
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum Scope {
-    Document,
-    Library,
-}
-impl Scope {
-    fn key(self) -> &'static str {
-        match self {
-            Self::Document => "assets-document",
-            Self::Library => "assets-local",
-        }
-    }
-    fn palette(self, s: &crate::app::Studio) -> Option<&Palette> {
-        match self {
-            Self::Document => Some(&s.editor()?.pages.colors),
-            Self::Library => s.library.colors.as_ref(),
-        }
-    }
-}
 
 #[derive(Clone, Copy)]
 struct Browser {
@@ -61,14 +46,9 @@ impl Browser {
         let mut items = Vec::new();
         if let Some(palette) = palette {
             for (id, style) in palette {
-                let label = style.name.to_lowercase();
-                if !filter.is_empty() && !label.contains(&filter) {
-                    let c = color::rgba(style.color);
-                    if !format!("{:02x}{:02x}{:02x}", c.red, c.green, c.blue).contains(&filter) {
-                        continue;
-                    }
+                if matches_color(style, &filter) {
+                    items.push((style.name.to_lowercase(), id.clone()));
                 }
-                items.push((label, id.clone()));
             }
         }
         let error = if palette.is_some() {
@@ -163,7 +143,7 @@ impl Browser {
                 if cx.read(self.app.state)?.library.colors.is_none() {
                     return cx.set(self.error, t("color-style-library-unavailable").into());
                 }
-                cx.update_in_place(self.app.state, |s| s.save_library_color(id, style))?;
+                cx.update_in_place(self.app.state, |s| s.save_library_color(id, Some(style)))?;
             }
         }
         self.cancel(cx)?;
@@ -213,6 +193,22 @@ fn action(app: App, key: &'static str, primary: bool) -> Div {
         .child(text(t(key)).text_size(px(11.)).whitespace_nowrap())
 }
 
+fn matches_color(style: &ColorStyle, query: &str) -> bool {
+    if query.is_empty() || style.name.to_lowercase().contains(query) {
+        return true;
+    }
+    let c = color::rgba(style.color);
+    format!("{:02x}{:02x}{:02x}", c.red, c.green, c.blue).contains(query.trim_start_matches('#'))
+}
+
+fn fill(style: &ColorStyle) -> solor::Fill {
+    if let Some(g) = &style.gradient {
+        color::fill(rovar_core::paint::FillMode::Linear, style.color, g, 1.)
+    } else {
+        color::rgba(style.color).into()
+    }
+}
+
 fn card(browser: Browser, cx: &mut Context<'_>, id: String) -> Div {
     let app = browser.app;
     let c = app.colors;
@@ -224,11 +220,7 @@ fn card(browser: Browser, cx: &mut Context<'_>, id: String) -> Div {
     else {
         return div();
     };
-    let fill = if let Some(g) = &style.gradient {
-        color::fill(rovar_core::paint::FillMode::Linear, style.color, g, 1.)
-    } else {
-        color::rgba(style.color).into()
-    };
+    let fill = fill(style);
     let label = style.name.clone();
     let hover = cx.signal(false);
     let key = id.clone();

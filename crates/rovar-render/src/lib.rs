@@ -34,38 +34,15 @@ pub fn render(
     preview: bool,
     vector: bool,
 ) -> Result<Vec<u8>, JsValue> {
-    if !vector
-        && (width == 0
-            || height == 0
-            || width > 16384
-            || height > 16384
-            || u64::from(width) * u64::from(height) > 64_000_000
-            || !scale.is_finite()
-            || scale <= 0.)
-    {
-        return Err(JsValue::from_str("Invalid render dimensions"));
-    }
     OPTIONS.with(|options| {
-        let options = options.borrow();
-        let tree = resvg::usvg::Tree::from_str(svg, &options)
-            .map_err(|error| JsValue::from_str(&error.to_string()))?;
-        if vector {
-            return Ok(tree
-                .to_string(&resvg::usvg::WriteOptions::default())
-                .into_bytes());
-        }
-        let mut pixels = resvg::tiny_skia::Pixmap::new(width, height)
-            .ok_or_else(|| JsValue::from_str("Invalid render dimensions"))?;
-        if preview {
-            pixels.fill(resvg::tiny_skia::Color::from_rgba8(18, 20, 25, 255));
-        }
-        resvg::render(
-            &tree,
-            resvg::tiny_skia::Transform::from_scale(scale, scale),
-            &mut pixels.as_mut(),
-        );
-        pixels
-            .encode_png()
-            .map_err(|error| JsValue::from_str(&error.to_string()))
+        rovar_svg::render(
+            svg,
+            [width, height],
+            scale,
+            preview,
+            vector,
+            &options.borrow(),
+        )
+        .map_err(|error| JsValue::from_str(&error))
     })
 }

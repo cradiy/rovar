@@ -1,7 +1,6 @@
 use super::*;
 use crate::i18n::t;
 use model::variants::ComponentSet;
-use std::collections::BTreeMap;
 
 #[cfg(test)]
 mod tests;
@@ -17,96 +16,35 @@ pub(in crate::editor) struct Rename {
     _subscriptions: Vec<Subscription>,
 }
 
-fn unique_name(base: &str, taken: impl Fn(&str) -> bool) -> String {
-    let mut value: String = base.chars().take(200).collect();
-    let mut suffix = 2;
-    while taken(&value) {
-        let tail = format!(" {suffix}");
-        value = base.chars().take(200 - tail.len()).collect::<String>() + &tail;
-        suffix += 1;
-    }
-    value
-}
-
 impl Workspace {
     pub(in crate::editor) fn component_display_name(&self, id: &str) -> String {
-        if let Some((_, set)) = self.variant_set(id) {
-            format!("{} · {}", set.name, set.variants[id])
-        } else {
-            self.pages.components[id].name.clone()
-        }
+        self.pages.component_name(id).unwrap_or_default()
     }
 
     fn selected_component(&self) -> Option<(usize, Binding)> {
-        let ids = self.selection_ids();
-        if ids.len() != 1 {
-            return None;
-        }
-        let root = *ids.first()?;
-        self.hierarchy
-            .components
-            .get(&root)
-            .cloned()
-            .map(|link| (root, link))
+        self.model
+            .selected_component()
+            .map(|(id, binding)| (id, binding.clone()))
     }
 
     fn variant_set(&self, component: &str) -> Option<(&String, &ComponentSet)> {
-        self.pages
-            .component_sets
-            .iter()
-            .find(|(_, set)| set.variants.contains_key(component))
+        self.pages.variant_set(component)
     }
 
     fn selected_masters(&self) -> Option<Vec<String>> {
         if self.preview.is_some() || self.gesture.is_some() {
             return None;
         }
-        let ids = self.selection_ids();
-        if ids.len() < 2 {
-            return None;
-        }
-        let mut components = Vec::new();
-        let mut kind = None;
-        for root in ids {
-            if !self.layer_editable(root) {
-                return None;
-            }
-            let binding = self.hierarchy.components.get(&root)?;
-            if !binding.master || self.variant_set(&binding.component).is_some() {
-                return None;
-            }
-            let definition = self.pages.components.get(&binding.component)?;
-            let next = model::variants::node_kind(&definition.page, definition.root);
-            if kind.is_some_and(|kind| kind != next) {
-                return None;
-            }
-            kind = Some(next);
-            components.push(binding.component.clone());
-        }
-        Some(components)
+        self.model.selected_masters()
     }
 
     fn combine_variants(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(components) = self.selected_masters() else {
+        if self.selected_masters().is_none() {
             return;
-        };
+        }
         self.suspend(window, cx);
         self.sync_components(window, cx);
-        let before = self.page_edit(&[], cx);
-        let mut set = ComponentSet {
-            name: self.pages.components[&components[0]].name.clone(),
-            variants: BTreeMap::new(),
-        };
-        for id in components {
-            let name = unique_name(&self.pages.components[&id].name, |name| {
-                set.variants.values().any(|v| v == name)
-            });
-            set.variants.insert(id, name);
-        }
-        self.pages
-            .component_sets
-            .insert(uuid::Uuid::new_v4().to_string(), set);
-        self.record_page_edit(before);
+        self.model.combine_variants();
         cx.notify();
     }
 
@@ -119,43 +57,13 @@ impl Workspace {
         }
         self.suspend(window, cx);
         self.sync_components(window, cx);
-        let before = self.page_edit(std::slice::from_ref(&self.pages.active), cx);
-        let mut definition = self.pages.components[&binding.component].clone();
-        definition.source = None;
-        let set_id = self
-            .variant_set(&binding.component)
-            .map(|(id, _)| id.clone())
-            .unwrap_or_else(|| {
-                let id = uuid::Uuid::new_v4().to_string();
-                self.pages.component_sets.insert(
-                    id.clone(),
-                    ComponentSet {
-                        name: definition.name.clone(),
-                        variants: BTreeMap::from([(binding.component.clone(), "Default".into())]),
-                    },
-                );
-                id
-            });
-        let set = self.pages.component_sets.get_mut(&set_id).unwrap();
-        let name = unique_name(&set.variants[&binding.component], |name| {
-            set.variants.values().any(|v| v == name)
-        });
-        let id = uuid::Uuid::new_v4().to_string();
-        set.variants.insert(id.clone(), name);
-        self.pages.components.insert(id.clone(), definition);
         let rect = self.world_rect(root).unwrap();
-        {
-            let _pause = self.history.borrow().pause_recording();
-            self.insert_document_component(
-                &id,
-                true,
-                Some(point(rect.x + rect.width + 40., rect.y)),
-                window,
-                cx,
-            );
-        }
-        self.record_page_edit(before);
-        self.components.revision = None;
+        self.place_component(
+            Placement::Variant(&binding.component),
+            point(rect.x + rect.width + 40., rect.y),
+            window,
+            cx,
+        );
         self.sidebar.resources = false;
         cx.notify();
     }
@@ -272,39 +180,19 @@ impl Workspace {
             });
         if commit && valid_target {
             let name = rename.input.read(cx).value().trim().to_owned();
-            if let Some(set) = self.pages.component_sets.get(&rename.set) {
-                let valid = !name.is_empty()
-                    && name.chars().count() <= 200
-                    && (rename.set_name
-                        || !set
-                            .variants
-                            .iter()
-                            .any(|(id, value)| id != &rename.component && value == &name));
-                if !valid {
-                    if focused {
-                        self.components.rename = Some(Rename {
-                            error: true,
-                            ..rename
-                        });
-                    }
-                    cx.notify();
-                    return;
+            if self.pages.component_sets.contains_key(&rename.set)
+                && !self
+                    .model
+                    .rename_variant(&rename.component, rename.set_name, &name)
+            {
+                if focused {
+                    self.components.rename = Some(Rename {
+                        error: true,
+                        ..rename
+                    });
                 }
-                let old = if rename.set_name {
-                    &set.name
-                } else {
-                    &set.variants[&rename.component]
-                };
-                if old != &name {
-                    let before = self.page_edit(&[], cx);
-                    let set = self.pages.component_sets.get_mut(&rename.set).unwrap();
-                    if rename.set_name {
-                        set.name = name;
-                    } else {
-                        set.variants.insert(rename.component, name);
-                    }
-                    self.record_page_edit(before);
-                }
+                cx.notify();
+                return;
             }
         }
         if focused {

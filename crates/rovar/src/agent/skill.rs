@@ -1,28 +1,12 @@
 use anyhow::Context as _;
-use sha2::{Digest, Sha256};
+pub(crate) use rovar_client::skill::{Status, bundled, fingerprint};
 use std::{
     io::{Read, Write},
     path::{Path, PathBuf},
 };
 
-pub(crate) fn bundled() -> String {
-    include_str!("../../../../skills/rovar-design/SKILL.md")
-        .replace("\r\n", "\n")
-        .replace("__ROVAR_VERSION__", env!("CARGO_PKG_VERSION"))
-}
-
-pub(crate) fn fingerprint() -> String {
-    hex::encode(Sha256::digest(bundled().as_bytes()))
-}
-
 pub(crate) fn default_directory() -> Option<PathBuf> {
     dirs::home_dir().map(|home| home.join(".agents").join("skills"))
-}
-
-pub(crate) struct Status {
-    pub installed: bool,
-    pub version: Option<String>,
-    pub current: bool,
 }
 
 pub(crate) fn status(directory: &Path) -> anyhow::Result<Status> {
@@ -30,32 +14,13 @@ pub(crate) fn status(directory: &Path) -> anyhow::Result<Status> {
     let file = match std::fs::File::open(&path) {
         Ok(file) => file,
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
-            return Ok(Status {
-                installed: false,
-                version: None,
-                current: false,
-            });
+            return Ok(Status::default());
         }
         Err(error) => return Err(error).with_context(|| format!("Cannot read {}", path.display())),
     };
     let mut source = String::new();
     file.take(256 * 1024).read_to_string(&mut source)?;
-    let header_source = source.replace("\r\n", "\n");
-    let version = header_source
-        .strip_prefix("---\n")
-        .and_then(|s| s.split_once("\n---"))
-        .and_then(|(header, _)| {
-            header.lines().find_map(|line| {
-                line.trim()
-                    .strip_prefix("rovar-version:")
-                    .map(|version| version.trim().trim_matches('"').to_owned())
-            })
-        });
-    Ok(Status {
-        installed: true,
-        version,
-        current: source == bundled(),
-    })
+    Ok(Status::from_source(&source))
 }
 
 /// Replace only the owned entrypoint; keep other skills and user files intact.
@@ -73,6 +38,7 @@ pub(crate) fn install(directory: &Path) -> anyhow::Result<Status> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use sha2::{Digest, Sha256};
 
     #[test]
     fn installing_updates_stale_instructions_and_preserves_other_files() {

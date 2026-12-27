@@ -1,5 +1,5 @@
 use super::*;
-use crate::scene::auto_layout::{Constraint, Constraints};
+use crate::scene::auto_layout::Constraint;
 use crate::ui::theme::Color;
 
 impl Workspace {
@@ -10,49 +10,8 @@ impl Workspace {
         mode: Constraint,
         cx: &mut Context<Self>,
     ) {
-        if !self.layer_editable(id) {
-            return;
-        }
-        let Some((rect, parent_size)) = self.constraint_geometry(id) else {
-            return;
-        };
-        let current = self
-            .hierarchy
-            .sizing
-            .get(&id)
-            .and_then(|s| s.constraints)
-            .map_or(Constraint::Start, |c| {
-                if axis == 0 { c.horizontal } else { c.vertical }
-            });
-        if current == mode {
-            return;
-        }
-        let before = self.snapshot_hierarchy();
-        let sizing = self.hierarchy.sizing.entry(id).or_default();
-        let constraints = sizing.constraints.get_or_insert(Constraints {
-            horizontal: Constraint::Start,
-            vertical: Constraint::Start,
-            rect,
-            parent_size,
-        });
-        constraints.rect = rect;
-        constraints.parent_size = parent_size;
-        if axis == 0 {
-            constraints.horizontal = mode;
-        } else {
-            constraints.vertical = mode;
-        }
-        if matches!(mode, Constraint::Stretch | Constraint::Scale) {
-            if axis == 0 {
-                sizing.width = Mode::Fixed;
-            } else {
-                sizing.height = Mode::Fixed;
-            }
-        }
-        self.history.borrow_mut().record(vec![before], None);
-        self.auto_layout.revision = None;
-        self.reflow_layout(cx);
-        cx.notify();
+        self.model.choose_constraint(id, axis, mode);
+        self.layout_changed(cx);
     }
 
     pub(in crate::editor) fn constraint_controls(&self, cx: &mut Context<Self>) -> Div {

@@ -69,3 +69,75 @@ pub fn padding(effects: &[Effect]) -> f32 {
         })
         .fold(0., f32::max)
 }
+
+/// Subpixel alpha crossings followed by jump flooding. Used by both SVG export
+/// and software composition, including contours around interior holes.
+pub fn distances(pixels: &[[u8; 4]], width: u32, threshold: f32) -> Vec<f32> {
+    if pixels.is_empty() || width == 0 {
+        return Vec::new();
+    }
+    let height = (pixels.len() / width as usize) as u32;
+    let (w, h) = (width as i32, height as i32);
+    let alpha = |x: i32, y: i32| {
+        if x < 0 || y < 0 || x >= w || y >= h {
+            0.
+        } else {
+            pixels[(y * w + x) as usize][3] as f32 / 255.
+        }
+    };
+    let mut seeds = vec![[f32::INFINITY; 2]; (width * height) as usize];
+    for y in 0..h {
+        for x in 0..w {
+            let a = alpha(x, y);
+            let mut best = f32::INFINITY;
+            for (dx, dy) in [(1, 0), (-1, 0), (0, 1), (0, -1)] {
+                let b = alpha(x + dx, y + dy);
+                if (a >= threshold) != (b >= threshold) {
+                    let t = ((threshold - a) / (b - a)).clamp(0., 1.);
+                    if t < best {
+                        best = t;
+                        seeds[(y * w + x) as usize] =
+                            [x as f32 + dx as f32 * t, y as f32 + dy as f32 * t];
+                    }
+                }
+            }
+        }
+    }
+    let mut output = seeds.clone();
+    let mut step = width.max(height).next_power_of_two() / 2;
+    while step > 0 {
+        for y in 0..h {
+            for x in 0..w {
+                let index = (y * w + x) as usize;
+                let mut best = f32::INFINITY;
+                let mut nearest = [f32::INFINITY; 2];
+                for dy in [-1, 0, 1] {
+                    for dx in [-1, 0, 1] {
+                        let (nx, ny) = (x + dx * step as i32, y + dy * step as i32);
+                        if nx < 0 || ny < 0 || nx >= w || ny >= h {
+                            continue;
+                        }
+                        let p = seeds[(ny * w + nx) as usize];
+                        let d = (p[0] - x as f32).powi(2) + (p[1] - y as f32).powi(2);
+                        if d < best {
+                            best = d;
+                            nearest = p;
+                        }
+                    }
+                }
+                output[index] = nearest;
+            }
+        }
+        std::mem::swap(&mut seeds, &mut output);
+        step /= 2;
+    }
+    seeds
+        .into_iter()
+        .enumerate()
+        .map(|(i, p)| {
+            let x = (i % width as usize) as f32;
+            let y = (i / width as usize) as f32;
+            (p[0] - x).hypot(p[1] - y)
+        })
+        .collect()
+}

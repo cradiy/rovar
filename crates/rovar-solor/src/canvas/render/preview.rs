@@ -1,4 +1,5 @@
-use super::{Asset, Canvas, Frame, Images, Scene, State, Viewport, point, typography};
+use super::{Asset, Canvas, Frame, Scene, State, Surface, Viewport, point, typography};
+use crate::media::Images;
 use anyhow::{Context, Result};
 use image::{ExtendedColorType, ImageEncoder, codecs::png::PngEncoder};
 use rovar_core::{
@@ -48,10 +49,17 @@ pub fn render(cover: &Page<Asset>, assets: &BTreeMap<String, Asset>) -> Result<V
                 editor: &editor,
                 index: &index,
                 view: editor.view,
+                clip: super::screen(cx.size),
                 scroll: &scroll,
                 typing: None,
+                vector: None,
+                crop: None,
                 paragraphs: &typography::Cache::default(),
-                images: &Images::default(),
+                media: Surface {
+                    images: &Images::default(),
+                    playback: None,
+                    colors: crate::ui::Palette::new(true),
+                },
             };
             let scene = Scene {
                 index: &index,
@@ -67,15 +75,7 @@ pub fn render(cover: &Page<Asset>, assets: &BTreeMap<String, Asset>) -> Result<V
     let mut cpu = CpuRenderer::from(WindowBackground::Transparent);
     let frame = cpu.render(ui.record_frame(view)?, size, RasterScale::ONE, false)?;
     let mut pixels = frame.rgba.to_vec();
-    // The CPU renderer emits premultiplied RGBA. PNG stores unassociated alpha.
-    for pixel in pixels.as_chunks_mut::<4>().0 {
-        let alpha = u16::from(pixel[3]);
-        if (1..255).contains(&alpha) {
-            for channel in &mut pixel[..3] {
-                *channel = ((255 * u16::from(*channel) + alpha / 2) / alpha).min(255) as u8;
-            }
-        }
-    }
+    crate::media::unpremultiply(&mut pixels);
     let mut bytes = Vec::new();
     PngEncoder::new(&mut bytes).write_image(&pixels, WIDTH, HEIGHT, ExtendedColorType::Rgba8)?;
     Ok(bytes)

@@ -6,7 +6,9 @@ license = "MIT"
 
 [features]
 parse = ["dep:usvg"]
+render = ["dep:resvg"]
 
 [dependencies]
+resvg = { version = "0.48", optional = true, default-features = false, features = ["text", "raster-images"] }
 serde = { version = "1", features = ["derive"] }
 usvg = { version = "0.48", optional = true, default-features = false, features = ["text"] }

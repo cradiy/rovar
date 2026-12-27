@@ -1,4 +1,4 @@
-use super::{Field, properties::style};
+use super::{Field, Source, effects, properties::style};
 use crate::{
     canvas::render::color,
     document::{Asset, Canvas},
@@ -109,6 +109,7 @@ impl Field {
             stroke,
             index,
             stop: None,
+            source: Source::Layer,
         }
     }
 
@@ -140,7 +141,35 @@ impl Field {
     }
 
     pub(super) fn paint(self, e: &Canvas) -> Option<Paint<'_>> {
-        if let Some(t) = e.selected_text() {
+        if self.source == Source::Effect {
+            static GRADIENT: std::sync::LazyLock<LinearGradient> =
+                std::sync::LazyLock::new(LinearGradient::default);
+            let effect = effects::get(e, self.index)?;
+            return Some(Paint {
+                mode: FillMode::Solid,
+                color: effect.color()?,
+                gradient: &GRADIENT,
+                image: None,
+                opacity: 1.,
+                hidden: !effect.enabled(),
+                linked: None,
+            });
+        }
+        if let Some(action) = self.action() {
+            let p = action.property(e)?.1.paint()?;
+            return Some(Paint {
+                mode: p.mode,
+                color: rovar_core::presentation::property::color(&p.color)?,
+                gradient: &p.gradient,
+                image: Some(&p.image),
+                opacity: 1.,
+                hidden: false,
+                linked: None,
+            });
+        }
+        if self.source != Source::BatchStroke
+            && let Some(t) = e.selected_text()
+        {
             if self.stroke || self.index != 0 {
                 return None;
             }
@@ -164,7 +193,11 @@ impl Field {
             return None;
         }
         if self.stroke {
-            let s = self.stroke_layer(e.selected_paint_shape()?)?;
+            let s = if self.source == Source::BatchStroke {
+                effects::stroke(e)?
+            } else {
+                self.stroke_layer(e.selected_paint_shape()?)?
+            };
             return s.enabled.then_some(Paint {
                 mode: s.fill_mode,
                 color: s.color,
@@ -225,7 +258,20 @@ impl Field {
         if current == next {
             return;
         }
-        if let Some(text) = e.selected_text() {
+        if self.source == Source::Effect {
+            effects::edit(e, self.index, |effect| {
+                if let Some(c) = effect.color_mut() {
+                    *c = next;
+                }
+            });
+        } else if self.source == Source::BatchStroke {
+            effects::edit_stroke(e, |stroke| {
+                stroke.color = next;
+                stroke.color_style = None;
+            });
+        } else if self.source == Source::Layer
+            && let Some(text) = e.selected_text()
+        {
             let change = if self.background() {
                 StyleChange::BackgroundColor(next)
             } else {
@@ -251,7 +297,9 @@ impl Field {
 
     pub(super) fn stop_alpha(self, e: &mut Canvas, alpha: f32) {
         let Some(id) = self.stop else { return };
-        if let Some(text) = e.selected_text() {
+        if self.source == Source::Layer
+            && let Some(text) = e.selected_text()
+        {
             let change = text.editor.color_change(
                 Rgba {
                     a: alpha,
@@ -279,7 +327,7 @@ impl Field {
     }
 
     pub fn set_mode(self, e: &mut Canvas, mode: FillMode) {
-        if e.selected_text.is_some() {
+        if self.source == Source::Layer && e.selected_text.is_some() {
             style(e, StyleChange::FillMode(mode))
         } else {
             self.edit(
@@ -321,6 +369,7 @@ impl Field {
             |s| {
                 if self.stroke {
                     let p = &mut s.stroke;
+                    p.enabled |= value.is_some();
                     apply(
                         &mut p.color_style,
                         &mut p.color,
@@ -328,6 +377,7 @@ impl Field {
                         &mut p.gradient,
                     );
                 } else {
+                    s.fill_enabled |= value.is_some();
                     apply(
                         &mut s.color_style,
                         &mut s.color,
@@ -337,6 +387,7 @@ impl Field {
                 }
             },
             |b| {
+                b.fill_enabled |= value.is_some();
                 apply(
                     &mut b.color_style,
                     &mut b.color,
@@ -371,7 +422,7 @@ impl Field {
         if g == *p.gradient {
             return;
         }
-        if e.selected_text.is_some() {
+        if self.source == Source::Layer && e.selected_text.is_some() {
             style(e, StyleChange::Gradient(g))
         } else {
             self.edit(

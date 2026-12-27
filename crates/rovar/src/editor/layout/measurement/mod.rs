@@ -39,26 +39,7 @@ impl Workspace {
             {
                 return None;
             }
-            let selected = self.selection_ids();
-            if selected.is_empty() {
-                return None;
-            }
-            let excluded = self.descendants(&selected);
-            let p = self.view.world(local);
-            self.canvas_layer_order().into_iter().rev().find(|id| {
-                !excluded.contains(id)
-                    && self.world_rect(*id).is_some_and(|rect| {
-                        let p = crate::scene::rotation::around(
-                            p,
-                            crate::scene::rotation::center(rect),
-                            -self.object_rotation(*id),
-                        );
-                        p.x >= rect.x
-                            && p.x <= rect.x + rect.width
-                            && p.y >= rect.y
-                            && p.y <= rect.y + rect.height
-                    })
-            })
+            self.measurement_target(crate::scene::bezier::local(self.view.world(local)))
         })();
         if self.measure_target != target {
             self.measure_target = target;

@@ -91,27 +91,7 @@ impl Workspace {
     }
 
     pub(in crate::editor) fn effect_number(&self, index: usize, field: usize) -> Option<f32> {
-        let shadows = self.common_effects();
-        let effect = shadows.get(index)?;
-        if matches!(effect, Effect::Glow(_)) {
-            return field_values(effect)
-                .get(field)?
-                .parse()
-                .ok()
-                .filter(|_| field != 4);
-        }
-        if let Effect::LayerBlur { radius, .. } | Effect::BackgroundBlur { radius, .. } = effect {
-            return (field == 2).then_some(*radius);
-        }
-        let shadow = effect.shadow()?;
-        match field {
-            0 => Some(shadow.x),
-            1 => Some(shadow.y),
-            2 => Some(shadow.blur),
-            3 => Some(shadow.spread),
-            5 => Some(shadow.color.a * 100.),
-            _ => None,
-        }
+        self.common_effects().get(index)?.number(field)
     }
 
     fn begin_effect_scrub(
@@ -190,59 +170,6 @@ impl Workspace {
         self.shared_effects(&self.effect_targets()).to_vec()
     }
 
-    // Appended effects stay editable even when earlier stacks differ.
-    fn shared_effects(&self, ids: &BTreeSet<usize>) -> &[Effect] {
-        let mut values = ids.iter().map(|id| {
-            self.hierarchy
-                .effects
-                .get(id)
-                .map(Vec::as_slice)
-                .unwrap_or_default()
-        });
-        let mut shared = values.next().unwrap_or_default();
-        for value in values {
-            let len = shared
-                .iter()
-                .rev()
-                .zip(value.iter().rev())
-                .take_while(|(a, b)| a == b)
-                .count();
-            shared = &shared[shared.len() - len..];
-            if shared.is_empty() {
-                break;
-            }
-        }
-        shared
-    }
-
-    // Primitive-to-path edits cannot retain a backdrop whose clipping geometry
-    // is unsupported. Record removal alongside the shape edit for one-step undo.
-    pub(in crate::editor) fn remove_unsupported_background_blur(
-        &mut self,
-        id: usize,
-    ) -> Option<Change> {
-        use crate::scene::effects::backdrop;
-        if !self
-            .shapes
-            .iter()
-            .any(|s| s.id == id && !backdrop::supports_shape(s))
-            || !self.hierarchy.effects.get(&id).is_some_and(|effects| {
-                effects
-                    .iter()
-                    .any(|e| matches!(e, Effect::BackgroundBlur { .. }))
-            })
-        {
-            return None;
-        }
-        let before = self.snapshot_hierarchy();
-        let effects = self.hierarchy.effects.get_mut(&id).unwrap();
-        effects.retain(|e| !matches!(e, Effect::BackgroundBlur { .. }));
-        if effects.is_empty() {
-            self.hierarchy.effects.remove(&id);
-        }
-        Some(before)
-    }
-
     fn edit_effects(
         &mut self,
         index: usize,
@@ -250,24 +177,7 @@ impl Workspace {
         edit: impl Fn(&mut Vec<Effect>, usize),
         cx: &mut Context<Self>,
     ) {
-        let ids = self.effect_targets();
-        let shared = self.shared_effects(&ids).len();
-        let before = self.snapshot_hierarchy();
-        for id in ids {
-            let shadows = self.hierarchy.effects.entry(id).or_default();
-            let position = shadows.len() - shared + index;
-            edit(shadows, position);
-            if shadows.is_empty() {
-                self.hierarchy.effects.remove(&id);
-            }
-        }
-        if let Change::Hierarchy { value, .. } = &before
-            && *value != self.hierarchy
-        {
-            if group.is_none() {
-                self.history.borrow_mut().break_group();
-            }
-            self.history.borrow_mut().record(vec![before], group);
+        if self.edit_effect_stack(index, group, edit) {
             cx.notify();
         }
     }

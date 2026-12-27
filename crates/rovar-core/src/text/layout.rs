@@ -17,8 +17,8 @@ pub trait ShapedLine {
 }
 
 #[derive(Clone)]
-pub struct TextFragment {
-    pub text: String,
+pub struct TextFragment<T = String> {
+    pub text: T,
     pub x: f32,
     pub baseline: f32,
     pub bounds: Rect,

@@ -4,26 +4,56 @@ use rovar_core::tools::Tool;
 use rovar_i18n::{Language, t};
 use solor::{
     AnchorHandle, AnchorOptions, Context, Div, Edges, IntoElement, Overlay, OverlayAlignment,
-    OverlayPlacement, ParentElement, Styled, component, div, px, rgba, style::Cursor, text,
+    OverlayPlacement, ParentElement, Signal, Styled, component, div, keyboard::Key, px, rgba,
+    style::Cursor, text,
 };
 use solor_widgets::{ContextMenu, MenuItem};
 
-pub fn context_menu(app: App, target: impl IntoElement, items: Vec<MenuItem>) -> ContextMenu {
+pub fn context_menu(app: App, target: impl IntoElement, items: Vec<MenuItem>) -> impl IntoElement {
+    let menu = styled_menu(app, target, items);
+    component(move |cx| bind_menu(menu, cx.signal(false)))
+}
+
+pub fn bind_menu(menu: ContextMenu, open: Signal<bool>) -> ContextMenu {
+    menu.open(open)
+        .decorate(move |panel, _| context_panel(panel, open))
+}
+
+pub fn context_panel(panel: Div, open: Signal<bool>) -> Div {
+    // A workspace shortcut can switch documents without unmounting the menu's trigger.
+    div()
+        .on_key_down(move |event, cx| {
+            if !cx.is_default_prevented()
+                && (matches!(event.key, Key::F2 | Key::Delete | Key::Backspace)
+                    || event.modifiers.secondary()
+                        && matches!(event.key, Key::Character(_) | Key::Tab))
+            {
+                cx.set(open, false)?;
+            }
+            Ok(())
+        })
+        .child(panel.backdrop_blur(px(20.)))
+}
+
+pub fn styled_menu(app: App, target: impl IntoElement, items: Vec<MenuItem>) -> ContextMenu {
     let c = app.colors;
     ContextMenu::new(target, items)
         .style_with(move |s| {
-            s.min_width = px(206.).into();
-            s.bg = c.panel.into();
+            s.min_width = px(238.).into();
+            s.bg = alpha(c.panel, 222).into();
             s.padding = Edges::all(px(5.));
-            s.gap = px(2.);
-            s.radius = px(10.);
-            s.border_color = alpha(c.text, 32);
+            s.gap = px(0.);
+            s.radius = px(12.);
+            s.border_color = alpha(c.accent, 69);
             s.border_width = px(1.);
-            s.item_min_height = px(32.);
+            s.item_min_height = px(22.);
+            s.separator_py = px(4.);
+            s.separator_color = alpha(c.accent, 40);
             s.focus_ring = Default::default();
         })
         .item_style_with(move |s, state| {
-            s.min_height = px(32.);
+            s.min_height = px(22.);
+            s.padding_y = px(2.);
             s.gap = px(10.);
             s.radius = px(6.);
             s.font_size = px(12.);
@@ -57,17 +87,30 @@ pub enum Menu {
     Zoom,
     Sort,
     Font,
+    InterfaceFont,
+    FramePresets,
+    Sizing(usize),
+    Export(usize),
     Picker(crate::inspector::Field),
     Styles(bool),
+    Prototype(
+        usize,
+        rovar_core::presentation::Trigger,
+        crate::inspector::PrototypePopup,
+    ),
 }
 
 pub fn menu_button(app: App, menu: Menu, button: Div) -> Div {
     let anchor = AnchorHandle::new();
     let options = AnchorOptions::new().gap(px(6.)).viewport_padding(px(8.));
     let options = match menu {
-        Menu::Source | Menu::Language | Menu::Sort | Menu::Font => {
-            options.alignment(OverlayAlignment::End)
-        }
+        Menu::Export(_) => options.placement(OverlayPlacement::Left).gap(px(12.)),
+        Menu::Source
+        | Menu::Language
+        | Menu::Sort
+        | Menu::Font
+        | Menu::InterfaceFont
+        | Menu::Sizing(_) => options.alignment(OverlayAlignment::End),
         Menu::Move | Menu::Draw | Menu::Pen | Menu::BooleanTool => options
             .placement(OverlayPlacement::Above)
             .alignment(OverlayAlignment::Center)
@@ -118,7 +161,13 @@ fn popup(app: App, menu: Menu, cx: &mut Context<'_>) -> Div {
     };
 
     match menu {
-        Menu::Application | Menu::Source | Menu::Picker(_) | Menu::Styles(_) => unreachable!(),
+        Menu::Export(i) => return crate::inspector::export::options(app, cx, i),
+        Menu::FramePresets => return frame_presets(app, cx, popup),
+        Menu::Application
+        | Menu::Source
+        | Menu::Picker(_)
+        | Menu::Styles(_)
+        | Menu::Prototype(..) => unreachable!(),
         Menu::Boolean | Menu::BooleanTool => {
             let selected = cx
                 .read(app.composition)
@@ -135,6 +184,15 @@ fn popup(app: App, menu: Menu, cx: &mut Context<'_>) -> Div {
             }
         }
         Menu::Font => return crate::inspector::typography::font_menu(app, cx, popup),
+        Menu::InterfaceFont => {
+            return crate::inspector::typography::family_picker(
+                app,
+                cx,
+                popup,
+                |s, family| crate::settings::font(s) == family,
+                move |name, cx| app.preference(cx, "ui_font", name),
+            );
+        }
         Menu::Language => {
             for lang in Language::available() {
                 popup = popup.child(
@@ -160,15 +218,102 @@ fn popup(app: App, menu: Menu, cx: &mut Context<'_>) -> Div {
                 );
             }
         }
+        Menu::Sizing(axis) => {
+            use rovar_core::auto_layout::Mode;
+            let Some(e) = cx.read(app.state).ok().and_then(|s| s.editor()) else {
+                return popup;
+            };
+            let Some(id) = e.layout_target() else {
+                return popup;
+            };
+            let current = e.sizing(id).mode(axis);
+            let choices = [
+                (Mode::Fixed, "layout-fixed"),
+                (Mode::Hug, "layout-hug"),
+                (Mode::Fill, "layout-fill"),
+            ]
+            .map(|(mode, label)| (mode, label, e.sizing_enabled(id, axis, mode)));
+            for (mode, label, enabled) in choices {
+                popup = popup.child(
+                    item(cx, t(label).into(), current == mode)
+                        .disabled(!enabled)
+                        .opacity(if enabled { 1. } else { 0.4 })
+                        .on_click(move |cx| {
+                            cx.set(app.menu, None)?;
+                            cx.focus(app.focus)?;
+                            app.edit(cx, |e| {
+                                if e.layout_target() == Some(id) {
+                                    e.choose_sizing(id, axis, mode);
+                                }
+                            })
+                        }),
+                );
+            }
+        }
         Menu::Zoom => {
-            for value in [0., 0.25, 0.5, 1., 2., 4.] {
-                let label = if value == 0. {
-                    t("zoom-fit").into()
-                } else {
-                    format!("{}%", value * 100.)
-                };
-                popup = popup
-                    .child(item(cx, label, false).on_click(move |cx| canvas::zoom(app, cx, value)));
+            use canvas::Zoom;
+            use rovar_core::viewport::{MAX_ZOOM, MIN_ZOOM};
+            let Some(e) = cx.read(app.state).ok().and_then(|s| s.editor()) else {
+                return popup;
+            };
+            let view = e.view;
+            let choices = [
+                ("zoom-in", Zoom::In, view.zoom < MAX_ZOOM),
+                ("zoom-out", Zoom::Out, view.zoom > MIN_ZOOM),
+                ("zoom-fit", Zoom::Fit, !e.scene_index().order.is_empty()),
+                (
+                    "zoom-selection",
+                    Zoom::Selection,
+                    e.single_selection().is_some() || !e.multi_selection.is_empty(),
+                ),
+            ];
+            let zoom = crate::inspector::number_input(
+                app,
+                t("menu-zoom"),
+                MIN_ZOOM * 100.,
+                MAX_ZOOM * 100.,
+                1.,
+            )
+            .suffix("%")
+            .auto_focus(true)
+            .value(app.state.map(|s| {
+                crate::inspector::decimal(s.editor().map_or(100., |e| e.view.zoom * 100.))
+            }))
+            .on_change(move |v, cx| canvas::set_zoom(app, cx, Zoom::Scale(v as f32 / 100.), false))
+            .on_commit(move |_, cx| {
+                cx.update_in_place(app.state, |s| s.changed())?;
+                cx.set(app.menu, None)?;
+                cx.focus(app.focus)
+            })
+            .on_cancel(move |_, cx| {
+                cx.update_in_place(app.state, |s| {
+                    if let Some(e) = s.editor_mut() {
+                        e.view = view;
+                    }
+                })?;
+                cx.set(app.menu, None)?;
+                cx.focus(app.focus)
+            });
+            popup = popup.child(super::input_frame(app, cx).m(px(4.)).child(zoom));
+            for (label, action, enabled) in choices {
+                popup = popup.child(
+                    item(cx, t(label).into(), false)
+                        .disabled(!enabled)
+                        .opacity(if enabled { 1. } else { 0.4 })
+                        .on_click(move |cx| canvas::zoom(app, cx, action)),
+                );
+            }
+            popup = popup.child(div().h(px(1.)).my(px(4.)).bg(c.border));
+            for percent in [50, 100, 200] {
+                let value = percent as f32 / 100.;
+                popup = popup.child(
+                    item(
+                        cx,
+                        format!("{percent}%"),
+                        (view.zoom - value).abs() < 0.0001,
+                    )
+                    .on_click(move |cx| canvas::zoom(app, cx, Zoom::Scale(value))),
+                );
             }
         }
         Menu::Sort => {
@@ -188,6 +333,71 @@ fn popup(app: App, menu: Menu, cx: &mut Context<'_>) -> Div {
         }
     }
     popup
+}
+
+fn frame_presets(app: App, cx: &mut Context<'_>, popup: Div) -> Div {
+    use rovar_core::frame_presets::{GROUPS, matching};
+    let c = app.colors;
+    let mut list = popup.w(px(320.)).h(px(520.));
+    let studio = cx.read(app.state).expect("workspace");
+    let Some(editor) = studio.editor() else {
+        return list;
+    };
+    let Some(id) = editor.layout_target() else {
+        return list;
+    };
+    let Some(frame) = editor.board_by_id(id) else {
+        return list;
+    };
+    let uid = frame.uid;
+    let enabled = editor.layer_editable(id);
+    let selected = matching([frame.rect.width, frame.rect.height]);
+    for (index, group) in GROUPS.iter().enumerate() {
+        if index > 0 {
+            list = list.child(div().h(px(1.)).flex_shrink(0.).my(px(5.)).bg(c.border));
+        }
+        list = list.child(
+            row()
+                .px(px(10.))
+                .h(px(20.))
+                .flex_shrink(0.)
+                .child(text(t(&group.label)).text_color(c.muted)),
+        );
+        for preset in &group.presets {
+            let hover = cx.signal(false);
+            let [width, height] = preset.dimensions();
+            let checked = selected.is_some_and(|current| current.name == preset.name);
+            list = list.child(
+                row()
+                    .h(px(28.))
+                    .px(px(10.))
+                    .gap(px(8.))
+                    .flex_shrink(0.)
+                    .rounded(px(6.))
+                    .cursor_pointer()
+                    .disabled(!enabled)
+                    .on_hover(move |on, cx| cx.set(hover, on))
+                    .bg(hover.map(move |&over| if over { c.hover } else { rgba(0) }))
+                    .child(
+                        center()
+                            .w(px(14.))
+                            .when(checked, |d| d.child(icon("check", 13.))),
+                    )
+                    .child(text(preset.name.as_str()).min_w(px(0.)).flex_1().truncate())
+                    .child(text(format!("{width} × {height}")).text_color(c.muted))
+                    .on_click(move |cx| {
+                        cx.set(app.menu, None)?;
+                        cx.focus(app.focus)?;
+                        app.edit(cx, |e| {
+                            if e.board_by_id(id).is_some_and(|b| b.uid == uid) {
+                                e.apply_frame_preset(id, [width, height], e.current_checkpoint());
+                            }
+                        })
+                    }),
+            );
+        }
+    }
+    list
 }
 
 fn application(app: App, cx: &mut Context<'_>, popup: Div) -> Div {

@@ -6,7 +6,10 @@ use std::{backtrace::Backtrace, path::PathBuf};
 pub struct Logging(LoggerHandle);
 
 pub fn init() -> Option<Logging> {
-    let logger = || Logger::try_with_env_or_str("off,rovar=info,gpui=info,solor=info");
+    let logger = || {
+        Logger::try_with_env_or_str("off,rovar=info,gpui=info,solor=info")
+            .map(|logger| logger.panic_if_error_channel_is_broken(false))
+    };
     let file = || -> anyhow::Result<_> {
         let directory = pollster::block_on(directory())?;
         let handle = logger()?

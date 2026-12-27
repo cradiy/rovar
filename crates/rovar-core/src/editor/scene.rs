@@ -5,6 +5,72 @@ use crate::{
 };
 
 impl<A: Clone + PartialEq, T> Editor<A, T> {
+    pub fn content_bounds(&self, selection: bool) -> Option<Rect> {
+        let index = self.scene_index();
+        index
+            .order
+            .iter()
+            .copied()
+            .filter(|&id| !selection || self.is_selected(id))
+            .filter_map(|id| self.indexed_world_bounds(id, &index))
+            .reduce(geometry::union)
+    }
+
+    pub fn measurement_target(&self, world: Point) -> Option<usize> {
+        let selected = self.selection_ids();
+        if selected.is_empty() {
+            return None;
+        }
+        let excluded = self.descendants(&selected);
+        let index = self.scene_index();
+        index.order.iter().rev().copied().find(|id| {
+            !excluded.contains(id)
+                && self
+                    .indexed_world_rect(*id, &index)
+                    .is_some_and(|r| crate::selection::hit(r, self.object_rotation(*id), world, 0.))
+        })
+    }
+
+    pub fn prepare_snapping(
+        &self,
+        snapping: &mut crate::snapping::Snapping,
+        ids: &BTreeSet<usize>,
+        moving_selection: bool,
+    ) {
+        if !snapping.enabled {
+            snapping.clear();
+            return;
+        }
+        let index = self.scene_index();
+        let original = ids
+            .iter()
+            .filter_map(|id| self.indexed_world_bounds(*id, &index))
+            .reduce(geometry::union);
+        let moving = self.descendants(ids);
+        let parent = ids.first().map(|id| self.layer_parent(*id));
+        let measure_spacing = moving_selection
+            && parent.is_some_and(|parent| ids.iter().all(|id| self.layer_parent(*id) == parent));
+        // Do not attract an individual member back to its own group bounds.
+        let ancestors: BTreeSet<_> = ids
+            .iter()
+            .flat_map(|id| self.ancestors(*id))
+            .filter(|id| self.hierarchy.groups.contains_key(id))
+            .collect();
+        let targets = index
+            .order
+            .iter()
+            .copied()
+            .filter(|id| !moving.contains(id) && !ancestors.contains(id))
+            .filter_map(|id| {
+                let rect = self.indexed_world_bounds(id, &index)?;
+                Some((
+                    rect,
+                    measure_spacing && Some(self.layer_parent(id)) == parent,
+                ))
+            });
+        snapping.begin(original, targets);
+    }
+
     // Compare geometry directly: previews can change it before history is committed.
     // Pan, zoom, selection and paint changes reuse the index without rebuilding maps.
     pub fn scene_index(&self) -> Rc<Index> {

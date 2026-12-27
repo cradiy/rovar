@@ -2,9 +2,12 @@
 //! host's font measurement so saved geometry agrees with the canvas.
 use super::*;
 use crate::{
-    auto_layout::resolve_page,
+    auto_layout::{GridTracks, resolve_page},
+    components,
     document::{Document, Text},
+    geometry::Point,
     history::TextHistory,
+    paint::ColorStyle,
     presentation::paint::ImageAsset,
     text::Snapshot,
 };
@@ -67,6 +70,124 @@ impl<A: Clone + PartialEq> Editor<A> {
 }
 
 impl<A: Clone + PartialEq + ImageAsset> Editor<A> {
+    /// Install a resolved page, keeping unchanged text buffers and the live selection.
+    pub fn apply_live_page(&mut self, page: Page<A>) {
+        self.install_page(page, true, |text, old| {
+            let mut buffer = old.unwrap_or_default();
+            if !buffer.matches_document(&text) {
+                buffer.load_document_text(text);
+            }
+            buffer
+        });
+        self.select_layers(self.selection_ids());
+    }
+
+    pub fn set_document_color(&mut self, id: String, value: Option<ColorStyle>) -> Result<bool> {
+        if let Some(style) = &value {
+            style.validate()?;
+        }
+        let existing = self.pages.colors.get(&id);
+        if existing == value.as_ref() {
+            return Ok(false);
+        }
+        let update_links = existing.is_some();
+        self.seal_text_edits();
+        let ids: Vec<_> = if update_links {
+            self.pages.park(self.page_state(self.capture_page(|t| t)));
+            self.pages
+                .entries
+                .iter()
+                .map(|s| s.page.id.clone())
+                .collect()
+        } else {
+            Vec::new()
+        };
+        let before = self.pages.checkpoint(&ids, || self.pages.current().clone());
+        if update_links {
+            self.pages.set_color(id, value);
+            self.apply_live_page(self.pages.current().page.clone());
+        } else if let Some(value) = value {
+            self.pages.colors.insert(id, value);
+        }
+        self.record_page_edit(before);
+        Ok(true)
+    }
+
+    /// Layout previews update geometry without publishing intermediate values to instances.
+    pub fn reflow(
+        &mut self,
+        mut measure: impl FnMut(&Text, f32) -> [f32; 2],
+        sync_components: bool,
+    ) -> Result<std::collections::BTreeMap<usize, GridTracks>> {
+        let layout = !self.hierarchy.layouts.is_empty() || !self.hierarchy.sizing.is_empty();
+        let sync = sync_components && !self.hierarchy.components.is_empty();
+        if !layout && !sync {
+            return Ok(Default::default());
+        }
+        let mut page = self.capture_page(|text| text);
+        let mut tracks = resolve_page(&mut page, &mut measure)?;
+        if sync {
+            if self.pages.sync_components(Some(page))? {
+                let mut resolved = self.pages.current().page.clone();
+                tracks = resolve_page(&mut resolved, measure)?;
+                self.apply_live_page(resolved);
+            } else if layout {
+                self.apply_layout(self.pages.current().page.clone());
+            }
+        } else {
+            self.apply_layout(page);
+        }
+        Ok(tracks)
+    }
+
+    pub fn insert_component(&mut self, placement: Placement<'_, A>, offset: Point) -> Result<()> {
+        self.seal_text_edits();
+        let root =
+            self.place_component(placement, offset, self.capture_page(|t| t), &mut Buffers)?;
+        self.select_layer(Some(root));
+        self.reveal_selected_layer();
+        Ok(())
+    }
+
+    pub fn current_checkpoint(&self) -> crate::history::PageEdit<A> {
+        self.live_checkpoint(self.capture_page(|text| text))
+    }
+
+    pub fn reset_instance(&mut self, root: usize) -> Result<()> {
+        ensure!(
+            self.descendants(&BTreeSet::from([root]))
+                .iter()
+                .all(|&id| self.layer_editable(id)),
+            "Instance contains locked layers"
+        );
+        self.seal_text_edits();
+        let mut page = self.capture_page(|t| t);
+        let mut definitions = self.pages.components.clone();
+        components::reset_instance(&mut page, root, &mut definitions)?;
+        let before = self.current_checkpoint();
+        self.pages.components = definitions;
+        self.apply_live_page(page);
+        self.record_page_edit(before);
+        Ok(())
+    }
+
+    pub fn switch_variant(&mut self, root: usize, target: &str) -> Result<()> {
+        ensure!(self.layer_editable(root), "Cannot edit this instance");
+        self.seal_text_edits();
+        let mut page = self.capture_page(|t| t);
+        components::variants::switch(
+            &mut page,
+            root,
+            target,
+            &self.pages.components,
+            &self.pages.component_sets,
+        )?;
+        let before = self.current_checkpoint();
+        self.apply_live_page(page);
+        self.record_page_edit(before);
+        Ok(())
+    }
+
     pub fn paste_fragment(&mut self, fragment: LayerFragment<A>, paste: Paste) -> bool {
         self.seal_text_edits();
         let before = fragment.checkpoint(&self.pages, || self.page_state(self.capture_page(|t| t)));

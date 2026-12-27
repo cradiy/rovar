@@ -2,6 +2,7 @@ use super::*;
 use crate::document::{Document, Page};
 use crate::scene::components::{self as model, Binding, Definition};
 use crate::ui::theme::Color;
+use rovar_core::editor::Placement;
 use std::collections::BTreeSet;
 
 #[cfg(test)]
@@ -55,9 +56,6 @@ pub(super) struct State {
 }
 
 impl Workspace {
-    fn component_pages(&self, cx: &gpui::App) -> Vec<Page> {
-        self.pages.with_live_page(self.snapshot_page(cx))
-    }
     pub(super) fn sync_components(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let revision = self.history.borrow().revision();
         if self.components.revision == Some(revision) || self.gesture.is_some() {
@@ -150,49 +148,25 @@ impl Workspace {
         self.scene.update(cx, |_, cx| cx.notify());
     }
     pub(super) fn can_create_component(&self) -> bool {
-        let ids = self.selection_ids();
-        self.gesture.is_none()
-            && !ids.is_empty()
-            && self.common_parent(&ids).is_some()
-            && ids.iter().all(|id| {
-                self.layer_editable(*id)
-                    && !self.hierarchy.components.contains_key(id)
-                    && !self
-                        .ancestors(*id)
-                        .iter()
-                        .any(|p| self.hierarchy.components.contains_key(p))
-                    && !self
-                        .descendants(&BTreeSet::from([*id]))
-                        .iter()
-                        .any(|c| self.hierarchy.components.contains_key(c))
-            })
+        self.gesture.is_none() && self.model.can_create_component()
     }
     pub(super) fn create_component(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if !self.can_create_component() {
             return;
         }
         self.suspend(window, cx);
-        let before = self.page_edit(std::slice::from_ref(&self.pages.active), cx);
-        if self.selection_ids().len() > 1 {
-            let _pause = self.history.borrow().pause_recording();
-            self.group_selection(cx);
-        }
-        let root = *self.selection_ids().first().unwrap();
-        let page = self.snapshot_page(cx);
-        let Ok(template) = model::extract(&page, root) else {
+        let previous = (self.selected, self.selected_shape);
+        let ids = self.selection_ids();
+        let name = if ids.len() > 1 {
+            crate::i18n::message("group-name", &[("id", self.next_id.to_string())])
+        } else {
+            self.layer_name(*ids.first().unwrap(), cx)
+        };
+        if let Err(error) = self.model.create_component(self.snapshot_page(cx), name) {
+            self.assets.error = Some(error.to_string());
             return;
-        };
-        let id = uuid::Uuid::new_v4().to_string();
-        let definition = Definition {
-            name: self.layer_name(root, cx),
-            source: None,
-            root,
-            page: template,
-        };
-        let link = definition.master_binding(id.clone()).unwrap();
-        self.hierarchy.components.insert(root, link);
-        self.pages.components.insert(id, definition);
-        self.record_page_edit(before);
+        }
+        self.sync_selection(previous, cx);
         self.assets.scope = assets::Scope::Document;
         self.sidebar.resources = true;
         self.sidebar.collapsed = false;
@@ -209,10 +183,9 @@ impl Workspace {
     ) {
         self.suspend(window, cx);
         self.sync_components(window, cx);
-        let Some(definition) = self.pages.components.get(id).cloned() else {
+        let Some(definition) = self.pages.components.get(id) else {
             return;
         };
-        let before = self.page_edit(std::slice::from_ref(&self.pages.active), cx);
         let size = model::bounds(&definition.page, definition.root).unwrap();
         let offset = offset.unwrap_or_else(|| {
             let bounds = self.bounds.get();
@@ -223,17 +196,38 @@ impl Workspace {
             ));
             point(center.x - size.width / 2., center.y - size.height / 2.)
         });
-        let Ok(binding) = definition.placement_binding(id.into(), master, self.next_id) else {
-            return;
+        let placement = if master {
+            Placement::Main(id)
+        } else {
+            Placement::Instance(id)
         };
-        {
-            let _pause = self.history.borrow().pause_recording();
-            self.insert_component_page(definition.page, definition.name, offset, window, cx);
+        self.place_component(placement, offset, window, cx);
+    }
+    fn place_component(
+        &mut self,
+        placement: Placement<'_, std::sync::Arc<crate::asset::FileAsset>>,
+        offset: Point<f32>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let live = self.snapshot_page(cx);
+        let mut host = crate::editor::history::TextHost {
+            history: self.history.clone(),
+            window,
+            cx,
+        };
+        match self.model.place_component(
+            placement,
+            crate::scene::bezier::local(offset),
+            live,
+            &mut host,
+        ) {
+            Ok(root) => {
+                self.select(Some(root), cx);
+                self.focus.focus(window, cx);
+            }
+            Err(error) => self.assets.error = Some(error.to_string()),
         }
-        let root = *self.selection_ids().first().unwrap();
-        self.hierarchy.components.insert(root, binding);
-        self.avoid_component_nesting(root);
-        self.record_page_edit(before);
         self.components.revision = None;
         cx.notify();
     }
@@ -246,61 +240,17 @@ impl Workspace {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if let Some(id) = self
-            .pages
-            .components
-            .iter()
-            .find(|(_, c)| c.source.as_ref() == Some(&source))
-            .map(|(id, _)| id.clone())
-        {
+        if let Some(id) = self.pages.library_component(&source).map(str::to_owned) {
             self.insert_document_component(&id, false, Some(offset), window, cx);
             return;
         }
         self.suspend(window, cx);
-        let before = self.page_edit(std::slice::from_ref(&self.pages.active), cx);
-        let mut page = document.first_page().clone();
-        page.hierarchy.components.clear();
-        let roots: Vec<_> = model::ids(&page)
-            .into_iter()
-            .filter(|id| model::parent(&page, *id).is_none())
-            .collect();
-        let root = if roots.len() == 1 {
-            roots[0]
-        } else {
-            let root = page.next_id;
-            page.next_id += 1;
-            page.hierarchy.groups.insert(
-                root,
-                crate::scene::layer::LayerGroup {
-                    boolean: None,
-                    mask: None,
-                    uid: uuid::Uuid::new_v4(),
-                    name: name.clone(),
-                    board: None,
-                    layer: Default::default(),
-                },
-            );
-            for id in roots {
-                page.hierarchy.parents.insert(id, root);
+        match Definition::from_library(source, name, document.first_page().clone()) {
+            Ok(definition) => {
+                self.place_component(Placement::Library(&definition), offset, window, cx)
             }
-            root
-        };
-        let id = uuid::Uuid::new_v4().to_string();
-        self.pages.components.insert(
-            id.clone(),
-            Definition {
-                name,
-                source: Some(source),
-                root,
-                page,
-            },
-        );
-        {
-            let _pause = self.history.borrow().pause_recording();
-            self.insert_document_component(&id, false, Some(offset), window, cx);
+            Err(error) => self.assets.error = Some(error.to_string()),
         }
-        // Insertion records a page edit; replace its scope with the pre-import state.
-        self.record_page_edit(before);
         cx.notify();
     }
     pub(super) fn edit_document_component(
@@ -309,14 +259,7 @@ impl Workspace {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let existing = self.component_pages(cx).iter().find_map(|p| {
-            p.hierarchy
-                .components
-                .iter()
-                .find(|(_, b)| b.master && b.component == id)
-                .map(|(root, _)| (p.id.clone(), *root))
-        });
-        if let Some((page, root)) = existing {
+        if let Some((page, root)) = self.model.component_master(id) {
             self.switch_page(&page, window, cx);
             self.set_selection(BTreeSet::from([root]), cx);
             self.sidebar.resources = false;
@@ -327,14 +270,10 @@ impl Workspace {
         }
     }
     pub(super) fn detach_component(&mut self, root: usize, cx: &mut Context<Self>) {
-        if !self.layer_editable(root) || !self.hierarchy.components.contains_key(&root) {
-            return;
+        if self.model.detach_component(root) {
+            self.components.revision = None;
+            cx.notify();
         }
-        let before = self.snapshot_hierarchy();
-        self.hierarchy.components.remove(&root);
-        self.history.borrow_mut().record(vec![before], None);
-        self.components.revision = None;
-        cx.notify();
     }
     pub(super) fn reset_component(
         &mut self,

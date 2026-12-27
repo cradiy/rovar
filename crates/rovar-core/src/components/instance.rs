@@ -105,6 +105,18 @@ pub fn bounds<A: Clone + PartialEq>(page: &Page<A>, id: usize) -> Option<Rect> {
 pub fn extract<A: Clone + PartialEq>(page: &Page<A>, root: usize) -> anyhow::Result<Page<A>> {
     let bounds = bounds(page, root).ok_or_else(|| anyhow::anyhow!("Missing component root"))?;
     let included = subtree(page, root);
+    let mut out = extract_layers(page, &included, bounds);
+    if let Some(sizing) = out.hierarchy.sizing.get_mut(&root) {
+        sizing.constraints = None;
+    }
+    Ok(out)
+}
+
+pub(super) fn extract_layers<A: Clone>(
+    page: &Page<A>,
+    included: &BTreeSet<usize>,
+    bounds: Rect,
+) -> Page<A> {
     let mut out = Page {
         id: page.id.clone(),
         name: page.name.clone(),
@@ -127,7 +139,7 @@ pub fn extract<A: Clone + PartialEq>(page: &Page<A>, root: usize) -> anyhow::Res
             .filter(|t| included.contains(&t.id))
             .cloned()
             .collect(),
-        hierarchy: page.hierarchy.subset(&included),
+        hierarchy: page.hierarchy.subset(included),
         assets: page
             .assets
             .iter()
@@ -165,12 +177,9 @@ pub fn extract<A: Clone + PartialEq>(page: &Page<A>, root: usize) -> anyhow::Res
             g.board = None;
         }
     }
-    out.hierarchy.retain_interactions(&included);
-    if let Some(sizing) = out.hierarchy.sizing.get_mut(&root) {
-        sizing.constraints = None;
-    }
+    out.hierarchy.retain_interactions(included);
     out.hierarchy.components.clear();
-    Ok(out)
+    out
 }
 
 /// Remap a normalized template into a page without retaining library paths.

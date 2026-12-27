@@ -1,4 +1,7 @@
 //! Prototype triggers and destinations. Frame handles are page-local; variant IDs are stable.
+mod actions;
+pub use actions::SceneChanges;
+pub mod connections;
 pub mod paint;
 pub mod property;
 pub mod scroll;
@@ -146,6 +149,89 @@ pub enum MediaCommand {
 }
 
 impl MediaCommand {
+    pub const CHOICES: [Self; 11] = [
+        Self::Play,
+        Self::Pause,
+        Self::Toggle,
+        Self::Restart,
+        Self::SeekBy { seconds: 10 },
+        Self::SeekBy { seconds: -10 },
+        Self::SeekTo { seconds: 0 },
+        Self::Rate { percent: 150 },
+        Self::Volume { percent: 50 },
+        Self::Mute,
+        Self::Unmute,
+    ];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Play => "prototype-media-play",
+            Self::Pause => "prototype-media-pause",
+            Self::Toggle => "prototype-media-toggle",
+            Self::Restart => "prototype-media-restart",
+            Self::SeekBy { seconds } if seconds < 0 => "prototype-media-rewind",
+            Self::SeekBy { .. } => "prototype-media-forward",
+            Self::SeekTo { .. } => "prototype-media-seek",
+            Self::Rate { .. } => "prototype-media-rate",
+            Self::Volume { .. } => "prototype-media-volume",
+            Self::Mute => "prototype-media-mute",
+            Self::Unmute => "prototype-media-unmute",
+        }
+    }
+
+    pub fn parameter(self) -> Option<MediaParameter> {
+        let (label, value, min, max, step) = match self {
+            Self::SeekBy { seconds } => (
+                "prototype-media-seconds",
+                f64::from(seconds).abs(),
+                1.,
+                86400.,
+                1.,
+            ),
+            Self::SeekTo { seconds } => {
+                ("prototype-media-time", f64::from(seconds), 0., 86400., 1.)
+            }
+            Self::Rate { percent } => (
+                "prototype-media-speed",
+                f64::from(percent) / 100.,
+                0.25,
+                4.,
+                0.01,
+            ),
+            Self::Volume { percent } => ("prototype-media-level", f64::from(percent), 0., 100., 1.),
+            _ => return None,
+        };
+        Some(MediaParameter {
+            label,
+            value,
+            min,
+            max,
+            step,
+        })
+    }
+
+    pub fn with_parameter(self, value: f64) -> Option<Self> {
+        let parameter = self.parameter()?;
+        if !(parameter.min..=parameter.max).contains(&value) {
+            return None;
+        }
+        Some(match self {
+            Self::SeekBy { seconds } => Self::SeekBy {
+                seconds: value.round() as i32 * if seconds < 0 { -1 } else { 1 },
+            },
+            Self::SeekTo { .. } => Self::SeekTo {
+                seconds: value.round() as u32,
+            },
+            Self::Rate { .. } => Self::Rate {
+                percent: (value * 100.).round() as u16,
+            },
+            Self::Volume { .. } => Self::Volume {
+                percent: value.round() as u8,
+            },
+            _ => return None,
+        })
+    }
+
     pub fn supports(self, kind: super::shape::ShapeKind) -> bool {
         self.valid()
             && kind.is_playable()
@@ -158,6 +244,14 @@ impl MediaCommand {
             _ => true,
         }
     }
+}
+
+pub struct MediaParameter {
+    pub label: &'static str,
+    pub value: f64,
+    pub min: f64,
+    pub max: f64,
+    pub step: f64,
 }
 
 #[derive(Clone, Copy, Default, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
@@ -474,11 +568,14 @@ impl<A> Default for Interaction<A> {
 }
 
 impl<A: Clone> Interaction<A> {
-    pub fn get(&self, trigger: Trigger) -> Option<Action<A>> {
+    pub fn action(&self, trigger: Trigger) -> Option<&Action<A>> {
         match trigger {
-            Trigger::Click => self.click.clone(),
-            Trigger::Hover => self.hover.clone(),
+            Trigger::Click => self.click.as_ref(),
+            Trigger::Hover => self.hover.as_ref(),
         }
+    }
+    pub fn get(&self, trigger: Trigger) -> Option<Action<A>> {
+        self.action(trigger).cloned()
     }
     pub fn set(&mut self, trigger: Trigger, action: Option<Action<A>>) {
         let empty = action.is_none();

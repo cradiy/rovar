@@ -5,15 +5,12 @@ use crate::{
     i18n::t,
     render::export::{self as exporter, Job},
 };
-use anyhow::{Context as _, Result, ensure};
-use std::{
-    collections::{BTreeMap, BTreeSet},
-    sync::Arc,
-};
+use anyhow::{Context as _, Result};
+#[cfg(test)]
+use std::collections::BTreeMap;
+use std::{collections::BTreeSet, sync::Arc};
 use uic::components::dropdown::{Dropdown, DropdownPlacement, DropdownState, dropdown};
 mod controls;
-mod snapshot;
-pub(super) use snapshot::Snapshot;
 
 pub(super) struct ExportState {
     pub busy: bool,
@@ -57,206 +54,28 @@ impl Workspace {
         window: &Window,
         cx: &gpui::App,
     ) -> Result<Vec<Job>> {
-        Snapshot::new(self.snapshot_page(cx)).jobs(roots, window)
+        jobs(self.snapshot_page(cx), roots, window)
     }
 }
 
-impl Snapshot {
-    fn export_bounds(&self, id: usize) -> Option<Rect> {
-        let mut r = self.world_rect(id)?;
-        let boolean = crate::scene::boolean::is_boolean(&self.hierarchy, id)
-            .then(|| self.boolean_geometry(id))
-            .flatten();
-        if let Some(g) = &boolean {
-            r = g.shape.rect;
-            let origin = self.parent_origin(g.shape.board);
-            r.x += origin.x;
-            r.y += origin.y;
-        }
-        if let Some(shape) = self
-            .shapes
-            .iter()
-            .find(|s| s.id == id)
-            .or_else(|| boolean.as_ref().map(|g| &g.shape))
-        {
-            let width = shape.stroke_outset();
-            if shape.kind == ShapeKind::Arrow {
-                let mut shape = shape.clone();
-                if let Some(stroke) = shape
-                    .stroke_layers
-                    .iter()
-                    .filter(|s| s.enabled)
-                    .max_by(|a, b| a.width.total_cmp(&b.width))
-                    && stroke.width > shape.stroke.width
-                {
-                    shape.stroke = stroke.clone();
-                }
-                shape.rect = r;
-                for node in shape.editable_nodes() {
-                    let right = (r.x + r.width).max(node.anchor.x);
-                    let bottom = (r.y + r.height).max(node.anchor.y);
-                    r.x = r.x.min(node.anchor.x);
-                    r.y = r.y.min(node.anchor.y);
-                    r.width = right - r.x;
-                    r.height = bottom - r.y;
-                }
-            }
-            r.x -= width;
-            r.y -= width;
-            r.width += 2. * width;
-            r.height += 2. * width;
-        }
-        if let Some(effects) = self.hierarchy.effects.get(&id) {
-            r = crate::scene::effects::bounds(r, effects);
-        }
-        let rotation = self.object_rotation(id);
-        let pivot = crate::scene::rotation::center(self.world_rect(id)?);
-        let center =
-            crate::scene::rotation::around(crate::scene::rotation::center(r), pivot, rotation);
-        r = crate::scene::rotation::bounds(r, rotation);
-        r.x = center.x - r.width / 2.;
-        r.y = center.y - r.height / 2.;
-        r.width = r.width.max(1.);
-        r.height = r.height.max(1.);
-        Some(r)
-    }
+pub(super) fn jobs(
+    page: crate::document::Page,
+    roots: BTreeSet<usize>,
+    window: &Window,
+) -> Result<Vec<Job>> {
+    rovar_export::Snapshot::<crate::render::svg::Host>::new(page).jobs(roots, fragments(window))
+}
 
-    pub(super) fn jobs(&self, roots: BTreeSet<usize>, window: &Window) -> Result<Vec<Job>> {
-        let doc = &self.page;
-        let json = Arc::new(serde_json::to_vec(doc)?);
-        let assets = Arc::new(doc.sources());
-        let mut jobs = Vec::new();
-        let masks = crate::scene::mask::outlines(
-            &self.hierarchy,
-            &self.shapes,
-            &self.boards,
-            &mut self.boolean_cache.borrow_mut(),
-        );
-        let paint_order = self.paint_order();
-        for root in roots {
-            let ids = self.descendants(&BTreeSet::from([root]));
-            let order: Vec<_> = paint_order
-                .iter()
-                .copied()
-                .filter(|id| ids.contains(id))
-                .filter(|id| {
-                    *id == root
-                        || !doc
-                            .shapes
-                            .iter()
-                            .any(|s| s.id == *id && s.kind == ShapeKind::Audio)
-                })
-                .filter(|id| !crate::scene::boolean::consumed(&self.hierarchy, *id, &ids))
-                .filter(|id| !crate::scene::mask::is_source(&self.hierarchy, *id, &ids))
-                .collect();
-            ensure!(!order.is_empty(), "{}", t("export-empty-selection"));
-            if let Some(shape) = doc
-                .shapes
-                .iter()
-                .find(|s| s.id == root && s.kind.is_playable())
-            {
-                let asset = doc
-                    .assets
-                    .iter()
-                    .find(|a| a.object == root && !a.fill)
-                    .context("Missing media asset")?;
-                let source = assets
-                    .iter()
-                    .find(|a| a.hash == asset.hash)
-                    .context("Missing media source")?
-                    .clone();
-                jobs.push(Job {
-                    preset: Default::default(),
-                    original: Some(source),
-                    name: self.layer_name(root),
-                    json: json.clone(),
-                    assets: assets.clone(),
-                    order,
-                    bounds: shape.rect,
-                    clips: BTreeMap::new(),
-                    text: BTreeMap::new(),
-                });
-                continue;
-            }
-            ensure!(
-                !doc.shapes
-                    .iter()
-                    .any(|s| order.contains(&s.id) && s.kind == ShapeKind::Video),
-                "{}",
-                t("export-video-unsupported")
-            );
-            let boards: BTreeMap<_, _> = doc
-                .boards
-                .iter()
-                .filter(|b| order.contains(&b.id))
-                .map(|b| (b.id, b.rect))
-                .collect();
-            let clips: BTreeMap<_, _> = doc
-                .shapes
-                .iter()
-                .map(|s| (s.id, s.board))
-                .chain(doc.texts.iter().map(|s| (s.id, s.board)))
-                .chain(doc.hierarchy.groups.iter().map(|(id, g)| (*id, g.board)))
-                .filter(|(id, _)| order.contains(id))
-                .filter_map(|(id, parent)| parent.and_then(|p| boards.get(&p)).map(|r| (id, *r)))
-                .collect();
-            let mut bounds = boards.get(&root).and_then(|_| self.export_bounds(root));
-            if bounds.is_none() {
-                for id in &order {
-                    if clips.contains_key(id) {
-                        continue;
-                    }
-                    if let Some(r) = self.export_bounds(*id).and_then(|r| {
-                        crate::scene::mask::clip_bounds(
-                            r,
-                            crate::scene::mask::ancestors(&self.hierarchy, *id, &ids)
-                                .iter()
-                                .map(|id| masks.get(id).and_then(|o| o.bounds())),
-                        )
-                    }) {
-                        bounds = Some(bounds.map_or(r, |b| {
-                            let x = b.x.min(r.x);
-                            let y = b.y.min(r.y);
-                            Rect {
-                                x,
-                                y,
-                                width: (b.x + b.width).max(r.x + r.width) - x,
-                                height: (b.y + b.height).max(r.y + r.height) - y,
-                            }
-                        }));
-                    }
-                }
-            }
-            let text = doc
-                .texts
-                .iter()
-                .filter(|t| order.contains(&t.id))
-                .map(|t| {
-                    (
-                        t.id,
-                        crate::scene::text::export_fragments(
-                            &t.content,
-                            &t.styles,
-                            t.rect,
-                            window.text_system(),
-                        ),
-                    )
-                })
-                .collect();
-            jobs.push(Job {
-                preset: Default::default(),
-                original: None,
-                name: self.layer_name(root),
-                json: json.clone(),
-                assets: assets.clone(),
-                order,
-                bounds: bounds.ok_or_else(|| anyhow::anyhow!(t("export-empty-selection")))?,
-                clips,
-                text,
-            });
-        }
-        ensure!(!jobs.is_empty(), "{}", t("export-empty-selection"));
-        Ok(jobs)
+fn fragments(
+    window: &Window,
+) -> impl Fn(&crate::document::Text) -> Result<Vec<rovar_core::text::layout::TextFragment>> {
+    move |t| {
+        Ok(crate::scene::text::export_fragments(
+            &t.content,
+            &t.styles,
+            t.rect,
+            window.text_system(),
+        ))
     }
 }
 

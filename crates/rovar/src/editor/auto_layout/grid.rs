@@ -48,16 +48,6 @@ impl State {
 }
 
 impl Workspace {
-    pub(super) fn grid_item_target(&self) -> Option<usize> {
-        let id = self.layout_target()?;
-        (self.is_layout_flow_item(id)
-            && self
-                .layer_parent(id)
-                .and_then(|p| self.hierarchy.layouts.get(&p))
-                .is_some_and(|l| l.axis == Axis::Grid))
-        .then_some(id)
-    }
-
     pub(super) fn refresh_grid_inputs(&mut self, cx: &mut Context<Self>) {
         self.auto_layout.grid.target = self.layout_input_target();
         let id = self.layout_target();
@@ -125,29 +115,9 @@ impl Workspace {
                     },
                     cx,
                 );
-            } else if index >= 2
-                && let Some(id) = self
-                    .grid_item_target()
-                    .filter(|id| self.layer_editable(*id))
-            {
-                let before = self.snapshot_hierarchy();
-                let columns = self.hierarchy.layouts[&self.layer_parent(id).unwrap()].columns;
-                let sizing = self.hierarchy.sizing.entry(id).or_default();
-                let value = if index == 2 {
-                    (value as u16).min(columns)
-                } else {
-                    value as u16
-                };
-                let span = if index == 2 {
-                    &mut sizing.column_span
-                } else {
-                    &mut sizing.row_span
-                };
-                if *span != value {
-                    *span = value;
-                    self.history.borrow_mut().record(vec![before], None);
-                    self.reflow_layout(cx);
-                }
+            } else if index >= 2 {
+                self.model.set_grid_span(index - 2, value as u16);
+                self.reflow_layout(cx);
             }
         }
         self.refresh_grid_inputs(cx);

@@ -36,34 +36,7 @@ impl State {
 }
 
 pub(super) fn label(property: &Property) -> &'static str {
-    use rovar_core::presentation::property::Property::*;
-    t(match property {
-        Visible(_) => "prototype-property-visible",
-        Opacity(_) => "prototype-property-opacity",
-        X(_) => "prototype-property-x",
-        Y(_) => "prototype-property-y",
-        Width(_) => "prototype-property-width",
-        Height(_) => "prototype-property-height",
-        Rotation(_) => "prototype-property-rotation",
-        Fill(_) => "prototype-property-fill",
-        FillEnabled(_) => "prototype-property-fill-enabled",
-        Stroke(_) => "prototype-property-stroke",
-        StrokeWidth(_) => "prototype-property-stroke-width",
-        StrokeEnabled(_) => "prototype-property-stroke-enabled",
-        Radius(_) => "prototype-property-radius",
-        Content(_) => "prototype-property-content",
-        FontFamily(_) => "prototype-property-font-family",
-        FontSize(_) => "prototype-property-font-size",
-        FontWeight(_) => "prototype-property-font-weight",
-        LineHeight(_) => "prototype-property-line-height",
-        LetterSpacing(_) => "prototype-property-letter-spacing",
-        TextAlign(_) => "prototype-property-text-align",
-        Gap(_) => "prototype-property-gap",
-        LineGap(_) => "prototype-property-line-gap",
-        Padding(_) => "prototype-property-padding",
-        LayoutDirection(_) => "prototype-property-layout-direction",
-        LayoutWrap(_) => "prototype-property-layout-wrap",
-    })
+    t(property.label())
 }
 
 fn value(property: &Property) -> String {

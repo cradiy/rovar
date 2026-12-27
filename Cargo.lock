@@ -2290,6 +2290,12 @@ dependencies = [
 ]
 
 [[package]]
+name = "four-cc"
+version = "0.4.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "795cbfc56d419a7ce47ccbb7504dd9a5b7c484c083c356e797de08bd988d9629"
+
+[[package]]
 name = "freetype-sys"
 version = "0.23.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -3366,6 +3372,19 @@ dependencies = [
 ]
 
 [[package]]
+name = "h264-reader"
+version = "0.9.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "131aec76030da5ef1abb6cc2690e6a003d99ab1a4a75abb1c30974c76d900e79"
+dependencies = [
+ "bitstream-io",
+ "hex-slice",
+ "log",
+ "memchr",
+ "rfc6381-codec",
+]
+
+[[package]]
 name = "half"
 version = "2.7.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -3500,6 +3519,12 @@ name = "hex"
 version = "0.4.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "7f24254aa9a54b5c858eaee2f5bccdb46aaf0e486a595ed5fd8f86ba55232a70"
+
+[[package]]
+name = "hex-slice"
+version = "0.1.4"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "5491a308e0214554f07a81d8944abe45f552871c12e3c3c6e7e5d354039a6c4c"
 
 [[package]]
 name = "hkdf"
@@ -4684,6 +4709,21 @@ dependencies = [
  "num-traits",
  "pxfm",
 ]
+
+[[package]]
+name = "mp4ra-rust"
+version = "0.6.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "50e73e22289737589d1575517eefead53c7bbd7e11546437f97b3859694c1a08"
+dependencies = [
+ "four-cc",
+]
+
+[[package]]
+name = "mpeg4-audio-const"
+version = "0.3.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "3720a0d1569be60cd7b0ff00d31c8e1397f6928957a5d9ad0724592f3e78f24c"
 
 [[package]]
 name = "muldiv"
@@ -6481,6 +6521,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "rfc6381-codec"
+version = "0.3.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "b15c8fb4f251c208093b36c763c5b455303c9297033b1c3e4d7e92c6aba3c579"
+dependencies = [
+ "mp4ra-rust",
+ "mpeg4-audio-const",
+]
+
+[[package]]
 name = "rgb"
 version = "0.8.53"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -6501,6 +6551,18 @@ dependencies = [
  "libc",
  "untrusted",
  "windows-sys 0.52.0",
+]
+
+[[package]]
+name = "rodio"
+version = "0.23.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "36e3ee0a5ca418bac59a15d5506e498ab138359edbb67257a6b8a3b93d411f39"
+dependencies = [
+ "cpal",
+ "dasp_sample",
+ "num-rational",
+ "thiserror 2.0.20",
 ]
 
 [[package]]
@@ -6534,17 +6596,16 @@ dependencies = [
  "rovar-api",
  "rovar-client",
  "rovar-core",
+ "rovar-export",
  "rovar-format",
  "rovar-i18n",
  "rovar-storage",
  "rovar-svg",
  "schemars",
- "semver",
  "serde",
  "serde_json",
  "sha2 0.11.0",
  "solor-io",
- "symphonia",
  "tempfile",
  "time",
  "tokio",
@@ -6581,6 +6642,7 @@ dependencies = [
  "rovar-format",
  "rovar-i18n",
  "rovar-storage",
+ "semver",
  "serde",
  "serde_json",
  "sha2 0.11.0",
@@ -6599,15 +6661,29 @@ dependencies = [
  "i_overlay",
  "kurbo",
  "rovar-format",
+ "rovar-svg",
  "schemars",
  "serde",
  "serde_json",
  "sha2 0.11.0",
+ "symphonia",
  "taffy 0.10.1",
  "unicode-linebreak",
  "unicode-segmentation",
  "uuid",
  "web-time",
+]
+
+[[package]]
+name = "rovar-export"
+version = "0.5.1"
+dependencies = [
+ "anyhow",
+ "base64 0.23.1",
+ "image",
+ "rovar-core",
+ "rovar-i18n",
+ "serde_json",
 ]
 
 [[package]]
@@ -6677,22 +6753,33 @@ version = "0.5.1"
 dependencies = [
  "anyhow",
  "async-channel",
+ "base64 0.23.1",
+ "futures-util",
  "image",
+ "js-sys",
  "kurbo",
  "log",
  "pollster 0.4.0",
+ "resvg 0.48.1",
  "rovar-client",
  "rovar-core",
+ "rovar-export",
  "rovar-format",
  "rovar-i18n",
  "rovar-storage",
+ "rovar-svg",
  "serde_json",
  "solor",
+ "solor-effects",
  "solor-io",
+ "solor-media",
+ "solor-media-backend",
  "solor-platform",
  "solor-render-cpu",
  "solor-widgets",
+ "ttf-parser",
  "uuid",
+ "web-sys",
 ]
 
 [[package]]
@@ -6712,6 +6799,7 @@ dependencies = [
 name = "rovar-svg"
 version = "0.5.1"
 dependencies = [
+ "resvg 0.48.1",
  "serde",
  "usvg 0.48.1",
 ]
@@ -7513,6 +7601,7 @@ dependencies = [
  "unicode-linebreak",
  "unicode-script",
  "unicode-segmentation",
+ "url",
  "usvg 0.48.1",
  "zeno",
  "zune-jpeg",
@@ -7532,6 +7621,7 @@ dependencies = [
  "pollster 0.4.0",
  "solor",
  "solor-io",
+ "solor-media-core",
  "solor-render-cpu",
  "solor-render-gpu",
  "wgpu",
@@ -7543,6 +7633,16 @@ version = "0.1.0"
 source = "git+https://github.com/cradiy/solor.git?rev=bb72b542b8a24fe5e8c29ad7fb2456c641fa0316#bb72b542b8a24fe5e8c29ad7fb2456c641fa0316"
 dependencies = [
  "web-time",
+]
+
+[[package]]
+name = "solor-effects"
+version = "0.1.0"
+source = "git+https://github.com/cradiy/solor.git?rev=bb72b542b8a24fe5e8c29ad7fb2456c641fa0316#bb72b542b8a24fe5e8c29ad7fb2456c641fa0316"
+dependencies = [
+ "anyhow",
+ "kurbo",
+ "solor",
 ]
 
 [[package]]
@@ -7640,11 +7740,67 @@ dependencies = [
 ]
 
 [[package]]
+name = "solor-media"
+version = "0.1.0"
+source = "git+https://github.com/cradiy/solor.git?rev=bb72b542b8a24fe5e8c29ad7fb2456c641fa0316#bb72b542b8a24fe5e8c29ad7fb2456c641fa0316"
+dependencies = [
+ "anyhow",
+ "event-listener",
+ "futures-channel",
+ "futures-util",
+ "image",
+ "log",
+ "solor",
+ "solor-media-core",
+ "wasm-bindgen",
+ "web-sys",
+]
+
+[[package]]
+name = "solor-media-backend"
+version = "0.1.0"
+source = "git+https://github.com/cradiy/solor.git?rev=bb72b542b8a24fe5e8c29ad7fb2456c641fa0316#bb72b542b8a24fe5e8c29ad7fb2456c641fa0316"
+dependencies = [
+ "anyhow",
+ "block2 0.6.2",
+ "bytes",
+ "dispatch2",
+ "futures-channel",
+ "futures-util",
+ "gstreamer",
+ "gstreamer-allocators",
+ "gstreamer-app",
+ "gstreamer-video",
+ "h264-reader",
+ "js-sys",
+ "log",
+ "objc2 0.6.5",
+ "objc2-core-foundation",
+ "objc2-core-graphics",
+ "objc2-foundation 0.3.2",
+ "rodio",
+ "roxmltree 0.21.1",
+ "solor-android",
+ "solor-base",
+ "solor-io",
+ "solor-media-core",
+ "symphonia",
+ "wasm-bindgen",
+ "wasm-bindgen-futures",
+ "web-sys",
+]
+
+[[package]]
 name = "solor-media-core"
 version = "0.1.0"
 source = "git+https://github.com/cradiy/solor.git?rev=bb72b542b8a24fe5e8c29ad7fb2456c641fa0316#bb72b542b8a24fe5e8c29ad7fb2456c641fa0316"
 dependencies = [
+ "anyhow",
+ "bytes",
+ "futures-core",
  "solor-io",
+ "symphonia",
+ "url",
  "web-sys",
 ]
 

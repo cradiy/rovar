@@ -8,7 +8,6 @@ mod spacing;
 pub(super) use snapping::Snapping;
 pub(super) use spacing::State as Spacing;
 
-use rovar_core::arrangement::Arrangement;
 pub(super) use rovar_core::arrangement::LayoutAction;
 pub(super) use rovar_core::geometry::union;
 
@@ -50,61 +49,6 @@ pub(super) fn action_details(action: LayoutAction) -> (&'static str, &'static st
 }
 
 impl Workspace {
-    pub(super) fn layout_selection(&self) -> Arrangement {
-        let ids = self.selection_ids();
-        let board = if ids.len() == 1 {
-            ids.first().and_then(|id| self.alignment_board(*id))
-        } else {
-            None
-        };
-        let items = ids
-            .into_iter()
-            .filter_map(|id| self.world_bounds(id).map(|r| (id, r)))
-            .collect();
-        Arrangement::new(items, board)
-    }
-
-    fn alignment_board(&self, id: usize) -> Option<Rect> {
-        let board = self
-            .hierarchy
-            .groups
-            .get(&id)
-            .and_then(|g| g.board)
-            .or_else(|| self.object_rect(id).and_then(|(p, _)| p))?;
-        self.boards.iter().find(|b| b.id == board).map(|b| b.rect)
-    }
-    // Move each selected root as a unit. Frames already carry their children.
-    fn translate_root(&mut self, id: usize, delta: Point<f32>) {
-        if self.hierarchy.groups.contains_key(&id)
-            && self.hierarchy.layouts.contains_key(&id)
-            && let Some((parent, mut rect)) = self.object_rect(id)
-        {
-            rect.x += delta.x;
-            rect.y += delta.y;
-            self.set_object_rect(id, parent, rect);
-            return;
-        }
-        let all = self.descendants(&BTreeSet::from([id]));
-        let objects: Vec<_> = all
-            .iter()
-            .filter(|id| !self.hierarchy.groups.contains_key(id))
-            .filter(|id| {
-                !self
-                    .ancestors(**id)
-                    .iter()
-                    .any(|p| all.contains(p) && self.boards.iter().any(|b| b.id == *p))
-            })
-            .filter_map(|id| {
-                self.object_rect(*id)
-                    .map(|(parent, rect)| (*id, parent, rect))
-            })
-            .collect();
-        for (id, parent, mut rect) in objects {
-            rect.x += delta.x;
-            rect.y += delta.y;
-            self.set_object_rect(id, parent, rect);
-        }
-    }
     pub(super) fn arrange_selection(&mut self, action: LayoutAction, cx: &mut Context<Self>) {
         let selection = self.layout_selection();
         if !selection.supports(action) {
@@ -112,9 +56,7 @@ impl Workspace {
         }
         self.seal_text_edits(cx);
         let before = self.before_geometry();
-        selection.apply(action, |id, delta| {
-            self.translate_root(id, crate::scene::bezier::ui(delta))
-        });
+        selection.apply(action, |id, delta| self.translate_root(id, delta));
         // Explicit alignment preserves parentage; only pointer drops reparent.
         if self.batch_changed(&before, cx) {
             self.history.borrow_mut().record(before, None);

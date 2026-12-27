@@ -68,6 +68,26 @@ impl Effect {
         }
     }
 
+    pub fn number(&self, field: usize) -> Option<f32> {
+        if field == 5 {
+            return Some(self.color()?.a * 100.);
+        }
+        match self {
+            Self::LayerBlur { radius, .. } | Self::BackgroundBlur { radius, .. } => {
+                (field == 2).then_some(*radius)
+            }
+            Self::Shadow(s) => [s.x, s.y, s.blur, s.spread].get(field).copied(),
+            Self::Glow(g) => [
+                g.intensity * 100.,
+                g.edge_width,
+                g.radius,
+                g.threshold * 100.,
+            ]
+            .get(field)
+            .copied(),
+        }
+    }
+
     /// Fields 0–3 are effect parameters, 4 is RGB, and 5 is opacity in percent.
     pub fn set_field(&mut self, field: usize, value: &str) {
         let value = value.trim();
@@ -84,9 +104,15 @@ impl Effect {
             }
             return;
         }
-        let Some(value) = value.parse::<f32>().ok().filter(|v| v.is_finite()) else {
+        if let Ok(value) = value.parse() {
+            self.set_number(field, value);
+        }
+    }
+
+    pub fn set_number(&mut self, field: usize, value: f32) {
+        if !value.is_finite() {
             return;
-        };
+        }
         match self {
             Self::LayerBlur { radius, .. } | Self::BackgroundBlur { radius, .. } => {
                 if field == 2 {

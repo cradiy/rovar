@@ -1,5 +1,9 @@
 use crate::shape::ShapeKind;
 use anyhow::Result;
+#[cfg(feature = "audio-cover")]
+mod audio;
+#[cfg(feature = "audio-cover")]
+pub use audio::cover as audio_cover;
 use std::{
     path::{Path, PathBuf},
     sync::{Arc, OnceLock},
@@ -14,8 +18,26 @@ pub fn content_hash(bytes: &[u8]) -> String {
     hex::encode(Sha256::digest(bytes))
 }
 
+pub fn copy_and_hash(
+    mut input: impl std::io::Read,
+    mut output: impl std::io::Write,
+) -> Result<String> {
+    use sha2::{Digest, Sha256};
+    let mut digest = Sha256::new();
+    let mut bytes = vec![0; 1024 * 1024];
+    loop {
+        let count = input.read(&mut bytes)?;
+        if count == 0 {
+            break;
+        }
+        output.write_all(&bytes[..count])?;
+        digest.update(&bytes[..count]);
+    }
+    Ok(hex::encode(digest.finalize()))
+}
+
 pub trait Decode<S>: Sized {
-    fn decode(path: &Path, source: &S) -> Result<(u32, u32, Self)>;
+    fn decode(path: &Path, source: &S, stored_size: Option<[u32; 2]>) -> Result<(u32, u32, Self)>;
 }
 
 pub struct AssetSource<S> {
@@ -105,11 +127,7 @@ impl<S, C> FileAsset<S, C> {
 
     /// Fit new media in the visible canvas without enlarging small sources.
     pub fn placement_size(&self, available: [f32; 2], zoom: f32) -> [f32; 2] {
-        let scale = (0.8 * available[0].max(1.) / zoom / self.width as f32)
-            .min(0.8 * available[1].max(1.) / zoom / self.height as f32)
-            .min(320. / zoom / self.width.max(self.height) as f32)
-            .min(1.);
-        [self.width as f32 * scale, self.height as f32 * scale]
+        placement_size([self.width as f32, self.height as f32], available, zoom)
     }
 
     pub fn decoded(
@@ -151,10 +169,13 @@ impl<S, C> FileAsset<S, C> {
 
 impl<S, C: Decode<S>> FileAsset<S, C> {
     pub fn ensure_decoded(&self) -> Result<()> {
-        Self::status(
-            self.content
-                .get_or_init(|| self.checked(C::decode(&self.path, &self.source))),
-        )
+        Self::status(self.content.get_or_init(|| {
+            self.checked(C::decode(
+                &self.path,
+                &self.source,
+                Some([self.width, self.height]),
+            ))
+        }))
     }
     pub fn load(path: PathBuf) -> Result<Arc<Self>>
     where
@@ -164,10 +185,21 @@ impl<S, C: Decode<S>> FileAsset<S, C> {
         Self::from_cached(path, source, hash)
     }
     pub fn from_cached(path: PathBuf, source: Arc<S>, hash: String) -> Result<Arc<Self>> {
-        let decoded = C::decode(&path, &source)?;
+        let decoded = C::decode(&path, &source, None)?;
         Ok(Self::decoded(path, source, hash, decoded))
     }
 }
+
+pub fn placement_size([width, height]: [f32; 2], available: [f32; 2], zoom: f32) -> [f32; 2] {
+    let scale = (0.8 * available[0].max(1.) / zoom / width)
+        .min(0.8 * available[1].max(1.) / zoom / height)
+        .min(320. / zoom / width.max(height))
+        .min(1.);
+    [width * scale, height * scale]
+}
+
+pub const VIDEO_EXTENSIONS: &[&str] = &["mp4", "mov", "mkv", "webm", "avi", "m4v"];
+pub const AUDIO_EXTENSIONS: &[&str] = &["mp3", "wav", "flac", "ogg", "oga", "m4a", "aac"];
 
 pub fn kind(path: &Path) -> ShapeKind {
     let extension = path
@@ -181,9 +213,9 @@ pub fn kind(path: &Path) -> ShapeKind {
     };
     if extension.eq_ignore_ascii_case("svg") {
         ShapeKind::Svg
-    } else if matches(&["mp4", "mov", "mkv", "webm", "avi", "m4v"]) {
+    } else if matches(VIDEO_EXTENSIONS) {
         ShapeKind::Video
-    } else if matches(&["mp3", "wav", "flac", "ogg", "oga", "m4a", "aac"]) {
+    } else if matches(AUDIO_EXTENSIONS) {
         ShapeKind::Audio
     } else {
         ShapeKind::Image

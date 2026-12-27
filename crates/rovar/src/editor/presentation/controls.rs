@@ -358,7 +358,7 @@ impl Workspace {
             "prototype-none"
         });
         let label = if control_menu && let Some(Action::Media { command, .. }) = action {
-            t(media::label(command)).to_owned()
+            t(command.label()).to_owned()
         } else if source.is_some() && !target_menu {
             t(action_label(&action)).to_owned()
         } else if let Some(Action::ChangeVariant { target }) = action {
@@ -420,7 +420,7 @@ impl Workspace {
             let variants = self.prototype_variants(source);
             if control_menu && let Some(Action::Media { target, command }) = action {
                 options.extend(
-                    media::COMMANDS
+                    MediaCommand::CHOICES
                         .into_iter()
                         .enumerate()
                         .filter(|(_, default)| {
@@ -429,14 +429,14 @@ impl Workspace {
                                 .any(|s| s.id == target && default.supports(s.kind))
                         })
                         .map(|(key, default)| {
-                            let command = if media::label(default) == media::label(command) {
+                            let command = if default.label() == command.label() {
                                 command
                             } else {
                                 default
                             };
                             (
                                 key,
-                                t(media::label(command)).to_owned(),
+                                t(command.label()).to_owned(),
                                 Some(Action::Media { target, command }),
                             )
                         }),

@@ -1,9 +1,9 @@
 use rovar_core::{
     asset::FileAsset,
     document::{Document, Page, Text},
-    editor::{Editor, GroupKind},
+    editor::{Editor, GroupKind, Placement},
     geometry::{Rect, point},
-    paint::rgb,
+    paint::{ColorStyle, rgb},
     shape::{Shape, ShapeKind},
     text::{StyleChange, TextBuffer},
 };
@@ -105,5 +105,71 @@ fn edit_across_pages_and_reopen() -> anyhow::Result<()> {
         Some(rgb(0xffcc00))
     );
     assert_eq!(reopened.scene_index().order, editor.scene_index().order);
+    Ok(())
+}
+
+#[test]
+fn linked_variants_across_pages() -> anyhow::Result<()> {
+    let page = Page::<Asset>::empty("Components".into());
+    let first = page.id.clone();
+    let (id, mut e) = Editor::open_document(Document::single(page));
+    let token = uuid::Uuid::new_v4().to_string();
+    let color = |hex| ColorStyle {
+        name: "Primary".into(),
+        color: rgb(hex),
+        gradient: None,
+    };
+    e.set_document_color(token.clone(), Some(color(0x3646cc)))?;
+    let mut shape = Shape::named(
+        uuid::Uuid::new_v4(),
+        "Button".into(),
+        0,
+        None,
+        ShapeKind::Rectangle,
+        Rect {
+            x: 8.,
+            y: 8.,
+            width: 120.,
+            height: 40.,
+        },
+    );
+    shape.color = rgb(0x3646cc);
+    shape.color_style = Some(token.clone());
+    let root = e.add_shape(shape);
+    e.select_layer(Some(root));
+    e.create_component(e.resolved_page(measure)?, "Button".into())?;
+    let normal = e.hierarchy.components[&root].component.clone();
+    e.insert_component(Placement::Variant(&normal), point(160., 8.))?;
+    let (variant, binding) = e.selected_component().unwrap();
+    let pressed = binding.component.clone();
+    assert!(e.rename_variant(&pressed, false, "Pressed"));
+    e.edit_shape_at(variant, |s| s.layer.opacity = 0.5);
+    e.reflow(measure, true)?;
+    e.insert_page(&first, Page::empty("Screen".into()), measure)?;
+    e.insert_component(Placement::Instance(&normal), point(32., 48.))?;
+    let instance = e.selected_component().unwrap().0;
+    e.switch_variant(instance, &pressed)?;
+    assert_eq!(e.shapes[0].layer.opacity, 0.5);
+    e.set_document_color(token, Some(color(0x11dd66)))?;
+    assert_eq!(e.shapes[0].color, rgb(0x11dd66));
+    assert!(
+        e.pages.entries[0]
+            .page
+            .shapes
+            .iter()
+            .all(|s| s.color == rgb(0x11dd66))
+    );
+    e.replay_history(false, measure)?;
+    assert_eq!(e.shapes[0].color, rgb(0x3646cc));
+    assert_eq!(e.shapes[0].layer.opacity, 0.5);
+    e.replay_history(false, measure)?;
+    assert_eq!(e.hierarchy.components[&instance].component, normal);
+    assert_eq!(e.shapes[0].layer.opacity, 1.);
+    e.replay_history(true, measure)?;
+    let snapshot = e.snapshot_document(&id, e.resolved_page(measure)?)?;
+    let (_, mut reopened) = Editor::open_document(snapshot.into_document()?);
+    reopened.switch_page(&e.pages.active, measure)?;
+    assert_eq!(reopened.hierarchy.components[&instance].component, pressed);
+    assert_eq!(reopened.shapes[0].layer.opacity, 0.5);
     Ok(())
 }

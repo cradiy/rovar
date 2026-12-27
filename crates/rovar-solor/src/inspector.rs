@@ -1,5 +1,9 @@
 mod composition;
-mod field;
+mod effects;
+pub(crate) mod export;
+pub(crate) mod field;
+mod layout;
+mod media;
 mod paint;
 mod paints;
 mod picker;
@@ -7,26 +11,25 @@ mod properties;
 mod prototype;
 mod styles;
 pub(crate) mod typography;
+mod variants;
 pub use composition::{Composition, boolean_button};
 pub use field::Scrub;
+pub(crate) use field::{canvas_input, decimal, number_input};
 pub use picker::PaintEditor;
+pub(crate) use prototype::{ActionField, Popup as PrototypePopup, Prototype};
+pub(crate) use styles::{StyleEditor, color_assets};
 
 use crate::{
     app::App,
     canvas,
     document::Canvas,
     layers,
-    ui::{self, Menu, alpha, button, center, empty, icon, menu_button, row, segment, show},
+    ui::{self, Menu, alpha, button, center, empty, icon, menu_button, row, show},
 };
 use field::number;
-pub(crate) use properties::Field;
+pub(crate) use properties::{Field, Source};
 use properties::{layer, selected};
-use rovar_core::{
-    arrangement::{Arrangement, LayoutAction},
-    blend::Mode,
-    property::Property::*,
-    shape::ShapeKind,
-};
+use rovar_core::{arrangement::LayoutAction, blend::Mode, property::Property::*, shape::ShapeKind};
 use rovar_i18n::{count, t};
 use solor::{Context, Div, SharedString, Styled, component, div, px, text};
 use solor_widgets::SelectOption;
@@ -69,7 +72,7 @@ fn title(app: App, cx: &mut Context<'_>) -> Div {
             let kind = if let Some(shape) = e.selected_shape() {
                 canvas::shape_label(shape.kind)
             } else if e.selected_text.is_some() {
-                t("text-box")
+                t("text")
             } else if e.selected_boolean().is_some() {
                 t("boolean-operations")
             } else if e.selected_mask().is_some() {
@@ -79,10 +82,15 @@ fn title(app: App, cx: &mut Context<'_>) -> Div {
             } else {
                 t("artboard")
             };
-            (layers::symbol(e, id), kind.to_string(), true)
+            (
+                layers::symbol(e, id),
+                kind.to_string(),
+                e.board_by_id(id).is_some(),
+            )
         })
         .expect("object header");
     let symbol = selection.derived(cx, |s| s.0).expect("kind");
+    let hover = cx.signal(false);
     div()
         .items_stretch()
         .gap(px(10.))
@@ -102,68 +110,43 @@ fn title(app: App, cx: &mut Context<'_>) -> Div {
                 )
                 .child(
                     text(selection.map(|s| SharedString::from(s.1.clone())))
+                        .display(selection.map(|s| show(!s.2)))
+                        .text_size(px(13.))
                         .font_weight(600)
                         .flex_1()
                         .truncate(),
+                )
+                .child(menu_button(
+                    app,
+                    Menu::FramePresets,
+                    row()
+                        .flex_1()
+                        .h(px(30.))
+                        .rounded(px(6.))
+                        .px(px(6.))
+                        .gap(px(8.))
+                        .display(selection.map(|s| show(s.2)))
+                        .on_hover(move |v, cx| cx.set(hover, v))
+                        .bg(hover.map(move |&over| if over { c.hover } else { solor::rgba(0) }))
+                        .child(text(t("artboard")).text_size(px(13.)).font_weight(600))
+                        .child(icon("chevron-down", 12.).text_color(c.muted)),
+                ))
+                .child(
+                    button(cx, c, "component", 16.)
+                        .display(app.assets.can_create.map(|v| show(*v)))
+                        .on_click(move |cx| crate::assets::create(app, cx)),
                 ),
         )
-        .child(
-            field::frame(app, cx)
-                .px(px(8.))
-                .gap(px(10.))
-                .display(selection.map(|s| show(s.2)))
-                .child(icon("pencil", 14.).text_color(c.muted))
-                .child(field::string(app, Name)),
-        )
-}
-
-pub(crate) fn arrangement(e: &Canvas) -> Arrangement {
-    let ids = rovar_core::selection::roots(
-        e.selection_ids(),
-        |id| e.layer_editable(id),
-        |id| e.ancestors(id),
-    );
-    let board = ids
-        .first()
-        .and_then(|id| e.object_rect(*id)?.0)
-        .and_then(|id| e.board_by_id(id))
-        .map(|b| b.rect);
-    let items = ids
-        .iter()
-        .filter_map(|&id| Some((id, e.world_bounds(id)?)))
-        .collect();
-    Arrangement::new(items, board)
 }
 
 pub(crate) fn arrange(e: &mut Canvas, action: LayoutAction) {
-    let set = arrangement(e);
+    let set = e.layout_selection();
     if !set.supports(action) {
         return;
     }
     let before = e.before_geometry();
-    let mut changed = false;
-    set.apply(action, |id, delta| {
-        if delta == Default::default() {
-            return;
-        }
-        let group = e.hierarchy.groups.contains_key(&id) && !e.hierarchy.layouts.contains_key(&id);
-        let ids = if group {
-            e.descendants(&std::collections::BTreeSet::from([id]))
-        } else {
-            std::collections::BTreeSet::from([id])
-        };
-        for &child in &ids {
-            if let Some((parent, mut r)) = e.object_rect(child)
-                && parent.is_none_or(|p| !ids.contains(&p))
-            {
-                r.x += delta.x;
-                r.y += delta.y;
-                e.set_object_rect(child, parent, r);
-                changed = true;
-            }
-        }
-    });
-    if changed {
+    set.apply(action, |id, delta| e.translate_root(id, delta));
+    if e.batch_changed(&before, rovar_core::text::TextBuffer::snapshot) {
         e.history.borrow_mut().record(before, None);
     }
 }
@@ -185,7 +168,7 @@ fn layout(app: App, cx: &mut Context<'_>) -> Div {
     let enabled = app
         .state
         .derived(cx, |s| {
-            let items = s.editor().map(arrangement);
+            let items = s.editor().map(Canvas::layout_selection);
             LayoutAction::ALL.map(|a| items.as_ref().is_some_and(|it| it.supports(a)))
         })
         .expect("alignments");
@@ -213,50 +196,81 @@ fn layout(app: App, cx: &mut Context<'_>) -> Div {
     let geometry = app
         .state
         .derived(cx, |s| {
-            s.editor()
-                .is_some_and(|e| e.multi_selection.is_empty() || e.selected_boolean().is_some())
+            s.editor().is_some_and(|e| {
+                e.multi_selection.is_empty()
+                    || e.selected_boolean().is_some()
+                    || e.has_auto_layout()
+            })
         })
         .expect("editable layout");
-    section(app).child(heading("layout")).child(align).child(
-        div()
-            .items_stretch()
-            .gap(px(8.))
-            .display(geometry.map(|v| show(*v)))
-            .child(field::pair(app, X, Y, ["X", "Y"]))
-            .child(
-                row()
-                    .display(
-                        app.state
-                            .map(|s| show(!s.editor().is_some_and(Canvas::boolean_result_empty))),
-                    )
-                    .gap(px(8.))
-                    .child(number(app, Width, "W"))
-                    .child(number(app, Height, "H"))
-                    .child(
-                        center()
-                            .size(px(24.))
-                            .cursor_pointer()
-                            .child(icon(link, 14.))
-                            .on_click(move |cx| {
-                                app.edit(cx, |e| {
-                                    if let Some(id) = selected(e) {
-                                        layer(e, id, |l| l.aspect_locked = !l.aspect_locked);
-                                    }
-                                })
-                            }),
-                    ),
-            )
-            .child(
-                row()
-                    .w(px(123.))
-                    .display(app.state.map(|s| {
-                        show(s.editor().is_some_and(|e| {
-                            e.selected_shape.is_some() || e.selected_text.is_some()
+    let line = app
+        .state
+        .derived(cx, |s| {
+            s.editor()
+                .and_then(Canvas::selected_shape)
+                .is_some_and(|s| s.kind.is_line())
+        })
+        .expect("line endpoints");
+    section(app)
+        .child_match(line, |&yes| {
+            Some(heading(if yes { "endpoints" } else { "layout" }))
+        })
+        .child(align)
+        .child(
+            div()
+                .items_stretch()
+                .gap(px(8.))
+                .display(geometry.map(|v| show(*v)))
+                .child_match(line, move |&yes| {
+                    let fields = div().items_stretch().gap(px(8.));
+                    Some(if yes {
+                        let caption = |key| text(t(key)).text_size(px(11.)).text_color(c.muted);
+                        fields
+                            .child(caption("start-point"))
+                            .child(field::pair(app, StartX, StartY, ["X", "Y"]))
+                            .child(caption("end-point"))
+                            .child(field::pair(app, EndX, EndY, ["X", "Y"]))
+                    } else {
+                        fields.child(field::pair(app, X, Y, ["X", "Y"]))
+                    })
+                })
+                .child(
+                    row()
+                        .display(app.state.map(|s| {
+                            show(!s.editor().is_some_and(|e| {
+                                e.boolean_result_empty()
+                                    || e.selected_shape().is_some_and(|s| s.kind.is_line())
+                            }))
                         }))
-                    }))
-                    .child(number(app, Rotation, t("rotation"))),
-            ),
-    )
+                        .gap(px(8.))
+                        .child(layout::dimension(app, cx, 0))
+                        .child(layout::dimension(app, cx, 1))
+                        .child(
+                            center()
+                                .size(px(24.))
+                                .cursor_pointer()
+                                .child(icon(link, 14.))
+                                .on_click(move |cx| {
+                                    app.edit(cx, |e| {
+                                        if let Some(id) = selected(e) {
+                                            layer(e, id, |l| l.aspect_locked = !l.aspect_locked);
+                                        }
+                                    })
+                                }),
+                        ),
+                )
+                .child(layout::position(app, cx))
+                .child(
+                    row()
+                        .w(px(123.))
+                        .display(app.state.map(|s| {
+                            show(s.editor().is_some_and(|e| {
+                                e.selected_shape.is_some() || e.selected_text.is_some()
+                            }))
+                        }))
+                        .child(number(app, Rotation, t("rotation"))),
+                ),
+        )
 }
 
 fn corners(app: App, cx: &mut Context<'_>) -> Div {
@@ -436,6 +450,50 @@ fn appearance(app: App, cx: &mut Context<'_>) -> Div {
         )
 }
 
+fn nodes(app: App, cx: &mut Context<'_>) -> Div {
+    use canvas::vector;
+    use rovar_core::drawing::nodes::NodeAction;
+    let mut actions = row().gap(px(5.));
+    for (action, key, glyph) in vector::ACTIONS {
+        let active = app.nodes.map(move |p| {
+            p.is_some_and(|v| match action {
+                NodeAction::Corner => v.selected && !v.smooth,
+                NodeAction::Smooth => v.smooth,
+                NodeAction::ToggleClosed => v.closed,
+                _ => false,
+            })
+        });
+        let enabled = app.nodes.map(move |p| p.is_some_and(|v| v.enabled(action)));
+        let control = if matches!(action, NodeAction::ToggleClosed) {
+            field::choice(
+                app,
+                cx,
+                app.nodes.map(|p| {
+                    if p.is_some_and(|v| v.closed) {
+                        "link"
+                    } else {
+                        "unlink"
+                    }
+                }),
+                active,
+            )
+        } else {
+            field::choice(app, cx, glyph, active)
+        };
+        let button = control
+            .opacity(enabled.map(|on| if on { 1. } else { 0.35 }))
+            .on_click(move |cx| vector::perform(app, cx, action));
+        actions = actions.child(solor_widgets::Tooltip::new(
+            app.nodes.map(move |&v| vector::label(action, key, v)),
+            button,
+        ));
+    }
+    section(app)
+        .display(app.nodes.map(|p| show(p.is_some())))
+        .child(heading("path-nodes"))
+        .child(actions)
+}
+
 fn design(app: App, cx: &mut Context<'_>) -> Div {
     let c = app.colors;
     let selection = app
@@ -454,36 +512,104 @@ fn design(app: App, cx: &mut Context<'_>) -> Div {
         )
         .child_when(selection, move || {
             component(move |cx| {
+                let scroll = solor::ScrollHandle::new();
+                let properties =
+                    div()
+                        .items_stretch()
+                        .flex_1()
+                        .min_h(px(0.))
+                        .overflow_y_scroll()
+                        .track_scroll(&scroll)
+                        .gap(px(8.))
+                        .pb(px(8.))
+                        .child(
+                            div()
+                                .px(px(8.))
+                                .pb(px(2.))
+                                .items_stretch()
+                                .flex_shrink(0.)
+                                .display(
+                                    app.state
+                                        .map(|s| show(s.editor().and_then(selected).is_some())),
+                                )
+                                .child(
+                                    field::frame(app, cx)
+                                        .px(px(8.))
+                                        .gap(px(10.))
+                                        .child(icon("pencil", 14.).text_color(c.muted))
+                                        .child(field::string(app, Name)),
+                                ),
+                        )
+                        .child(composition::controls(app, cx))
+                        .child(layout(app, cx))
+                        .child(variants::controls(app, cx))
+                        .child(nodes(app, cx))
+                        .child(appearance(app, cx))
+                        .child_when_some(app.state.map(media::selected_asset), move |(id, file)| {
+                            let (id, file) = (*id, file.clone());
+                            component(move |cx| media::source(app, cx, id, &file))
+                        })
+                        .child(typography::view(app, cx).display(
+                            app.state.map(|s| {
+                                show(s.editor().is_some_and(|e| e.selected_text.is_some()))
+                            }),
+                        ))
+                        .child(paints::section(app, cx, false))
+                        .child(paints::highlight(app, cx))
+                        .child(paints::section(app, cx, true))
+                        .child(layout::controls(app, cx))
+                        .child(effects::controls(app, cx))
+                        .child(export::controls(app, cx, scroll));
                 div()
                     .items_stretch()
                     .flex_1()
                     .min_h(px(0.))
-                    .overflow_y_scroll()
                     .gap(px(8.))
-                    .pb(px(8.))
                     .child(title(app, cx))
-                    .child(composition::controls(app, cx))
-                    .child(layout(app, cx))
-                    .child(appearance(app, cx))
-                    .child(
-                        typography::view(app, cx).display(
-                            app.state.map(|s| {
-                                show(s.editor().is_some_and(|e| e.selected_text.is_some()))
-                            }),
-                        ),
-                    )
-                    .child(paints::section(app, cx, false))
-                    .child(paints::highlight(app, cx))
-                    .child(paints::section(app, cx, true))
+                    .child(properties)
             })
         })
 }
 
 pub fn sidebar(app: App, cx: &mut Context<'_>) -> Div {
     let c = app.colors;
-    let open = cx.signal(true);
-    let proto = cx.signal(false);
+    let open = app.assets.inspector;
+    let proto = app.prototype.enabled;
     let designing = proto.derived(cx, |v| !*v).expect("design");
+    let mode_tab = |cx: &mut Context<'_>, is_proto| {
+        let active = if is_proto { proto } else { designing };
+        let hover = cx.signal(false);
+        let background = cx
+            .derived(move |r| {
+                Ok(if *r.read(hover)? {
+                    c.hover
+                } else if !*r.read(proto)? && !is_proto {
+                    c.surface
+                } else {
+                    solor::rgba(0)
+                })
+            })
+            .expect("inspector tab");
+        let edge = proto.map(move |on| if *on { px(0.) } else { px(1.) });
+        center()
+            .flex_1()
+            .h(px(32.))
+            .cursor_pointer()
+            .rounded(proto.map(|on| if *on { px(0.) } else { px(9.) }))
+            .border(edge)
+            .border_b(proto.map(move |on| if *on { px(2.) } else { px(1.) }))
+            .border_color(active.map(move |selected| match (*selected, is_proto) {
+                (true, true) => c.accent,
+                (true, false) => alpha(c.accent, 54),
+                _ => solor::rgba(0),
+            }))
+            .text_color(active.map(move |on| if *on { c.accent } else { c.muted }))
+            .font_weight(500)
+            .bg(background)
+            .child(text(t(if is_proto { "prototype" } else { "design" })))
+            .on_hover(move |v, cx| cx.set(hover, v))
+            .on_click(move |cx| cx.set(proto, is_proto))
+    };
     ui::floating_layer()
         .child({
             ui::sidebar(app, 288.)
@@ -496,21 +622,25 @@ pub fn sidebar(app: App, cx: &mut Context<'_>) -> Div {
                         .px(px(4.))
                         .h(px(42.))
                         .flex_shrink(0.)
+                        .border_b(px(1.))
+                        .border_color(
+                            proto.map(move |on| if *on { c.border } else { solor::rgba(0) }),
+                        )
                         .child(
                             row()
                                 .flex_1()
                                 .p(px(3.))
                                 .gap(px(2.))
-                                .bg(alpha(c.workspace, 118))
+                                .bg(proto.map(move |on| {
+                                    if *on {
+                                        solor::rgba(0)
+                                    } else {
+                                        alpha(c.workspace, 118)
+                                    }
+                                }))
                                 .rounded(px(12.))
-                                .child(
-                                    segment(cx, c, designing, "", t("design"))
-                                        .on_click(move |cx| cx.set(proto, false)),
-                                )
-                                .child(
-                                    segment(cx, c, proto, "", t("prototype"))
-                                        .on_click(move |cx| cx.set(proto, true)),
-                                ),
+                                .child(mode_tab(cx, false))
+                                .child(mode_tab(cx, true)),
                         )
                         .child(
                             button(cx, c, "chevrons-right", 16.)

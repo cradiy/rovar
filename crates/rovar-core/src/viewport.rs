@@ -3,8 +3,8 @@ use crate::{
     presentation::OverlayPosition,
 };
 
-const MIN_ZOOM: f32 = 0.1;
-const MAX_ZOOM: f32 = 256.;
+pub const MIN_ZOOM: f32 = 0.1;
+pub const MAX_ZOOM: f32 = 256.;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Viewport {

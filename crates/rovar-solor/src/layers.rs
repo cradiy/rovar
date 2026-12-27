@@ -1,9 +1,12 @@
+mod editing;
 mod pages;
+pub use editing::Tree;
+pub(crate) use pages::edit;
 pub use pages::{delete_page, destinations};
 
 use crate::{
     app::App,
-    canvas::{Edit, MenuTarget, context_menu, select},
+    canvas::{Edit, MenuTarget, context_menu},
     document::Canvas,
     ui::{self, alpha, button, center, empty, icon, row, segment},
 };
@@ -12,11 +15,17 @@ use rovar_core::shape::ShapeKind;
 use rovar_i18n::{count, message, t};
 use solor::{
     Context, Div, ListScrollHandle, ScrollAlignment, SharedString, Signal, Styled, component, div,
-    px, rgba, text, uniform_list,
+    px, rgba, style::Cursor, text, uniform_list,
 };
+use solor_widgets::Tooltip;
 use std::rc::Rc;
 
+const ROW: f32 = 36.;
+
 pub fn label(editor: &Canvas, id: usize) -> String {
+    if let Some(name) = editor.hierarchy.names.get(&id) {
+        return name.clone();
+    }
     if let Some(board) = editor.board_by_id(id) {
         board.name.clone()
     } else if let Some(group) = editor.hierarchy.groups.get(&id) {
@@ -43,7 +52,13 @@ fn text_label(editor: &Canvas, id: usize, content: &str) -> String {
 }
 
 pub fn symbol(editor: &Canvas, id: usize) -> &'static str {
-    if editor.board_by_id(id).is_some() {
+    if let Some(binding) = editor.hierarchy.components.get(&id) {
+        if binding.master {
+            "component"
+        } else {
+            "diamond"
+        }
+    } else if editor.board_by_id(id).is_some() {
         "frame"
     } else if let Some(g) = editor.hierarchy.groups.get(&id) {
         group_symbol(g)
@@ -72,7 +87,10 @@ fn shape_symbol(kind: ShapeKind) -> &'static str {
         ShapeKind::Pen | ShapeKind::Bezier => "pen-tool",
         ShapeKind::Line => "minus",
         ShapeKind::Arrow => "arrow-up",
-        ShapeKind::Image | ShapeKind::Svg => "image",
+        ShapeKind::Image => "image",
+        ShapeKind::Svg => "file-code",
+        ShapeKind::Video => "film",
+        ShapeKind::Audio => "music",
         _ => "square",
     }
 }
@@ -94,9 +112,118 @@ struct Layer {
     selected: bool,
     hidden: bool,
     locked: bool,
+    parent_hidden: bool,
+    parent_locked: bool,
+    board: bool,
     mask: bool,
     symbol: &'static str,
     label: String,
+}
+
+#[derive(PartialEq)]
+struct Toggle {
+    active: bool,
+    inherited: bool,
+    label: &'static str,
+}
+
+impl Layer {
+    fn toggle(&self, visibility: bool) -> Toggle {
+        let (active, inherited, label) = if visibility {
+            (
+                self.hidden,
+                self.parent_hidden,
+                if self.parent_hidden {
+                    "parent-hidden"
+                } else if self.hidden {
+                    "show-layer"
+                } else {
+                    "hide-layer"
+                },
+            )
+        } else {
+            (
+                self.locked,
+                self.parent_locked,
+                if self.parent_locked {
+                    "parent-locked"
+                } else if self.locked {
+                    "unlock-layer"
+                } else {
+                    "lock-layer"
+                },
+            )
+        };
+        Toggle {
+            active,
+            inherited,
+            label,
+        }
+    }
+}
+
+fn control(app: App, cx: &mut Context<'_>, model: Signal<Layer>, visibility: bool) -> Tooltip {
+    let c = app.colors;
+    let hover = cx.signal(false);
+    let state = model
+        .derived(cx, move |m| m.toggle(visibility))
+        .expect("layer control");
+    let icon_name = state
+        .derived(cx, move |s| match (visibility, s.active) {
+            (true, true) => "eye-off",
+            (true, false) => "eye",
+            (false, true) => "lock",
+            (false, false) => "lock-open",
+        })
+        .expect("layer state icon");
+    let opacity: Signal<f32> = cx
+        .derived(move |r| {
+            Ok(
+                if r.read(state)?.active || r.read(model)?.selected || *r.read(hover)? {
+                    1.
+                } else {
+                    0.5
+                },
+            )
+        })
+        .expect("layer control visibility");
+    Tooltip::new(
+        state.map(|s| SharedString::from(t(s.label))),
+        center()
+            .size(px(22.))
+            .rounded(px(7.))
+            .flex_shrink(0.)
+            .cursor(state.map(|s| {
+                if s.inherited {
+                    Cursor::Default
+                } else {
+                    Cursor::Pointer
+                }
+            }))
+            .text_color(state.map(move |s| {
+                if s.active && !s.inherited {
+                    c.accent
+                } else {
+                    c.muted
+                }
+            }))
+            .opacity(opacity)
+            .bg(hover.map(move |over| if *over { alpha(c.text, 24) } else { rgba(0) }))
+            .on_hover(move |over, cx| cx.set(hover, over && !cx.read(state)?.inherited))
+            .child(ui::icon(icon_name, 14.))
+            .on_pointer_down(|_, _| Ok(()))
+            .on_click(move |cx| {
+                if cx.read(state)?.inherited {
+                    return Ok(());
+                }
+                let id = cx.read(model)?.id;
+                crate::canvas::choose(app, cx, rovar_core::tools::Tool::Move)?;
+                app.edit(cx, |e| {
+                    e.toggle_layer(id, visibility);
+                    e.select_layers(e.selection_ids());
+                })
+            }),
+    )
 }
 
 fn layer(
@@ -105,6 +232,7 @@ fn layer(
     scene: Signal<Option<Scene>>,
     index: usize,
     hovered: Signal<Option<usize>>,
+    scroll: ListScrollHandle,
 ) -> Div {
     let c = app.colors;
     let model = cx
@@ -137,22 +265,36 @@ fn layer(
                     (text_label(editor, id, &t.editor.content), "type", t.layer)
                 }
             };
+            let inherited = editor.effective_layer(Default::default(), editor.layer_parent(id));
             Ok(Layer {
                 id,
                 depth: item.depth,
                 parent: item.has_children,
                 folded: editor.layer_tree.folded.contains(&id),
                 selected: editor.is_selected(id),
-                hidden: state.hidden,
-                locked: state.locked,
+                hidden: state.hidden || inherited.hidden,
+                locked: state.locked || inherited.locked,
+                parent_hidden: inherited.hidden,
+                parent_locked: inherited.locked,
+                board: matches!(item.kind, Kind::Board),
                 mask: editor
                     .hierarchy
                     .parents
                     .get(&id)
                     .and_then(|p| editor.hierarchy.groups.get(p))
                     .is_some_and(|g| g.mask == Some(id)),
-                symbol,
-                label,
+                symbol: editor
+                    .hierarchy
+                    .components
+                    .get(&id)
+                    .map_or(symbol, |binding| {
+                        if binding.master {
+                            "component"
+                        } else {
+                            "diamond"
+                        }
+                    }),
+                label: editor.hierarchy.names.get(&id).cloned().unwrap_or(label),
             })
         })
         .expect("visible layer");
@@ -185,11 +327,12 @@ fn layer(
             }
         })
         .expect("layer toggle");
-    let mut item =
+    let item =
         row()
-            .h(px(36.))
-            .pl(model.map(|m| px(4. + m.depth as f32 * 16.)))
-            .pr(px(4.))
+            .h(px(ROW))
+            .pl(model.map(|m| px(6. + m.depth as f32 * 16.)))
+            .pr(px(6.))
+            .gap(px(7.))
             .rounded(px(10.))
             .bg(bg)
             .border(px(1.))
@@ -208,12 +351,13 @@ fn layer(
             })
             .child(
                 center()
-                    .size(px(20.))
+                    .size(px(16.))
                     .flex_shrink(0.)
                     .cursor_pointer()
                     .text_color(c.muted)
                     .opacity(model.map(|m| if m.parent { 1. } else { 0. }))
-                    .child(ui::icon(fold, 12.))
+                    .child(ui::icon(fold, 13.))
+                    .on_pointer_down(|_, _| Ok(()))
                     .on_click(move |cx| {
                         let id = cx.read(model)?.id;
                         if !cx.read(model)?.parent {
@@ -233,19 +377,28 @@ fn layer(
                     .h_full()
                     .flex_1()
                     .min_w(px(0.))
-                    .gap(px(8.))
-                    .px(px(4.))
-                    .cursor_pointer()
-                    .text_color(model.map(move |m| if m.selected { c.accent } else { c.text }))
+                    .gap(px(7.))
+                    .cursor(model.map(|m| {
+                        if m.hidden || m.locked {
+                            Cursor::Default
+                        } else {
+                            Cursor::Pointer
+                        }
+                    }))
+                    .font_weight(model.map(|m| if m.board { 500 } else { 400 }))
+                    .text_color(model.map(move |m| {
+                        if m.locked {
+                            c.muted
+                        } else if m.selected {
+                            c.accent
+                        } else {
+                            c.text
+                        }
+                    }))
                     .child(ui::icon(picture, 16.).text_color(
                         model.map(move |m| if m.selected { c.accent } else { c.muted }),
                     ))
-                    .child(
-                        text(model.map(|m| SharedString::from(m.label.clone())))
-                            .flex_1()
-                            .min_w(px(0.))
-                            .truncate(),
-                    )
+                    .child(app.layers.label(app, cx, model))
                     .child(
                         center()
                             .display(model.map(|m| ui::show(m.mask)))
@@ -258,46 +411,16 @@ fn layer(
                             .h(px(18.))
                             .rounded(px(4.))
                             .child(text(t("mask-title")).truncate()),
-                    )
-                    .on_pointer_down(move |event, cx| {
-                        if event.is_primary_action() {
-                            cx.focus(app.focus)?;
-                            let id = cx.read(model)?.id;
-                            cx.update_in_place(app.state, |s| {
-                                if let Some(e) = s.editor_mut() {
-                                    select(e, id, event.sample.modifiers.shift);
-                                }
-                            })?;
-                        }
-                        Ok(())
-                    }),
+                    ),
+            )
+            .child(
+                row()
+                    .gap(px(2.))
+                    .flex_shrink(0.)
+                    .child(control(app, cx, model, false))
+                    .child(control(app, cx, model, true)),
             );
-    for (visibility, off, on) in [(false, "lock-open", "lock"), (true, "eye", "eye-off")] {
-        let enabled = model
-            .derived(cx, move |m| if visibility { m.hidden } else { m.locked })
-            .expect("layer state");
-        let picture = enabled
-            .derived(cx, move |v| if *v { on } else { off })
-            .expect("layer control");
-        item = item.child(
-            center()
-                .w(px(24.))
-                .h(px(30.))
-                .flex_shrink(0.)
-                .cursor_pointer()
-                .text_color(enabled.map(move |v| if *v { c.accent } else { c.muted }))
-                .opacity(hovered.map(move |h| if *h == Some(index) { 1. } else { 0.67 }))
-                .child(ui::icon(picture, 14.))
-                .on_click(move |cx| {
-                    let id = cx.read(model)?.id;
-                    app.edit(cx, |e| {
-                        e.toggle_layer(id, visibility);
-                        e.select_layers(e.selection_ids());
-                    })
-                }),
-        );
-    }
-    item
+    app.layers.row(app, cx, item, model, index, scroll)
 }
 
 fn list(app: App, cx: &mut Context<'_>) -> Div {
@@ -401,8 +524,10 @@ fn list(app: App, cx: &mut Context<'_>) -> Div {
             context_menu(
                 app,
                 move || {
-                    uniform_list(rows, px(36.), move |r| {
-                        component(move |cx| layer(app, cx, scene, r, hovered))
+                    let handle = scroll.clone();
+                    uniform_list(rows, px(ROW), move |r| {
+                        let scroll = handle.clone();
+                        component(move |cx| layer(app, cx, scene, r, hovered, scroll))
                     })
                     .scroll_handle(&scroll)
                     .w_full()
@@ -419,8 +544,8 @@ fn list(app: App, cx: &mut Context<'_>) -> Div {
 
 pub fn sidebar(app: App, cx: &mut Context<'_>) -> Div {
     let c = app.colors;
-    let open = cx.signal(true);
-    let assets = cx.signal(false);
+    let open = app.assets.sidebar;
+    let assets = app.assets.visible;
     let layers = assets.derived(cx, |v| !*v).expect("layer tab");
     ui::floating_layer()
         .child({
@@ -455,7 +580,7 @@ pub fn sidebar(app: App, cx: &mut Context<'_>) -> Div {
                 .left(px(14.))
                 .gap(px(10.))
                 .child(header)
-                .child(empty(c, "box", t("assets-empty")).display(assets.map(|v| ui::show(*v))))
+                .child(crate::assets::view(app, cx).display(assets.map(|v| ui::show(*v))))
                 .child(list(app, cx).display(layers.map(|v| ui::show(*v))))
         })
         .child(

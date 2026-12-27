@@ -294,16 +294,75 @@ impl<A: Clone + PartialEq, T> Editor<A, T> {
         groups
     }
 
+    pub fn rename_layer(&mut self, id: usize, name: &str) -> bool {
+        let name = name.trim();
+        if name.is_empty() || !self.layer_editable(id) {
+            return false;
+        }
+        let change = if self.hierarchy.names.contains_key(&id) {
+            if self.hierarchy.names[&id] == name {
+                return false;
+            }
+            let before = self.snapshot_hierarchy();
+            self.hierarchy.names.insert(id, name.to_owned());
+            before
+        } else if let Some((index, board)) =
+            self.boards.iter_mut().enumerate().find(|(_, b)| b.id == id)
+        {
+            if board.name == name {
+                return false;
+            }
+            let before = board.clone();
+            name.clone_into(&mut board.name);
+            Change::Board {
+                id,
+                index,
+                value: Some(before),
+            }
+        } else if let Some(changed) = self.edit_shape_at(id, |shape| {
+            let changed = shape.name != name;
+            name.clone_into(&mut shape.name);
+            changed
+        }) {
+            return changed;
+        } else {
+            let before = self.snapshot_hierarchy();
+            let current = if let Some(group) = self.hierarchy.groups.get_mut(&id) {
+                &mut group.name
+            } else {
+                self.hierarchy.names.entry(id).or_default()
+            };
+            if current == name {
+                return false;
+            }
+            name.clone_into(current);
+            before
+        };
+        self.history.borrow_mut().record(vec![change], None);
+        true
+    }
+
+    pub fn move_layers_to(&mut self, ids: &[usize], target: usize, above: bool) -> bool {
+        let parent = self.layer_parent(target);
+        if ids.iter().any(|&id| self.layer_parent(id) != parent) {
+            return false;
+        }
+        let order = crate::layer::order::move_to(self.ordered_children(parent), ids, target, above);
+        self.apply_layer_order(order)
+    }
+
     pub fn shift_layers(&mut self, forward: bool, edge: bool) -> bool {
         let selected = self.selection_ids();
         let Some(parent) = self.common_parent(&selected) else {
             return false;
         };
-        let Some(ids) =
-            crate::layer::order::shift(self.ordered_children(parent), &selected, forward, edge)
-        else {
-            return false;
-        };
+        let order =
+            crate::layer::order::shift(self.ordered_children(parent), &selected, forward, edge);
+        self.apply_layer_order(order)
+    }
+
+    fn apply_layer_order(&mut self, order: Option<Vec<usize>>) -> bool {
+        let Some(ids) = order else { return false };
         let before = self.snapshot_hierarchy();
         self.set_sibling_order(&ids);
         self.history.borrow_mut().record(vec![before], None);

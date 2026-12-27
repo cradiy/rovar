@@ -37,17 +37,24 @@ pub(in crate::inspector) fn preview(
 }
 
 fn import(app: App, field: Field, loading: Signal<bool>, cx: &mut Context<'_>) -> Result<()> {
-    let Some(owner) = cx.read(app.state)?.editor().and_then(Field::owner) else {
+    let studio = cx.read(app.state)?;
+    let (Some(page), Some(editor)) = (studio.editing_page(), studio.editor()) else {
         return Ok(());
     };
+    let owners = editor.selected_uids();
+    let revision = editor.history.borrow().revision();
     cx.set(loading, true)?;
     cx.spawn(move |cx| async move {
         let result = media::choose_image(t("image-background-choose")).await;
         cx.set(loading, false)?;
         match result {
             Ok(Some(asset)) => cx.update_in_place(app.state, move |s| {
+                if s.editing_page().as_ref() != Some(&page) {
+                    return;
+                }
                 let Some(e) = s.editor_mut() else { return };
-                if Field::owner(e) != Some(owner)
+                if e.history.borrow().revision() != revision
+                    || e.selected_uids() != owners
                     || !field.paint(e).is_some_and(|p| p.mode == FillMode::Image)
                 {
                     return;
@@ -108,6 +115,14 @@ pub(super) fn view(app: App, cx: &mut Context<'_>, field: Field) -> Div {
             })
         }));
     }
+    let crop = crate::canvas::crop::button(app, cx, Some(field)).display(app.state.map(move |s| {
+        crate::ui::show(
+            s.editor()
+                .and_then(|e| field.paint(e))
+                .and_then(|p| p.image)
+                .is_some_and(|image| image.asset.is_some()),
+        )
+    }));
     div()
         .items_stretch()
         .gap(px(12.))
@@ -126,16 +141,22 @@ pub(super) fn view(app: App, cx: &mut Context<'_>, field: Field) -> Div {
                 ),
         )
         .child(
-            center()
+            row()
                 .gap(px(6.))
-                .h(px(32.))
-                .rounded(px(6.))
-                .bg(c.selected)
-                .cursor_pointer()
-                .disabled(loading)
-                .child(icon("image", 16.))
-                .child(text(caption))
-                .on_click(move |cx| import(app, field, loading, cx)),
+                .child(
+                    center()
+                        .flex_1()
+                        .gap(px(6.))
+                        .h(px(32.))
+                        .rounded(px(6.))
+                        .bg(c.selected)
+                        .cursor_pointer()
+                        .disabled(loading)
+                        .child(icon("image", 16.))
+                        .child(text(caption))
+                        .on_click(move |cx| import(app, field, loading, cx)),
+                )
+                .child(crop),
         )
         .child(row().child(field::number(app, field.alpha(), t("opacity"))))
 }

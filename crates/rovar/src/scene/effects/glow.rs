@@ -1,6 +1,5 @@
 use super::{Effect, Glow};
 use gpui::{Bounds, EffectShader, EffectUniforms, Pixels, SubtreeEffectPass, Window, px};
-pub use rovar_core::effects::glow::padding;
 #[cfg(test)]
 mod tests;
 fn pass(glow: &Glow, scale: f32) -> SubtreeEffectPass {

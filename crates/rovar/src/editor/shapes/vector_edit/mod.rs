@@ -13,30 +13,17 @@ impl Workspace {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if !self.layer_editable(id) || self.gesture.is_some() {
+        let previous = (self.selected, self.selected_shape);
+        if self.gesture.is_some() || !self.start_vector_edit(id) {
             return;
         }
-        if !self
-            .shapes
-            .iter()
-            .any(|s| s.id == id && s.editable_nodes().len() >= 2)
-        {
-            return;
-        }
-        self.select_shape(id, cx);
-        self.vector_edit = Some(id);
-        self.vector_bend = false;
-        self.tools.drawing = None;
-        self.tools.hand = false;
+        self.sync_selection(previous, cx);
         self.focus.focus(window, cx);
         cx.notify();
     }
 
     pub(in crate::editor) fn exit_vector_edit(&mut self, cx: &mut Context<Self>) {
-        self.vector_edit = None;
-        self.vector_hover = None;
-        self.selected_node = None;
-        self.vector_bend = false;
+        self.end_vector_edit();
         cx.notify();
     }
 

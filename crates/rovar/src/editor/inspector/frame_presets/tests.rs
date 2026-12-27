@@ -1,7 +1,7 @@
 use super::*;
 use crate::{
     editor::tests::{click, draw, open},
-    scene::auto_layout::{Constraint, Constraints, Container, Limits, Sizing},
+    scene::auto_layout::{Constraint, Constraints, Container, Limits, Mode, Sizing},
 };
 use gpui::{TestAppContext, VisualTestContext};
 

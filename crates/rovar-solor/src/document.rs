@@ -7,6 +7,7 @@ use std::{
 use anyhow::{Context as _, Result};
 use rovar_core::{
     asset::FileAsset,
+    auto_layout::GridTracks,
     document::{Document, Loaded, METADATA_LIMIT, preview_cache_name},
     editor::Editor,
     session::{Recent, Session},
@@ -22,11 +23,15 @@ pub type Canvas = Editor<Asset>;
 pub struct Tab {
     pub file: Recent,
     pub exporting: bool,
+    pub close_after_export: bool,
+    pub exported: Option<(solor::Instant, usize)>,
     document: Option<Box<OpenDocument>>,
 }
 
 struct OpenDocument {
     editor: Canvas,
+    synced: Option<(String, u64)>,
+    grids: std::collections::BTreeMap<usize, GridTracks>,
     id: String,
     baseline: Option<Arc<[u8]>>,
     saved: u64,
@@ -59,6 +64,8 @@ impl Tab {
         Self {
             file,
             exporting: false,
+            close_after_export: false,
+            exported: None,
             document: None,
         }
     }
@@ -72,8 +79,12 @@ impl Tab {
                 message("untitled-name", &[("id", number.to_string())]),
             ),
             exporting: false,
+            close_after_export: false,
+            exported: None,
             document: Some(Box::new(OpenDocument {
                 editor: Canvas::new(message("page-default-name", &[("id", "1".into())])),
+                synced: None,
+                grids: Default::default(),
                 id,
                 baseline: None,
                 saved: 0,
@@ -111,8 +122,12 @@ impl Tab {
         Self {
             file,
             exporting: false,
+            close_after_export: false,
+            exported: None,
             document: Some(Box::new(OpenDocument {
                 editor,
+                synced: None,
+                grids: Default::default(),
                 id,
                 saved,
                 baseline,
@@ -126,6 +141,29 @@ impl Tab {
 
     pub fn editor_mut(&mut self) -> Option<&mut Canvas> {
         Some(&mut self.document.as_mut()?.editor)
+    }
+
+    pub fn grid(&self, id: usize) -> Option<&GridTracks> {
+        self.document.as_ref()?.grids.get(&id)
+    }
+
+    pub fn reflow(&mut self, shaper: &solor::TextShaper, preview: bool) -> Result<()> {
+        let Some(doc) = &mut self.document else {
+            return Ok(());
+        };
+        let revision = doc.editor.history.borrow().revision();
+        if !preview
+            && doc
+                .synced
+                .as_ref()
+                .is_some_and(|(page, rev)| *rev == revision && page == &doc.editor.pages.active)
+        {
+            return Ok(());
+        }
+        let commit = !preview && !doc.editor.history.borrow().is_previewing();
+        doc.grids = doc.editor.reflow(crate::canvas::measure(shaper), commit)?;
+        doc.synced = commit.then(|| (doc.editor.pages.active.clone(), revision));
+        Ok(())
     }
 
     pub fn sync_recent(&mut self, session: &mut Session) {
@@ -177,7 +215,7 @@ async fn cache_preview(path: PathBuf, name: String, png: &[u8]) -> Option<String
     Some(name)
 }
 
-fn transparent_cover(reader: &Reader, snapshot: &Loaded<Asset>) -> Result<Vec<u8>> {
+fn transparent_cover(reader: &Reader) -> Result<Vec<u8>> {
     let png = reader.read("preview", METADATA_LIMIT)?;
     let mut image =
         image::ImageReader::with_format(std::io::Cursor::new(&png), image::ImageFormat::Png);
@@ -188,85 +226,130 @@ fn transparent_cover(reader: &Reader, snapshot: &Loaded<Asset>) -> Result<Vec<u8
     if image.decode()?.into_rgba8().pixels().any(|p| p[3] < 255) {
         return Ok(png);
     }
+    // Only older covers with the canvas baked in need the full document.
+    let snapshot = read_snapshot(reader)?;
     let document = Document::decode(&snapshot.json)?;
     crate::canvas::render::preview(document.first_page(), &snapshot.assets)
 }
 
-async fn load(path: PathBuf, cache: Option<&Path>) -> Result<(Loaded<Asset>, Option<String>)> {
-    let (snapshot, reader) = solor_io::run_blocking(move || -> Result<_> {
-        #[cfg(not(target_family = "wasm"))]
-        let reader = Reader::from_file(solor_io::open_regular_file(&path)?.0)?;
-        #[cfg(target_family = "wasm")]
-        let reader = Reader::open(&path)?;
-        let snapshot = Loaded::read(&reader, |media, hash, block| {
-            FileAsset::deferred(
-                media.name.clone().into(),
-                Arc::new(crate::media::Source::Block(block)),
-                hash.into(),
-                media.size,
-            )
-        })
-        .with_context(|| format!("Could not open {}", path.display()))?;
-        Ok((snapshot, reader))
+pub fn reader(path: &Path) -> Result<Reader> {
+    #[cfg(not(target_family = "wasm"))]
+    let reader = Reader::from_file(solor_io::open_regular_file(path)?.0)?;
+    #[cfg(target_family = "wasm")]
+    let reader = Reader::open(path)?;
+    Ok(reader)
+}
+
+pub async fn load_component(path: PathBuf) -> Result<Document<Asset>> {
+    let (snapshot, _) = load(path, None).await?;
+    solor_io::run_blocking(move || snapshot.into_document()).await?
+}
+
+fn read_snapshot(reader: &Reader) -> Result<Loaded<Asset>> {
+    Loaded::read(reader, |media, hash, block| {
+        FileAsset::deferred(
+            media.name.clone().into(),
+            Arc::new(crate::media::Source::Block(block)),
+            hash.into(),
+            media.size,
+        )
     })
-    .await??;
-    let Some(directory) = cache else {
-        return Ok((snapshot, None));
-    };
-    let Some(name) = preview_cache_name(&reader) else {
-        return Ok((snapshot, None));
+}
+
+fn cover_source(reader: Reader) -> Option<(Reader, String)> {
+    let name = preview_cache_name(&reader)?;
+    Some((reader, name))
+}
+
+async fn cached_cover(
+    source: Option<(Reader, String)>,
+    directory: &Path,
+) -> Result<Option<String>> {
+    let Some((reader, name)) = source else {
+        return Ok(None);
     };
     let path = directory.join("previews").join(&name);
     if FileHandle::from_path(&path).metadata().await.is_ok() {
-        return Ok((snapshot, Some(name)));
+        return Ok(Some(name));
     }
-    let (snapshot, cover) = solor_io::run_blocking(move || {
-        let cover = transparent_cover(&reader, &snapshot);
-        (snapshot, cover)
+    let png = solor_io::run_blocking(move || transparent_cover(&reader)).await??;
+    Ok(cache_preview(path, name, &png).await)
+}
+
+pub async fn recover_preview(path: PathBuf, directory: &Path) -> Result<Option<String>> {
+    let cover = solor_io::run_blocking(move || reader(&path).map(cover_source)).await??;
+    cached_cover(cover, directory).await
+}
+
+async fn load(path: PathBuf, cache: Option<&Path>) -> Result<(Loaded<Asset>, Option<String>)> {
+    let with_cover = cache.is_some();
+    let (snapshot, cover) = solor_io::run_blocking(move || -> Result<_> {
+        let reader = reader(&path)?;
+        let snapshot =
+            read_snapshot(&reader).with_context(|| format!("Could not open {}", path.display()))?;
+        Ok((
+            snapshot,
+            if with_cover {
+                cover_source(reader)
+            } else {
+                None
+            },
+        ))
     })
-    .await?;
-    let preview = match cover {
-        Ok(png) => cache_preview(path, name, &png).await,
-        Err(error) => {
-            log::warn!("Could not refresh document preview: {error:#}");
-            None
-        }
+    .await??;
+    let preview = match cache {
+        Some(directory) => cached_cover(cover, directory)
+            .await
+            .unwrap_or_else(|error| {
+                log::warn!("Could not refresh document preview: {error:#}");
+                None
+            }),
+        None => None,
     };
     Ok((snapshot, preview))
 }
 
-impl Save {
-    fn write_to(&self, writer: &mut Writer, expected: Option<&[u8]>) -> Result<Option<Vec<u8>>> {
-        Document::<Asset>::write_archive(
-            writer,
-            &self.snapshot.json,
-            expected,
-            &self.snapshot.sources(),
-            |source| Ok(source.reader()),
-            |cover| {
-                crate::canvas::render::preview(cover, &self.snapshot.assets)
-                    .inspect_err(|error| log::warn!("Could not render document preview: {error:#}"))
-                    .ok()
-            },
-        )
-    }
+pub fn write_archive(
+    snapshot: &Loaded<Asset>,
+    writer: &mut Writer,
+    expected: Option<&[u8]>,
+) -> Result<Option<Vec<u8>>> {
+    Document::<Asset>::write_archive(
+        writer,
+        &snapshot.json,
+        expected,
+        &snapshot.sources(),
+        |source| source.reader(),
+        |cover| {
+            crate::canvas::render::preview(cover, &snapshot.assets)
+                .inspect_err(|error| log::warn!("Could not render document preview: {error:#}"))
+                .ok()
+        },
+    )
+}
 
+impl Save {
     pub async fn write(self, directory: &Path) -> Result<Self> {
         if self.expected.as_deref() == Some(&self.snapshot.json) {
             return Ok(self);
         }
         let (mut saved, preview) = solor_io::run_blocking(move || -> Result<_> {
-            let mut writer = if self.expected.is_some() {
-                Writer::open(&self.path)?
-            } else {
-                Writer::create(&self.path)?
+            let write = |writer: &mut Writer| -> Result<_> {
+                Ok(
+                    write_archive(&self.snapshot, writer, self.expected.as_deref())?
+                        .zip(preview_cache_name(writer.committed())),
+                )
             };
-            let preview = self
-                .write_to(&mut writer, self.expected.as_deref())?
-                .zip(preview_cache_name(writer.committed()));
-            if let Err(error) = writer.compact_if_needed(&self.path, 4 * 1024 * 1024) {
-                log::warn!("Document compaction deferred: {error:#}");
-            }
+            let preview = if self.expected.is_some() {
+                let mut writer = Writer::open(&self.path)?;
+                let preview = write(&mut writer)?;
+                if let Err(error) = writer.compact_if_needed(&self.path, 4 * 1024 * 1024) {
+                    log::warn!("Document compaction deferred: {error:#}");
+                }
+                preview
+            } else {
+                rovar_format::create_atomic(&self.path, write)?
+            };
             Ok((self, preview))
         })
         .await??;
@@ -294,7 +377,9 @@ impl Save {
                 !parent.starts_with(root.canonicalize()?),
                 "{outside_workspace}"
             );
-            rovar_format::write_atomic(&destination, |writer| self.write_to(writer, None))?;
+            rovar_format::write_atomic(&destination, |writer| {
+                write_archive(&self.snapshot, writer, None)
+            })?;
             Ok(())
         })
         .await?

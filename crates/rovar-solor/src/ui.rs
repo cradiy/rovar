@@ -2,8 +2,8 @@ mod icons;
 mod menu;
 use crate::app::App;
 pub use icons::Icons;
-pub use menu::{Menu, context_menu, menu_button};
-use rovar_i18n::{Language, t};
+pub use menu::{Menu, bind_menu, context_menu, context_panel, menu_button, styled_menu};
+use rovar_i18n::t;
 use solor::{
     Context, Div, Rgba, Signal, Styled, Svg, component, div, px, rgb, rgba, style::BoxShadow, svg,
     text, text::TextInputState,
@@ -26,6 +26,8 @@ pub struct Palette {
     pub on_accent: Rgba,
     pub hover: Rgba,
     pub grid: Rgba,
+    pub component: Rgba,
+    pub guide: Rgba,
     pub danger: Rgba,
     pub danger_surface: Rgba,
     pub overlay: Rgba,
@@ -49,6 +51,8 @@ impl Palette {
             on_accent: color(0x171321, 0xffffff),
             hover: color(0x30333d, 0xe1e3ec),
             grid: color(0x2b2e36, 0xc3c6d0),
+            component: color(0xf28bd9, 0x9b3287),
+            guide: color(0xff4466, 0xd21f4a),
             danger: color(0xff877b, 0xbb302d),
             danger_surface: color(0x823f49, 0xf6dcdc),
             overlay: rgba(if dark { 0x00000066 } else { 0x15182840 }),
@@ -182,6 +186,95 @@ pub fn popup(c: Palette) -> Div {
         .text_size(px(12.))
 }
 
+pub fn dialog(app: App, open: Signal<bool>, width: f32) -> solor_widgets::Dialog {
+    let c = app.colors;
+    solor_widgets::Dialog::new(open)
+        .width(px(width))
+        .show_close_button(false)
+        .close_on_backdrop(true)
+        .confirm_on_enter(false)
+        .style_with(move |style| {
+            style.backdrop_bg = c.overlay.into();
+            style.surface_bg = c.panel.into();
+            style.surface_radius = px(14.);
+            style.surface_padding = solor::Edges::all(px(20.));
+            style.surface_border_width = px(1.);
+            style.surface_border_color = alpha(c.text, 32);
+            style.surface_gap = px(16.);
+            style.title_size = px(15.);
+            style.title_color = c.text;
+            style.title_weight = 400;
+            style.body_color = c.text;
+            style.body_padding = solor::Edges::all(px(0.));
+            style.focus_ring = Default::default();
+        })
+        .on_close(move |cx| cx.focus(app.focus))
+}
+
+pub fn dialog_actions(
+    app: App,
+    cx: &mut Context<'_>,
+    open: Signal<bool>,
+    label: &'static str,
+    delete: bool,
+    confirm: impl Fn(&mut Context<'_>) -> anyhow::Result<()> + 'static,
+) -> Div {
+    dialog_choices(
+        app,
+        cx,
+        ("cancel", move |cx: &mut Context<'_>| {
+            cx.set(open, false)?;
+            cx.focus(app.focus)
+        }),
+        (label, confirm),
+        delete,
+    )
+}
+
+pub fn dialog_choices(
+    app: App,
+    cx: &mut Context<'_>,
+    (secondary, cancel): (
+        &'static str,
+        impl Fn(&mut Context<'_>) -> anyhow::Result<()> + 'static,
+    ),
+    (label, confirm): (
+        &'static str,
+        impl Fn(&mut Context<'_>) -> anyhow::Result<()> + 'static,
+    ),
+    delete: bool,
+) -> Div {
+    let c = app.colors;
+    let cancel_hover = cx.signal(false);
+    let action = |label| {
+        center()
+            .flex_shrink(0.)
+            .h(px(32.))
+            .px(px(14.))
+            .rounded(px(7.))
+            .cursor_pointer()
+            .text_size(px(12.))
+            .child(text(t(label)).whitespace_nowrap())
+    };
+    row()
+        .flex_shrink(0.)
+        .justify_end()
+        .gap(px(8.))
+        .child(
+            action(secondary)
+                .text_color(c.text)
+                .bg(cancel_hover.map(move |hover| if *hover { c.hover } else { c.input }))
+                .on_hover(move |hover, cx| cx.set(cancel_hover, hover))
+                .on_click(cancel),
+        )
+        .child(
+            action(label)
+                .bg(if delete { c.danger_surface } else { c.accent })
+                .text_color(if delete { c.text } else { c.on_accent })
+                .on_click(confirm),
+        )
+}
+
 pub fn sidebar(app: App, width: f32) -> Div {
     let c = app.colors;
     div()
@@ -295,6 +388,31 @@ pub fn overlay(app: App) -> Div {
         .pb(px(88.))
         .child(
             row()
+                .display(app.state.map(|s| {
+                    show(
+                        s.tab()
+                            .is_some_and(|tab| tab.exported.is_some() || tab.exporting),
+                    )
+                }))
+                .p(px(12.))
+                .bg(c.panel)
+                .border(px(1.))
+                .border_color(c.border)
+                .rounded(px(10.))
+                .child(text(app.state.map(|s| {
+                    solor::SharedString::from(s.tab().map_or_else(String::new, |tab| {
+                        if tab.exporting {
+                            t("export-progress").to_owned()
+                        } else {
+                            tab.exported.map_or_else(String::new, |(_, n)| {
+                                rovar_i18n::count("export-complete", n)
+                            })
+                        }
+                    }))
+                }))),
+        )
+        .child(
+            row()
                 .display(app.error.map(|s| show(!s.is_empty())))
                 .max_w(solor::percent(100.))
                 .gap(px(12.))
@@ -384,148 +502,5 @@ pub fn search_input(
                     .placeholder(hint)
                     .on_change(move |_, cx| change(cx)),
             ),
-        )
-}
-
-pub fn settings(app: App, cx: &mut Context<'_>) -> Div {
-    let c = app.colors;
-    let config = &cx.read(app.state).expect("preferences").library.config;
-    let theme = config["theme"].as_str().unwrap_or("system");
-    let mut sections = div()
-        .items_stretch()
-        .gap(px(34.))
-        .w_full()
-        .max_w(px(720.))
-        .pt(px(68.));
-    let mut sidebar = div()
-        .w(px(238.))
-        .items_stretch()
-        .bg(c.panel)
-        .p(px(18.))
-        .gap(px(12.));
-    let mut language = row().gap(px(8.));
-    let mut appearance = row().gap(px(8.));
-    let choice = |active, label: &'static str| {
-        center()
-            .flex_shrink(0.)
-            .h(px(34.))
-            .px(px(14.))
-            .rounded(px(8.))
-            .cursor_pointer()
-            .text_color(if active { c.accent } else { c.muted })
-            .bg(if active { c.selected } else { c.input })
-            .child(text(label).whitespace_nowrap())
-    };
-    for lang in Language::available() {
-        language = language.child(
-            choice(rovar_i18n::preference() == lang, lang.label()).on_click(move |cx| {
-                rovar_i18n::set_language(lang);
-                app.preference(cx, "language", lang.id())
-            }),
-        );
-    }
-    for (id, key) in [
-        ("system", "theme-system"),
-        ("light", "theme-light"),
-        ("dark", "theme-dark"),
-    ] {
-        appearance = appearance
-            .child(choice(theme == id, t(key)).on_click(move |cx| app.preference(cx, "theme", id)));
-    }
-    let scroll = solor::ScrollHandle::new();
-    for (i, (name, title, label, controls)) in [
-        ("settings", "settings-general", "language", language),
-        (
-            "palette",
-            "settings-appearance",
-            "settings-theme",
-            appearance,
-        ),
-        (
-            "box",
-            "settings-about",
-            "settings-about-description",
-            row().child(text(format!("Rovar {}", env!("CARGO_PKG_VERSION")))),
-        ),
-    ]
-    .into_iter()
-    .enumerate()
-    {
-        let handle = scroll.clone();
-        sidebar = sidebar.child(
-            row()
-                .h(px(38.))
-                .gap(px(10.))
-                .cursor_pointer()
-                .child(icon(name, 16.))
-                .child(text(t(title)))
-                .on_click(move |_| {
-                    handle.scroll_to_offset(solor::layout::Origin {
-                        x: px(0.),
-                        y: px(i as f32 * 180.),
-                    })
-                }),
-        );
-        sections = sections.child(
-            div()
-                .h(px(146.))
-                .flex_shrink(0.)
-                .gap(px(20.))
-                .items_stretch()
-                .child(text(t(title)).text_size(px(20.)).font_weight(600))
-                .child(
-                    row()
-                        .justify_between()
-                        .bg(c.panel)
-                        .p(px(22.))
-                        .rounded(px(14.))
-                        .border(px(1.))
-                        .border_color(c.border)
-                        .child(text(t(label)))
-                        .child(controls),
-                ),
-        );
-    }
-    div()
-        .flex_1()
-        .items_stretch()
-        .bg(c.workspace)
-        .text_size(px(13.))
-        .text_color(c.text)
-        .focusable()
-        .auto_focus()
-        .on_key_down(move |event, cx| {
-            if event.key == solor::keyboard::Key::Escape {
-                app.back(cx)?;
-                cx.prevent_default();
-            }
-            Ok(())
-        })
-        .child(
-            row()
-                .h(px(46.))
-                .gap(px(10.))
-                .px(px(16.))
-                .window_drag_region()
-                .child(button(cx, c, "chevrons-left", 16.).on_click(move |cx| app.back(cx)))
-                .child(text(t("settings")).font_weight(600)),
-        )
-        .child(
-            div()
-                .flex_1()
-                .min_h(px(0.))
-                .flex_row()
-                .items_stretch()
-                .child(sidebar)
-                .child(
-                    div()
-                        .flex_1()
-                        .overflow_y_scroll()
-                        .track_scroll(&scroll)
-                        .flex_col()
-                        .items_center()
-                        .px(px(32.))
-                        .child(sections),
-                ),
         )
 }

@@ -8,9 +8,10 @@ pub(crate) type Definitions = model::Definitions<std::sync::Arc<crate::asset::Fi
 pub(crate) use model::Binding;
 pub(crate) type Definition = model::Definition<Page>;
 
-pub(crate) use model::{bounds, extract, ids, reset_instance, subtree};
+pub(crate) use model::{bounds, reset_instance};
 #[cfg(any(test, not(target_family = "wasm")))]
-pub(crate) use model::{place, synchronize};
+pub(crate) use model::{extract, ids, place, subtree, synchronize};
+#[cfg(any(test, not(target_family = "wasm")))]
 pub(crate) fn parent(page: &Page, id: usize) -> Option<usize> {
     page.parent(id)
 }

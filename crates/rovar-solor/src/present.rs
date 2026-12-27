@@ -1,33 +1,54 @@
+mod transition;
+
 use crate::{
     app::App,
     canvas::{self, render},
     document::{Asset, Canvas},
-    ui::{button, icon, row},
+    ui::{button, center, icon, row},
 };
 use anyhow::Result;
 use rovar_core::{
-    document::{Document, Page},
+    document::Document,
     geometry::{Point, point},
     presentation::{
-        Action, HoverExit, OverlaySettings, Trigger,
+        Action, HoverExit, OverlaySettings, SceneChanges, Transition, Trigger,
         scroll::{HoverRegion, Press, State},
     },
     viewport::{self, Viewport},
 };
 use solor::{
-    Context, Div, SharedString, Styled, div,
+    Context, Div, SharedString, SnapshotTransition, Styled, div,
     layout::{Origin, Size},
     pointer::PointerId,
-    px, text,
+    px, snapshot_transition,
+    style::Cursor,
+    text,
 };
-use std::cell::Cell;
+use std::{cell::Cell, collections::HashMap, rc::Rc};
 
-type Overlay = Option<(usize, OverlaySettings)>;
+#[derive(Clone, Copy, PartialEq)]
+struct Overlay {
+    id: usize,
+    settings: OverlaySettings,
+    transition: Transition,
+}
 
 struct Hover {
     region: HoverRegion,
+    view: Viewport,
     root: usize,
-    saved: Option<(Page<Asset>, Overlay)>,
+    exit: HoverExit,
+    transition: Transition,
+    saved: Option<Snapshot>,
+}
+
+struct Snapshot {
+    changes: Option<SceneChanges<Asset>>,
+    frame: usize,
+    history: Vec<usize>,
+    overlay: Option<Overlay>,
+    offsets: HashMap<usize, Point>,
+    media: crate::media::Saved,
 }
 
 pub struct Player {
@@ -35,12 +56,13 @@ pub struct Player {
     editor: Canvas,
     frame: usize,
     history: Vec<usize>,
-    overlay: Overlay,
+    overlay: Option<Overlay>,
     size: Cell<Size>,
     scroll: State,
     press: Option<(PointerId, Press<Asset>)>,
     hover: Option<Hover>,
     paragraphs: canvas::Cache,
+    playback: crate::media::Playback,
 }
 
 pub fn start(app: App, cx: &mut Context<'_>) -> Result<()> {
@@ -65,7 +87,12 @@ pub fn start(app: App, cx: &mut Context<'_>) -> Result<()> {
     let (_, mut clone) = Canvas::open_document(Document::single(page));
     clone.pages.components = editor.pages.components.clone();
     clone.pages.component_sets = editor.pages.component_sets.clone();
+    let playback = cx.update_in_place(app.state, |s| {
+        s.playback.clear();
+        s.playback.separate()
+    })?;
     let mut player = Player {
+        playback,
         shaper,
         editor: clone,
         frame,
@@ -78,22 +105,40 @@ pub fn start(app: App, cx: &mut Context<'_>) -> Result<()> {
         paragraphs: Default::default(),
     };
     player.refresh();
+    cx.set(app.menu, None)?;
     cx.focus(app.focus)?;
     cx.update_in_place(app.player, |p| *p = Some(player))
 }
-pub fn stop(app: App, cx: &mut Context<'_>) -> Result<()> {
+fn stop(app: App, cx: &mut Context<'_>, motion: &SnapshotTransition) -> Result<()> {
+    motion.cancel(cx)?;
     cx.update_in_place(app.player, |p| *p = None)?;
     cx.focus(app.focus)
 }
 
+pub fn escape(app: App, cx: &mut Context<'_>, motion: &SnapshotTransition) -> Result<()> {
+    if let Some(overlay) = cx.read(app.player)?.as_ref().and_then(|p| p.overlay) {
+        animate(app, cx, motion, overlay.transition, |p| {
+            p.hover = None;
+            p.press = None;
+            p.overlay = None;
+            p.refresh();
+            Ok(())
+        })
+    } else {
+        stop(app, cx, motion)
+    }
+}
+
 impl Player {
     fn root(&self) -> usize {
-        self.overlay.map_or(self.frame, |v| v.0)
+        self.overlay.map_or(self.frame, |v| v.id)
     }
     fn refresh(&mut self) {
         self.scroll.active = true;
         self.scroll
             .refresh(&self.editor, Some([self.frame, self.root()]));
+        self.playback
+            .retain(&self.editor, |id| self.scroll.nodes.contains_key(&id));
     }
     fn viewport(&self, root: usize) -> Viewport {
         let size = self.size.get();
@@ -105,7 +150,7 @@ impl Player {
             .rect;
         let mut view = Viewport::presentation(r, w, h);
         view.pan += point(w - r.width * view.zoom, h - r.height * view.zoom) * 0.5;
-        if let Some((id, settings)) = self.overlay.filter(|(id, _)| *id == root)
+        if let Some(Overlay { id, settings, .. }) = self.overlay.filter(|o| o.id == root)
             && let Some(rect) = self.editor.world_rect(id)
         {
             let (overlay, zoom) = viewport::overlay(
@@ -126,91 +171,185 @@ impl Player {
         self.editor
             .playback_target(&self.scroll, root, self.viewport(root).unproject(screen))
     }
-    fn apply_page(&mut self, mut page: Page<Asset>) -> Result<()> {
-        rovar_core::auto_layout::resolve_page(&mut page, canvas::measure(&self.shaper))?;
-        self.editor.install_page(page, false, |text, _| {
-            let mut editor = rovar_core::text::TextBuffer::default();
-            editor.load_document_text(text);
-            editor
-        });
-        Ok(())
-    }
-    fn perform(&mut self, action: Action<Asset>) -> Result<()> {
+    fn perform(
+        &mut self,
+        source: usize,
+        action: Action<Asset>,
+        transition: Transition,
+    ) -> Result<()> {
+        if let Some(mut changes) = self
+            .editor
+            .prototype_changes(source, action.steps(), || self.editor.capture_page(|t| t))?
+        {
+            rovar_core::auto_layout::resolve_page(
+                &mut changes.page,
+                canvas::measure(&self.shaper),
+            )?;
+            self.editor.apply_live_page(changes.page);
+            self.editor.raised = changes.raised;
+            self.refresh();
+        }
         for step in action.into_steps() {
             match step {
-                Action::Navigate { target } if self.editor.board_by_id(target).is_some() => {
-                    self.history.push(self.frame);
-                    self.frame = target;
+                Action::Navigate { target }
+                    if self
+                        .editor
+                        .board_by_id(target)
+                        .is_some_and(|b| !b.layer.hidden) =>
+                {
+                    if self.frame != target {
+                        self.history.push(self.frame);
+                        self.frame = target;
+                    }
                     self.overlay = None;
-                    self.hover = None;
                 }
                 Action::Back => {
+                    self.overlay = None;
                     if let Some(id) = self.history.pop() {
                         self.frame = id;
-                        self.overlay = None;
-                        self.hover = None;
                     }
                 }
                 Action::CloseOverlay => self.overlay = None,
                 Action::OpenOverlay { target, settings }
-                    if self.editor.board_by_id(target).is_some() =>
+                    if self
+                        .editor
+                        .board_by_id(target)
+                        .is_some_and(|b| !b.layer.hidden) =>
                 {
-                    self.overlay = Some((target, settings))
+                    self.overlay = Some(Overlay {
+                        id: target,
+                        settings,
+                        transition,
+                    })
                 }
                 Action::ScrollTo { target } => self.scroll.scroll_to(&self.editor, target),
-                Action::SetProperty { target, property } => {
-                    let mut page = self.editor.capture_page(|buffer| buffer);
-                    property.apply(&mut page, target)?;
-                    self.apply_page(page)?;
+                Action::Media { target, command } => {
+                    if let Some(asset) = self
+                        .editor
+                        .shapes
+                        .iter()
+                        .find(|s| s.id == target)
+                        .and_then(|s| s.asset.as_ref())
+                    {
+                        self.playback.command(target, asset, command);
+                    }
+                    continue;
                 }
-                _ => {}
+                _ => continue,
             }
             self.refresh();
         }
         Ok(())
     }
 
-    fn move_pointer(&mut self, screen: Point) -> Result<()> {
-        let view = self.viewport(self.root());
-        if let Some((_, press)) = &mut self.press {
-            press.drag(&self.editor, &mut self.scroll, screen, view.zoom);
+    fn enter(&mut self, source: usize, action: Action<Asset>) -> Result<()> {
+        let Some(region) = self.editor.hover_region(&self.scroll, source) else {
             return Ok(());
+        };
+        let changes = action
+            .steps()
+            .iter()
+            .any(|a| matches!(a, Action::SetProperty { .. } | Action::ChangeVariant { .. }))
+            .then(|| SceneChanges {
+                page: self.editor.capture_page(|t| t),
+                raised: self.editor.raised.clone(),
+            });
+        let hover = Hover {
+            region,
+            view: self.viewport(self.root()),
+            root: self.editor.prototype_component(source).unwrap_or(source),
+            exit: self.editor.hierarchy.interactions[&source].hover_exit,
+            transition: self.editor.hierarchy.interactions[&source].hover_transition,
+            saved: Some(Snapshot {
+                changes,
+                frame: self.frame,
+                history: self.history.clone(),
+                overlay: self.overlay,
+                offsets: self.scroll.offsets.clone(),
+                media: self
+                    .playback
+                    .save(action.steps().iter().filter_map(|a| match a {
+                        Action::Media { target, .. } => Some(*target),
+                        _ => None,
+                    })),
+            }),
+        };
+        self.perform(source, action, hover.transition)?;
+        self.hover = Some(hover);
+        Ok(())
+    }
+
+    fn restore(&mut self, saved: Snapshot) {
+        if let Some(changes) = saved.changes {
+            self.editor.apply_live_page(changes.page);
+            self.editor.raised = changes.raised;
         }
+        self.frame = saved.frame;
+        self.history = saved.history;
+        self.overlay = saved.overlay;
+        self.scroll.restore_offsets(saved.offsets);
+        self.playback.restore(saved.media);
+        self.refresh();
+    }
+
+    fn leave(&mut self) -> Result<()> {
+        if let Some(hover) = self.hover.take()
+            && let Some(saved) = hover.saved
+            && hover.exit != HoverExit::Keep
+        {
+            self.restore(saved);
+            if let HoverExit::ChangeVariant { target } = hover.exit {
+                self.perform(
+                    hover.root,
+                    Action::ChangeVariant { target },
+                    hover.transition,
+                )?;
+            }
+        }
+        Ok(())
+    }
+
+    fn click(
+        &mut self,
+        source: usize,
+        action: Action<Asset>,
+        transition: Transition,
+    ) -> Result<()> {
+        let source = self.editor.prototype_component(source).unwrap_or(source);
+        // A click in the destination commits a hovered navigation. Otherwise
+        // discard temporary edits and keep the entry latch until pointer exit.
+        if let Some(saved) = self.hover.as_mut().and_then(|hover| hover.saved.take())
+            && saved.frame == self.frame
+            && saved.overlay == self.overlay
+        {
+            self.restore(saved);
+        }
+        self.perform(source, action, transition)
+    }
+
+    fn move_pointer(&mut self, screen: Point) -> Result<()> {
         if let Some(hover) = &self.hover {
-            if hover
-                .region
-                .contains(self.viewport(hover.root).unproject(screen))
-            {
+            if hover.region.contains(hover.view.unproject(screen)) {
                 return Ok(());
             }
-            if let Some((page, overlay)) = self.hover.take().and_then(|h| h.saved) {
-                self.apply_page(page)?;
-                self.overlay = overlay;
-                self.refresh();
-            }
+            self.leave()?;
         }
         if let Some((source, action)) = self
             .editor
             .playback_action_at(self.hit(screen), Trigger::Hover)
-            && let Some(region) = self.editor.hover_region(&self.scroll, source)
         {
-            let saved = matches!(
-                self.editor.hierarchy.interactions[&source].hover_exit,
-                HoverExit::Restore
-            )
-            .then(|| (self.editor.capture_page(|editor| editor), self.overlay));
-            self.hover = Some(Hover {
-                region,
-                saved,
-                root: self.root(),
-            });
-            self.perform(action)?;
+            self.enter(source, action)?;
         }
         Ok(())
     }
-    fn draw(&self, cx: &mut solor::PaintContext<'_>, images: &crate::media::Images) -> Result<()> {
+    fn draw(&self, cx: &mut solor::PaintContext<'_>, app: App) -> Result<()> {
         self.size.set(cx.size);
         let view = self.viewport(self.frame);
+        let media = crate::media::Surface {
+            images: cx.read(app.images)?,
+            playback: Some(&self.playback),
+            colors: app.colors,
+        };
         render::present(
             cx,
             &self.editor,
@@ -218,9 +357,9 @@ impl Player {
             view,
             &self.scroll,
             &self.paragraphs,
-            images,
+            media,
         )?;
-        if let Some((id, settings)) = self.overlay {
+        if let Some(Overlay { id, settings, .. }) = self.overlay {
             if settings.backdrop
                 && let Some(rect) = self.editor.world_rect(self.frame)
             {
@@ -238,7 +377,7 @@ impl Player {
                 self.viewport(id),
                 &self.scroll,
                 &self.paragraphs,
-                images,
+                media,
             )?;
         }
         Ok(())
@@ -248,26 +387,84 @@ impl Player {
 fn pos(p: Origin) -> Point {
     point(p.x.get(), p.y.get())
 }
-pub fn view(app: App, cx: &mut Context<'_>) -> Div {
+
+fn animate(
+    app: App,
+    cx: &mut Context<'_>,
+    controller: &SnapshotTransition,
+    transition: Transition,
+    change: impl FnOnce(&mut Player) -> Result<()> + 'static,
+) -> Result<()> {
+    let commit = move |cx: &mut Context<'_>| {
+        cx.update_in_place(app.player, |player| {
+            if let Some(p) = player
+                && let Err(error) = change(p)
+            {
+                log::warn!("Could not apply prototype action: {error:#}");
+            }
+        })
+    };
+    if transition == Transition::Instant {
+        controller.cancel(cx)?;
+        return commit(cx);
+    }
+    controller.start(cx, transition::spec(transition), commit)
+}
+
+fn toolbar(app: App, cx: &mut Context<'_>, motion: &SnapshotTransition) -> Div {
     let c = app.colors;
-    let player = app.player;
-    div()
-        .absolute()
-        .inset(px(0.))
-        .top(px(46.))
-        .items_stretch()
-        .bg(c.workspace)
-        .on_pointer_down(|_, _| Ok(()))
+    let back = motion.clone();
+    let restart = motion.clone();
+    let close = motion.clone();
+    let can_back = app
+        .player
+        .derived(cx, |p| p.as_ref().is_some_and(|p| !p.history.is_empty()))
+        .expect("playback history");
+    row()
+        .h(px(52.))
+        .px(px(12.))
+        .flex_shrink(0.)
+        .bg(c.panel)
+        .gap(px(12.))
+        .border_b(px(1.))
+        .border_color(c.border)
         .child(
             row()
-                .h(px(52.))
-                .px(px(18.))
-                .justify_center()
-                .bg(c.panel)
-                .gap(px(10.))
-                .child(icon("play", 16.).text_color(c.accent))
+                .p(px(3.))
+                .gap(px(2.))
+                .rounded(px(9.))
+                .bg(c.input)
                 .child(
-                    text(player.map(|p| {
+                    button(cx, c, "arrow-left", 16.)
+                        .opacity(can_back.map(|v| if *v { 1. } else { 0.35 }))
+                        .disabled(can_back.map(|v| !*v))
+                        .on_click(move |cx| {
+                            animate(app, cx, &back, Transition::Instant, |p| {
+                                p.hover = None;
+                                p.perform(p.frame, Action::Back, Transition::Instant)
+                            })
+                        }),
+                )
+                .child(div().w(px(1.)).h(px(14.)).bg(c.border))
+                .child(button(cx, c, "rotate-ccw", 16.).on_click(move |cx| {
+                    restart.cancel(cx)?;
+                    start(app, cx)
+                })),
+        )
+        .child(
+            center()
+                .flex_1()
+                .min_w(px(0.))
+                .gap(px(8.))
+                .child(
+                    center()
+                        .size(px(24.))
+                        .rounded(px(6.))
+                        .bg(c.selected)
+                        .child(icon("play", 12.).text_color(c.accent)),
+                )
+                .child(
+                    text(app.player.map(|p| {
                         SharedString::from(
                             p.as_ref()
                                 .and_then(|p| p.editor.board_by_id(p.frame))
@@ -275,47 +472,65 @@ pub fn view(app: App, cx: &mut Context<'_>) -> Div {
                                 .unwrap_or_default(),
                         )
                     }))
-                    .font_weight(500),
-                )
-                .child(
-                    button(cx, c, "x", 16.)
-                        .absolute()
-                        .right(px(12.))
-                        .on_click(move |cx| stop(app, cx)),
+                    .font_weight(500)
+                    .truncate(),
                 ),
         )
+        .child(button(cx, c, "x", 16.).on_click(move |cx| stop(app, cx, &close)))
+}
+
+pub fn view(app: App, cx: &mut Context<'_>, motion: SnapshotTransition) -> Div {
+    let c = app.colors;
+    let player = app.player;
+    let cursor = cx.signal(Cursor::Default);
+    let on_down = motion.clone();
+    let on_move = motion.clone();
+    let on_exit = motion.clone();
+    let on_click = motion.clone();
+    let pointer = Rc::new(Cell::new(None));
+    let exit_pointer = pointer.clone();
+    let surface = div().flex_1().min_h(px(0.)).paint(move |cx| {
+        if let Some(p) = cx.read(player)? {
+            p.draw(cx, app)
+        } else {
+            Ok(())
+        }
+    });
+    div()
+        .absolute()
+        .inset(px(0.))
+        .top(px(46.))
+        .items_stretch()
+        .bg(c.workspace)
+        .on_pointer_down(|_, _| Ok(()))
+        .child(toolbar(app, cx, &motion))
         .child(
-            div()
+            snapshot_transition(motion, surface)
                 .flex_1()
                 .min_h(px(0.))
                 .overflow_hidden()
-                .paint(move |cx| {
-                    if let Some(p) = cx.read(player)? {
-                        p.draw(cx, cx.read(app.images)?)
-                    } else {
-                        Ok(())
-                    }
-                })
+                .cursor(cursor)
                 .on_pointer_down(move |event, cx| {
                     if !event.is_primary_action() {
                         return Ok(());
                     }
                     cx.capture_pointer();
+                    let screen = pos(event.content_position());
+                    let Some(p) = cx.read(player)?.as_ref() else {
+                        return Ok(());
+                    };
+                    let view = p.viewport(p.root());
+                    let world = view.unproject(screen);
+                    if let Some(overlay) = p.overlay
+                        && overlay.settings.dismiss_outside
+                        && p.editor
+                            .world_rect(overlay.id)
+                            .is_some_and(|r| !r.contains(world))
+                    {
+                        return escape(app, cx, &on_down);
+                    }
                     cx.update_in_place(player, |p| {
                         let Some(p) = p.as_mut() else { return };
-                        let screen = pos(event.content_position());
-                        let view = p.viewport(p.root());
-                        let world = view.unproject(screen);
-                        if let Some((root, settings)) = p.overlay
-                            && settings.dismiss_outside
-                            && p.editor
-                                .world_rect(root)
-                                .is_some_and(|r| !r.contains(world))
-                        {
-                            p.overlay = None;
-                            p.refresh();
-                            return;
-                        }
                         let hit = p.hit(screen);
                         let bar = p.scroll.bar_at(p.root(), view.zoom, world);
                         let press = Press::new(
@@ -328,26 +543,93 @@ pub fn view(app: App, cx: &mut Context<'_>) -> Div {
                     })
                 })
                 .on_pointer_move(move |event, cx| {
-                    cx.update_in_place(player, |p| match p {
-                        Some(p) => p.move_pointer(pos(event.content_position())),
-                        None => Ok(()),
-                    })?
-                })
-                .on_pointer_up(move |event, cx| {
-                    cx.update_in_place(player, |p| {
-                        if let Some(p) = p
-                            && let Some((_, press)) =
-                                p.press.take_if(|(id, _)| *id == event.pointer_id())
-                        {
-                            let screen = pos(event.content_position());
-                            if let Some((_, action)) = press.click(screen, || {
-                                p.editor.playback_action_at(p.hit(screen), Trigger::Click)
-                            }) {
-                                p.perform(action)?;
+                    let screen = pos(event.content_position());
+                    pointer.set(Some(screen));
+                    let Some(p) = cx.read(player)?.as_ref() else {
+                        return Ok(());
+                    };
+                    if p.press.is_some() {
+                        let zoom = p.viewport(p.root()).zoom;
+                        return cx.update_in_place(player, |p| {
+                            if let Some(p) = p
+                                && let Some((_, press)) = &mut p.press
+                            {
+                                press.drag(&p.editor, &mut p.scroll, screen, zoom);
+                            }
+                        });
+                    }
+                    let mut interactive = false;
+                    let mut entering = None;
+                    if let Some(hit) = p.hit(screen) {
+                        for (_, item) in p.editor.playback_interactions(hit) {
+                            interactive |= item.click.is_some();
+                            if item.hover.is_some() && entering.is_none() {
+                                entering = Some(item.hover_transition);
                             }
                         }
-                        Ok(())
-                    })?
+                    }
+                    let transition = match &p.hover {
+                        Some(h) if h.region.contains(h.view.unproject(screen)) => None,
+                        Some(h) if h.saved.is_some() && h.exit != HoverExit::Keep => {
+                            Some(h.transition)
+                        }
+                        Some(_) => Some(entering.unwrap_or_default()),
+                        None => entering,
+                    };
+                    cx.set(
+                        cursor,
+                        if interactive || entering.is_some() {
+                            Cursor::Pointer
+                        } else {
+                            Cursor::Default
+                        },
+                    )?;
+                    if let Some(transition) = transition {
+                        let latest = pointer.clone();
+                        animate(app, cx, &on_move, transition, move |p| match latest.get() {
+                            Some(pos) => p.move_pointer(pos),
+                            None => p.leave(),
+                        })?;
+                    }
+                    Ok(())
+                })
+                .on_hover(move |over, cx| {
+                    if !over {
+                        exit_pointer.set(None);
+                        if let Some(p) = cx.read(player)?.as_ref()
+                            && p.press.is_none()
+                            && let Some(h) = &p.hover
+                        {
+                            let transition = if h.saved.is_some() && h.exit != HoverExit::Keep {
+                                h.transition
+                            } else {
+                                Transition::Instant
+                            };
+                            animate(app, cx, &on_exit, transition, Player::leave)?;
+                        }
+                    }
+                    Ok(())
+                })
+                .on_pointer_up(move |event, cx| {
+                    let screen = pos(event.content_position());
+                    let clicked = cx.update_in_place(player, |p| {
+                        let p = p.as_mut()?;
+                        let (_, press) = p.press.take_if(|(id, _)| *id == event.pointer_id())?;
+                        let (source, action) = press.click(screen, || {
+                            p.editor.playback_action_at(p.hit(screen), Trigger::Click)
+                        })?;
+                        let tr = p
+                            .editor
+                            .hierarchy
+                            .interactions
+                            .get(&source)?
+                            .click_transition;
+                        Some((source, action, tr))
+                    })?;
+                    if let Some((source, action, tr)) = clicked {
+                        animate(app, cx, &on_click, tr, move |p| p.click(source, action, tr))?;
+                    }
+                    Ok(())
                 })
                 .on_pointer_cancel(move |_, cx| {
                     cx.update_in_place(player, |p| {

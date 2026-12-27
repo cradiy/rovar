@@ -49,8 +49,8 @@ impl ImportKind {
     fn accepts(self, path: &std::path::Path) -> bool {
         let extensions: &[&str] = match self {
             Self::Image => &["png", "jpg", "jpeg", "webp", "gif", "bmp", "tif", "tiff"],
-            Self::Video => &["mp4", "mov", "mkv", "webm", "avi", "m4v"],
-            Self::Audio => &["mp3", "wav", "flac", "ogg", "oga", "m4a", "aac"],
+            Self::Video => rovar_core::asset::VIDEO_EXTENSIONS,
+            Self::Audio => rovar_core::asset::AUDIO_EXTENSIONS,
         };
         path.extension()
             .and_then(|ext| ext.to_str())

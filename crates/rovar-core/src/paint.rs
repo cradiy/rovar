@@ -44,6 +44,28 @@ impl From<Rgba> for u32 {
         u32::from_be_bytes(<[f32; 4]>::from(c).map(|v| (v * 255.) as u8))
     }
 }
+pub fn parse_hex(hex: &str) -> Option<Rgba> {
+    if !hex.bytes().all(|byte| byte.is_ascii_hexdigit()) {
+        return None;
+    }
+    let value = u32::from_str_radix(hex, 16).ok()?;
+    match hex.len() {
+        6 => Some(rgb(value)),
+        8 => Some(rgba(value)),
+        _ => None,
+    }
+}
+
+pub fn hex(color: Rgba) -> String {
+    format!(
+        "#{:02X}{:02X}{:02X}{:02X}",
+        (color.r * 255.).round() as u8,
+        (color.g * 255.).round() as u8,
+        (color.b * 255.).round() as u8,
+        (color.a * 255.).round() as u8
+    )
+}
+
 pub fn rgb(hex: u32) -> Rgba {
     rgba((hex << 8) | 255)
 }

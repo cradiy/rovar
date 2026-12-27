@@ -20,6 +20,7 @@ use solor::{
     px,
 };
 use solor_widgets::MenuItem;
+use std::{cell::Cell, rc::Rc};
 
 #[derive(Clone, Copy)]
 pub enum Edit {
@@ -35,6 +36,7 @@ pub enum Edit {
     Mask,
     Group,
     Ungroup,
+    AutoLayout,
     Front,
     Raise,
     Lower,
@@ -51,8 +53,20 @@ impl Edit {
             return false;
         };
         match self {
-            Self::Undo => e.history.borrow().can_undo(),
-            Self::Redo => e.history.borrow().can_redo(),
+            Self::Undo | Self::Redo => {
+                let redo = matches!(self, Self::Redo);
+                studio.gesture.drag.is_none()
+                    && studio.gesture.pen.as_ref().map_or_else(
+                        || {
+                            if redo {
+                                e.history.borrow().can_redo()
+                            } else {
+                                e.history.borrow().can_undo()
+                            }
+                        },
+                        |p| p.can_replay(redo),
+                    )
+            }
             Self::Paste | Self::PasteInPlace => studio.clipboard.is_some(),
             Self::Rename => e.selection_ids().len() == 1,
             Self::Boolean(_) => e.can_boolean(),
@@ -61,11 +75,12 @@ impl Edit {
                 e.common_parent(&e.selection_ids()).is_some()
             }
             Self::Group => e.can_group(),
+            Self::AutoLayout => e.can_auto_layout(),
             Self::Ungroup => e
                 .selection_ids()
                 .iter()
                 .any(|id| e.hierarchy.groups.contains_key(id)),
-            Self::Align(action) => inspector::arrangement(e).supports(action),
+            Self::Align(action) => e.layout_selection().supports(action),
             Self::FlipHorizontal | Self::FlipVertical => e.can_flip(),
             _ => !e.selection_ids().is_empty(),
         }
@@ -82,7 +97,7 @@ impl Edit {
                 clipboard::paste(app, cx, matches!(self, Self::PasteInPlace))
             }
             Self::Duplicate => app.edit(cx, clipboard::duplicate),
-            Self::Rename => cx.focus(app.rename),
+            Self::Rename => app.layers.rename(app, cx),
             Self::Boolean(op) => app.edit(cx, |e| {
                 if e.boolean_target().is_some() {
                     e.set_boolean_operation(op, |op| t(op.key()));
@@ -108,6 +123,12 @@ impl Edit {
             }),
             Self::Ungroup => app.edit(cx, |e| {
                 e.ungroup_selection();
+                e.reveal_selected_layer();
+            }),
+            Self::AutoLayout => app.edit(cx, |e| {
+                e.seal_text_edits();
+                let name = message("group-name", &[("id", e.next_id.to_string())]);
+                e.toggle_auto_layout(name, e.current_checkpoint());
                 e.reveal_selected_layer();
             }),
             Self::Front | Self::Raise | Self::Lower | Self::Back => app.edit(cx, |e| {
@@ -225,7 +246,7 @@ pub enum MenuTarget {
     Layers(Signal<Option<usize>>),
 }
 
-fn items(app: App, count: usize, source: MenuTarget) -> Vec<MenuItem> {
+fn items(app: App, count: usize, source: MenuTarget, vector: bool) -> Vec<MenuItem> {
     use Edit::*;
     let item = |id, icon: &'static str, command: Edit| {
         MenuItem::action(t(id), move |cx| command.run(app, cx))
@@ -263,7 +284,11 @@ fn items(app: App, count: usize, source: MenuTarget) -> Vec<MenuItem> {
     let no_selection = |s: &Studio| !Copy.enabled(s);
     let mut items = Vec::new();
     if matches!(source, MenuTarget::Canvas) {
+        items.push(app.picker.command());
         items.push(super::create::menu(app));
+        if vector {
+            items.push(super::vector::menu(app));
+        }
         items.push(MenuItem::separator());
     }
     items.extend([
@@ -277,9 +302,23 @@ fn items(app: App, count: usize, source: MenuTarget) -> Vec<MenuItem> {
             .shortcut(Key::V.with(Secondary).with(Shift)),
         item("duplicate", "copy-plus", Duplicate).shortcut(Key::D.with(Secondary)),
         item("rename", "pencil", Rename).shortcut(Key::F2),
+        crate::assets::menu(app),
         MenuItem::separator(),
         item("group", "group", Group).shortcut(Key::G.with(Secondary)),
         item("ungroup", "ungroup", Ungroup).shortcut(Key::G.with(Secondary).with(Shift)),
+        MenuItem::action(
+            app.state.map(|s| {
+                SharedString::from(t(if s.editor().is_some_and(|e| e.has_auto_layout()) {
+                    "layout-disable"
+                } else {
+                    "layout-enable"
+                }))
+            }),
+            move |cx| AutoLayout.run(app, cx),
+        )
+        .icon("columns-3")
+        .shortcut(Key::A.with(Shift))
+        .disabled(app.state.map(|s| !AutoLayout.enabled(s))),
         MenuItem::submenu(t("boolean-operations"), operations)
             .icon("combine")
             .disabled(app.composition.map(|state| !state.boolean)),
@@ -307,6 +346,7 @@ fn items(app: App, count: usize, source: MenuTarget) -> Vec<MenuItem> {
         MenuItem::submenu(t("flip"), flips)
             .icon("flip-horizontal-2")
             .disabled(app.state.map(|s| !FlipHorizontal.enabled(s))),
+        crate::export::menu(app),
     ]);
     if count > 1 {
         items.push(layers::destinations(app, count));
@@ -327,27 +367,50 @@ pub fn menu<E: IntoElement + 'static>(
     target: impl Fn() -> E + 'static,
     source: MenuTarget,
 ) -> impl IntoElement + Styled {
-    element(MenuViewport).child_match(app.page_count, move |&count| {
-        Some(
-            ui::context_menu(app, target(), items(app, count, source))
-                .max_height(px(756.))
-                .on_open_change(move |open, cx| {
-                    if open {
-                        if let MenuTarget::Layers(hovered) = source {
-                            cx.focus(app.focus)?;
-                            let row = *cx.read(hovered)?;
-                            cx.update_in_place(app.state, |s| {
-                                let id = s.editor().and_then(|e| {
-                                    e.layer_rows(&e.scene_index()).get(row?).map(|row| row.id)
-                                });
-                                context_target(s, id);
-                            })?;
-                        }
-                        clipboard::refresh(app, cx)?;
+    let model = app.state.map(move |s| {
+        s.editor().map_or((0, false), |e| {
+            (
+                e.pages.entries.len(),
+                matches!(source, MenuTarget::Canvas) && e.vector_edit.is_some(),
+            )
+        })
+    });
+    element(MenuViewport).child_match(model, move |&(count, vector)| {
+        let opening = Rc::new(Cell::new(false));
+        let root = opening.clone();
+        let menu = ui::styled_menu(app, target(), items(app, count, source, vector))
+            .max_height(px(500.))
+            .on_open_change(move |open, cx| {
+                opening.set(open);
+                if open {
+                    if let MenuTarget::Layers(hovered) = source {
+                        cx.focus(app.focus)?;
+                        let row = *cx.read(hovered)?;
+                        cx.update_in_place(app.state, |s| {
+                            let id = s.editor().and_then(|e| {
+                                e.layer_rows(&e.scene_index()).get(row?).map(|row| row.id)
+                            });
+                            context_target(s, id);
+                        })?;
                     }
-                    Ok(())
-                })
-                .disabled(app.state.map(|s| !s.gesture.idle())),
-        )
+                    clipboard::refresh(app, cx)?;
+                } else if matches!(source, MenuTarget::Canvas) {
+                    app.picker.finish(cx)?;
+                }
+                Ok(())
+            })
+            .disabled(app.state.map(|s| !s.gesture.idle()));
+        Some(solor::component(move |cx| match source {
+            MenuTarget::Layers(_) => ui::bind_menu(menu, cx.signal(false)),
+            // Solor runs the decorator for submenus too. Only the root owns the layer list.
+            MenuTarget::Canvas => menu.open(app.picker.context).decorate(move |panel, _| {
+                let panel = if root.replace(false) {
+                    app.picker.attach(app, panel)
+                } else {
+                    panel
+                };
+                ui::context_panel(panel, app.picker.context)
+            }),
+        }))
     })
 }

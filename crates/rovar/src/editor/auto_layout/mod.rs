@@ -2,7 +2,7 @@ use super::*;
 use crate::ui::theme::Color;
 use crate::{
     i18n::t,
-    scene::auto_layout::{Align, Axis, Container, Mode, Sizing},
+    scene::auto_layout::{Align, Axis, Container, Mode},
 };
 use gpui::AnyElement;
 use uic::components::{
@@ -226,136 +226,24 @@ impl Workspace {
         if !self.can_auto_layout() {
             return;
         }
+        let previous = (self.selected, self.selected_shape);
         let before = self.page_edit(std::slice::from_ref(&self.pages.active), cx);
-        if self.can_group() {
-            let _pause = self.history.borrow().pause_recording();
-            self.group_selection(cx);
-        }
-        let Some(id) = self.layout_target() else {
-            return;
-        };
-        if !self.layer_editable(id) {
-            return;
-        }
-        let group = self.model.hierarchy.groups.get(&id);
-        if group.is_none() && !self.model.boards.iter().any(|b| b.id == id) {
-            return;
-        }
-        if self.model.hierarchy.layouts.remove(&id).is_none() {
-            let mut rect = self.world_rect(id).unwrap();
-            let origin = self.parent_origin(group.and_then(|g| g.board));
-            rect.x -= origin.x;
-            rect.y -= origin.y;
-            rect.width = rect.width.max(1.);
-            rect.height = rect.height.max(1.);
-            self.model
-                .hierarchy
-                .layouts
-                .insert(id, Container::new(rect));
-            if group.is_some() {
-                let width = if self.sizing_enabled(id, 0, Mode::Hug) {
-                    Mode::Hug
-                } else {
-                    Mode::Fixed
-                };
-                let height = if self.sizing_enabled(id, 1, Mode::Hug) {
-                    Mode::Hug
-                } else {
-                    Mode::Fixed
-                };
-                self.model.hierarchy.sizing.insert(
-                    id,
-                    Sizing {
-                        width,
-                        height,
-                        ..self
-                            .model
-                            .hierarchy
-                            .sizing
-                            .get(&id)
-                            .copied()
-                            .unwrap_or_default()
-                    },
-                );
-            }
-        } else {
-            if group.is_some()
-                && let Some(interaction) = self.model.hierarchy.interactions.get_mut(&id)
-            {
-                interaction.scroll = crate::scene::presentation::ScrollAxis::None;
-                if interaction.is_empty() {
-                    self.model.hierarchy.interactions.remove(&id);
-                }
-            }
-            if let Some(sizing) = self.hierarchy.sizing.get_mut(&id) {
-                sizing.width = Mode::Fixed;
-                sizing.height = Mode::Fixed;
-                if *sizing == Sizing::default() {
-                    self.hierarchy.sizing.remove(&id);
-                }
-            }
-        }
-        for child in self.ordered_children(Some(id)) {
-            self.refresh_constraints(child);
-        }
-        self.record_page_edit(before);
+        let name = crate::i18n::message("group-name", &[("id", self.next_id.to_string())]);
+        self.model.toggle_auto_layout(name, before);
+        self.sync_selection(previous, cx);
+        self.layout_changed(cx);
+    }
+
+    fn layout_changed(&mut self, cx: &mut Context<Self>) {
         self.auto_layout.revision = None;
         self.reflow_layout(cx);
         self.refresh_layout_inputs(cx);
         cx.notify();
     }
-    pub(super) fn can_auto_layout(&self) -> bool {
-        let ids = self.selection_ids();
-        !ids.is_empty()
-            && (ids.len() > 1
-                || !ids.iter().any(|id| {
-                    crate::scene::boolean::is_boolean(&self.hierarchy, *id)
-                        || crate::scene::mask::source(&self.hierarchy, *id).is_some()
-                }))
-            && self.common_parent(&ids).is_some()
-            && ids.iter().all(|id| self.layer_editable(*id))
-            && (self.can_group()
-                || self.layout_target().is_some_and(|id| {
-                    self.hierarchy.groups.contains_key(&id)
-                        || self.boards.iter().any(|b| b.id == id)
-                }))
-    }
-    pub(super) fn has_auto_layout(&self) -> bool {
-        self.layout_target()
-            .is_some_and(|id| self.hierarchy.layouts.contains_key(&id))
-    }
+
     fn edit_layout(&mut self, edit: impl FnOnce(&mut Container), cx: &mut Context<Self>) {
-        let Some(id) = self.layout_target().filter(|id| self.layer_editable(*id)) else {
-            return;
-        };
-        let before = self.snapshot_hierarchy();
-        if let Some(layout) = self.model.hierarchy.layouts.get_mut(&id) {
-            let previous = layout.clone();
-            edit(layout);
-            if *layout != previous {
-                if layout.axis == Axis::Grid && layout.column_width.is_none() {
-                    let sizing = self.model.hierarchy.sizing.entry(id).or_default();
-                    if sizing.width == Mode::Hug {
-                        sizing.width = Mode::Fixed;
-                    }
-                } else if layout.wrap && layout.axis != Axis::Grid {
-                    let sizing = self.model.hierarchy.sizing.entry(id).or_default();
-                    let main = if layout.axis == Axis::Horizontal {
-                        &mut sizing.width
-                    } else {
-                        &mut sizing.height
-                    };
-                    if *main == Mode::Hug {
-                        *main = Mode::Fixed;
-                    }
-                }
-                self.history.borrow_mut().record(vec![before], None);
-            }
-        }
-        self.auto_layout.revision = None;
-        self.reflow_layout(cx);
-        self.refresh_layout_inputs(cx);
-        cx.notify();
+        self.model.edit_layout(edit);
+        self.layout_changed(cx);
     }
     fn apply_layout_number(&mut self, index: usize, cx: &mut Context<Self>) {
         if self.auto_layout.target != self.layout_input_target() {
@@ -381,122 +269,15 @@ impl Workspace {
         self.refresh_layout_inputs(cx);
     }
     fn choose_sizing(&mut self, id: usize, axis: usize, mode: Mode, cx: &mut Context<Self>) {
-        if !self.layer_editable(id) || !self.sizing_enabled(id, axis, mode) {
-            return;
-        }
-        let sizing = self.hierarchy.sizing.get(&id).copied().unwrap_or_default();
-        if (if axis == 0 {
-            sizing.width
-        } else {
-            sizing.height
-        }) == mode
-        {
-            return;
-        }
-        let before = self.snapshot_hierarchy();
-        let sizing = self.hierarchy.sizing.entry(id).or_default();
-        if axis == 0 {
-            sizing.width = mode
-        } else {
-            sizing.height = mode
-        }
-        self.history.borrow_mut().record(vec![before], None);
-        self.auto_layout.revision = None;
-        self.reflow_layout(cx);
-        self.refresh_layout_inputs(cx);
-        cx.notify();
+        self.model.choose_sizing(id, axis, mode);
+        self.layout_changed(cx);
     }
+
     fn toggle_layout_absolute(&mut self, id: usize, cx: &mut Context<Self>) {
-        if !self.layer_editable(id) {
-            return;
-        }
-        let before = self.snapshot_hierarchy();
-        let fixed_grid_columns = self
-            .layer_parent(id)
-            .and_then(|p| self.hierarchy.layouts.get(&p))
-            .is_some_and(|l| l.axis == Axis::Grid && l.column_width.is_some());
-        let parent = self
-            .layer_parent(id)
-            .and_then(|parent| self.hierarchy.sizing.get(&parent))
-            .copied()
-            .unwrap_or_default();
-        let sizing = self.hierarchy.sizing.entry(id).or_default();
-        sizing.absolute = !sizing.absolute;
-        sizing.constraints = None;
-        if !sizing.absolute {
-            if sizing.width == Mode::Fill && parent.width == Mode::Hug && !fixed_grid_columns {
-                sizing.width = Mode::Fixed;
-            }
-            if sizing.height == Mode::Fill && parent.height == Mode::Hug {
-                sizing.height = Mode::Fixed;
-            }
-        }
-        self.history.borrow_mut().record(vec![before], None);
-        cx.notify();
+        self.model.toggle_layout_absolute(id);
+        self.layout_changed(cx);
     }
-    fn sizing_enabled(&self, id: usize, axis: usize, mode: Mode) -> bool {
-        if mode != Mode::Fixed
-            && self
-                .hierarchy
-                .sizing
-                .get(&id)
-                .and_then(|s| s.constraints)
-                .is_some_and(|c| {
-                    matches!(
-                        if axis == 0 { c.horizontal } else { c.vertical },
-                        crate::scene::auto_layout::Constraint::Stretch
-                            | crate::scene::auto_layout::Constraint::Scale
-                    )
-                })
-        {
-            return false;
-        }
-        let size_mode = |id| {
-            let sizing = self.hierarchy.sizing.get(&id).copied().unwrap_or_default();
-            if axis == 0 {
-                sizing.width
-            } else {
-                sizing.height
-            }
-        };
-        match mode {
-            Mode::Fixed => true,
-            Mode::Hug => {
-                if axis == 0
-                    && let Some(layout) = self
-                        .hierarchy
-                        .layouts
-                        .get(&id)
-                        .filter(|l| l.axis == Axis::Grid)
-                {
-                    return layout.column_width.is_some();
-                }
-                if self.hierarchy.layouts.get(&id).is_some_and(|l| {
-                    if l.axis == Axis::Grid {
-                        axis == 0 && l.column_width.is_none()
-                    } else {
-                        l.wrap && (l.axis == Axis::Horizontal) == (axis == 0)
-                    }
-                }) {
-                    return false;
-                }
-                (self.hierarchy.layouts.contains_key(&id) || self.texts.iter().any(|t| t.id == id))
-                    && !self.ordered_children(Some(id)).iter().any(|child| {
-                        self.is_layout_flow_item(*child) && size_mode(*child) == Mode::Fill
-                    })
-            }
-            Mode::Fill => {
-                self.is_layout_flow_item(id)
-                    && self.layer_parent(id).is_some_and(|p| {
-                        size_mode(p) != Mode::Hug
-                            || (axis == 0
-                                && self.hierarchy.layouts.get(&p).is_some_and(|l| {
-                                    l.axis == Axis::Grid && l.column_width.is_some()
-                                }))
-                    })
-            }
-        }
-    }
+
     fn sizing_menu(&mut self, id: usize, axis: usize, window: &mut Window, cx: &mut Context<Self>) {
         let mut menu = super::context_menu::menu(170., "sizing-menu");
         let hug = self.sizing_enabled(id, axis, Mode::Hug);

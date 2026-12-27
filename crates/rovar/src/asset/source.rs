@@ -24,30 +24,16 @@ pub(crate) enum Source {
 }
 impl rovar_core::asset::CacheSource for Source {
     fn cache(path: &Path) -> Result<(Arc<Source>, String)> {
-        use sha2::{Digest, Sha256};
-        use std::io::{Read, Write};
         #[cfg(not(target_family = "wasm"))]
-        let mut input = solor_io::open_regular_file(path)?.0;
+        let input = solor_io::open_regular_file(path)?.0;
         #[cfg(target_family = "wasm")]
-        let mut input = rovar_storage::fs::File::open(path)?;
+        let input = rovar_storage::fs::File::open(path)?;
         let extension = path.extension().and_then(|s| s.to_str()).unwrap_or("bin");
         let mut file = rovar_storage::tempfile::Builder::new()
             .suffix(&format!(".{extension}"))
             .tempfile()?;
-        let mut digest = Sha256::new();
-        let mut bytes = vec![0; 1024 * 1024];
-        loop {
-            let count = input.read(&mut bytes)?;
-            if count == 0 {
-                break;
-            }
-            file.write_all(&bytes[..count])?;
-            digest.update(&bytes[..count]);
-        }
-        Ok((
-            Source::file(file.into_temp_path()),
-            hex::encode(digest.finalize()),
-        ))
+        let hash = rovar_core::asset::copy_and_hash(input, &mut file)?;
+        Ok((Source::file(file.into_temp_path()), hash))
     }
 }
 

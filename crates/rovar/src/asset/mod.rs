@@ -91,7 +91,11 @@ async fn decode_video(source: &Source) -> Result<(u32, u32, AssetContent)> {
 }
 
 impl Decode<Source> for AssetContent {
-    fn decode(path: &Path, source: &Source) -> Result<(u32, u32, AssetContent)> {
+    fn decode(
+        path: &Path,
+        source: &Source,
+        _stored_size: Option<[u32; 2]>,
+    ) -> Result<(u32, u32, AssetContent)> {
         let kind = kind(path);
         if kind == ShapeKind::Audio {
             source.verify()?;

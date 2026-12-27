@@ -196,30 +196,11 @@ impl Workspace {
             return;
         };
         if let Dialog::DocumentRename(id) | Dialog::DocumentDelete(id) = &dialog {
-            let pages = self
-                .pages
-                .entries
-                .iter()
-                .map(|p| p.page.id.clone())
-                .collect::<Vec<_>>();
-            let before = self.page_edit(&pages, cx);
             if matches!(dialog, Dialog::DocumentDelete(_)) {
-                self.pages.components.remove(id);
-                self.pages.component_sets.retain(|_, set| {
-                    set.variants.remove(id);
-                    !set.variants.is_empty()
-                });
-                self.hierarchy.components.retain(|_, b| &b.component != id);
-                for page in &mut self.pages.entries {
-                    page.page
-                        .hierarchy
-                        .components
-                        .retain(|_, b| &b.component != id);
-                }
-            } else if let Some(definition) = self.pages.components.get_mut(id) {
-                definition.name = name;
+                self.model.delete_component(id, self.snapshot_page(cx));
+            } else {
+                self.model.rename_component(id, &name);
             }
-            self.record_page_edit(before);
             self.components.revision = None;
             self.focus.focus(window, cx);
             cx.notify();
@@ -274,19 +255,14 @@ impl Workspace {
         let Some(definition) = self.pages.components.get(id) else {
             return;
         };
-        let page = definition.page.clone();
         let name = definition.name.clone();
-        let Some(rect) = crate::scene::components::bounds(&page, definition.root) else {
-            return;
-        };
-        let sources = page.sources();
-        let json = serde_json::to_vec(&crate::document::Document::single(page)).unwrap();
-        self.assets.dialog = Some(Dialog::Save(SavedComponent {
-            json,
-            sources,
-            size: [rect.width, rect.height],
-        }));
-        self.focus_asset_name(name, window, cx);
+        match definition.library_selection().and_then(SavedComponent::new) {
+            Ok(snapshot) => {
+                self.assets.dialog = Some(Dialog::Save(snapshot));
+                self.focus_asset_name(name, window, cx);
+            }
+            Err(error) => self.assets.error = Some(error.to_string()),
+        }
         cx.notify();
     }
 
@@ -313,13 +289,7 @@ impl Workspace {
             ))
         });
         let offset = point(center.x - entry.size[0] / 2., center.y - entry.size[1] / 2.);
-        if let Some(id) = self
-            .pages
-            .components
-            .iter()
-            .find(|(_, c)| c.source.as_deref() == Some(entry.id.as_str()))
-            .map(|(id, _)| id.clone())
-        {
+        if let Some(id) = self.pages.library_component(&entry.id).map(str::to_owned) {
             self.insert_document_component(&id, false, Some(offset), window, cx);
             return;
         }

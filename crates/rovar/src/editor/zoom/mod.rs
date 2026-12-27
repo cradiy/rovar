@@ -333,14 +333,7 @@ impl Workspace {
         if self.gesture.is_some() {
             return;
         }
-        let selected = self.selection_ids();
-        let rect = self
-            .canvas_layer_order()
-            .into_iter()
-            .filter(|id| !selection || selected.contains(id))
-            .filter_map(|id| self.world_bounds(id))
-            .reduce(rovar_core::geometry::union);
-        let Some(rect) = rect else {
+        let Some(rect) = self.content_bounds(selection) else {
             return;
         };
         self.frame_canvas_rect(rect, true, cx);

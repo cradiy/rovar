@@ -101,9 +101,15 @@ pub(super) fn insert(
             .editable
             .as_ref()
             .map_err(|reason| Error::new("SVG_NOT_EDITABLE", reason.clone()))?;
-        let root = crate::editor::svg::add_group(page, &name, 1., board, group);
-        crate::editor::svg::insert_nodes(page, nodes, board, root, rect, svg.size);
-        root
+        rovar_core::svg::Import {
+            board,
+            parent: group,
+            name: &name,
+            rect,
+            size: svg.size,
+            nodes,
+        }
+        .insert(page, crate::editor::svg::path_name)
     } else {
         let id = page.next_id;
         page.next_id = id

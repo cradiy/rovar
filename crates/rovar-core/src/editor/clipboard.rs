@@ -83,7 +83,7 @@ pub struct Duplicate {
 }
 
 impl<A: Clone> LayerFragment<A> {
-    pub fn component(mut page: Page<A>, name: String) -> Self {
+    pub(super) fn component(mut page: Page<A>, name: String) -> Self {
         let roots = page
             .boards
             .iter()
@@ -163,6 +163,10 @@ impl<A: Clone> LayerFragment<A> {
     }
 
     fn import_colors(&mut self, colors: &mut Palette, same_document: bool) {
+        // Templates are already bound to the current document's palette.
+        if self.source_page.is_none() {
+            return;
+        }
         let mut used = BTreeSet::new();
         self.visit_colors(|reference, _, _, _| {
             if let Some(id) = reference {

@@ -1,15 +1,14 @@
 use super::{App, Documents, Request, Studio};
 use crate::{
     storage,
-    ui::{self, alpha, center, icon, row},
+    ui::{self, dialog, icon, row},
 };
 use anyhow::{Result, ensure};
 use rovar_i18n::t;
 use solor::{
-    AsyncContext, Context, Div, Edges, Signal, Styled, component, div, px, text,
-    text::TextInputState,
+    AsyncContext, Context, Div, Signal, Styled, component, div, px, text, text::TextInputState,
 };
-use solor_widgets::{ContextMenu, Dialog, MenuItem};
+use solor_widgets::{Dialog, MenuItem};
 use std::path::{Path, PathBuf};
 
 impl Studio {
@@ -243,74 +242,21 @@ impl Prompts {
     }
 }
 
-fn dialog(app: App, open: Signal<bool>, width: f32) -> Dialog {
-    let c = app.colors;
-    Dialog::new(open)
-        .width(px(width))
-        .show_close_button(false)
-        .close_on_backdrop(true)
-        .confirm_on_enter(false)
-        .style_with(move |style| {
-            style.backdrop_bg = c.overlay.into();
-            style.surface_bg = c.panel.into();
-            style.surface_radius = px(14.);
-            style.surface_padding = Edges::all(px(20.));
-            style.surface_border_width = px(1.);
-            style.surface_border_color = alpha(c.text, 32);
-            style.surface_gap = px(16.);
-            style.title_size = px(15.);
-            style.title_color = c.text;
-            style.title_weight = 400;
-            style.body_color = c.text;
-            style.body_padding = Edges::all(px(0.));
-            style.focus_ring = Default::default();
-        })
-        .on_close(move |cx| cx.focus(app.focus))
-}
-
 fn actions(app: App, open: Signal<bool>, delete: bool, cx: &mut Context<'_>) -> Div {
-    let c = app.colors;
-    let cancel_hover = cx.signal(false);
-    let action = |label| {
-        center()
-            .h(px(32.))
-            .px(px(14.))
-            .rounded(px(7.))
-            .cursor_pointer()
-            .text_size(px(12.))
-            .child(text(t(label)))
+    let label = if !delete {
+        "rename"
+    } else if matches!(cx.read(app.records.target), Ok(Target::Page(_))) {
+        "page-delete"
+    } else {
+        "delete-document"
     };
-    row()
-        .justify_end()
-        .gap(px(8.))
-        .child(
-            action("cancel")
-                .text_color(c.text)
-                .bg(cancel_hover.map(move |hover| if *hover { c.hover } else { c.input }))
-                .on_hover(move |hover, cx| cx.set(cancel_hover, hover))
-                .on_click(move |cx| {
-                    cx.set(open, false)?;
-                    cx.focus(app.focus)
-                }),
-        )
-        .child(
-            action(if !delete {
-                "rename"
-            } else if matches!(cx.read(app.records.target), Ok(Target::Page(_))) {
-                "page-delete"
-            } else {
-                "delete-document"
-            })
-            .bg(if delete { c.danger_surface } else { c.accent })
-            .text_color(if delete { c.text } else { c.on_accent })
-            .on_click(move |cx| {
-                if delete {
-                    app.records.confirm_delete(app, cx)
-                } else {
-                    app.records.finish_rename(app, cx)
-                }
-            }),
-        )
+    ui::dialog_actions(app, cx, open, label, delete, move |cx| {
+        if delete {
+            app.records.confirm_delete(app, cx)
+        } else {
+            app.records.finish_rename(app, cx)
+        }
+    })
 }
 
 #[derive(Clone, Copy)]
@@ -320,7 +266,7 @@ pub enum Source {
     All,
 }
 
-pub fn menu(app: App, target: Div, path: PathBuf, source: Source) -> ContextMenu {
+pub fn menu(app: App, target: Div, path: PathBuf, source: Source) -> impl solor::IntoElement {
     let rename_path = path.clone();
     let mut items = vec![
         MenuItem::action(t("rename"), move |cx| {

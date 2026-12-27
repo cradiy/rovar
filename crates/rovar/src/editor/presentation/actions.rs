@@ -11,56 +11,18 @@ impl Workspace {
         if self.presentation.playback.is_none() {
             return;
         }
-        let mut page = self.snapshot_page_state(cx);
-        let mut changed = false;
-        let mut raised = self.raised.clone();
-        let result = (|| -> anyhow::Result<()> {
-            for action in &actions {
-                match action {
-                    Action::SetProperty { target, property } => {
-                        property.apply(&mut page, *target)?;
-                        changed = true;
-                        if matches!(
-                            property,
-                            crate::scene::presentation::property::Property::Visible(_)
-                        ) && let Some(group) = page
-                            .hierarchy
-                            .groups
-                            .get(target)
-                            .filter(|g| g.boolean.is_none())
-                        {
-                            raised.retain(|id| id != target);
-                            if !group.layer.hidden {
-                                raised.push(*target);
-                            }
-                        }
-                    }
-                    Action::ChangeVariant { target } => {
-                        let root = self
-                            .prototype_component(source)
-                            .ok_or_else(|| anyhow::anyhow!("Missing prototype component"))?;
-                        crate::scene::components::variants::switch(
-                            &mut page,
-                            root,
-                            &target.to_string(),
-                            &self.pages.components,
-                            &self.pages.component_sets,
-                        )?;
-                        changed = true;
-                    }
-                    _ => (),
+        let changes =
+            match self.prototype_changes(source, &actions, || self.snapshot_page_state(cx)) {
+                Ok(changes) => changes,
+                Err(error) => {
+                    log::warn!("Could not apply prototype actions: {error:#}");
+                    return;
                 }
-            }
-            Ok(())
-        })();
-        if let Err(error) = result {
-            log::warn!("Could not apply prototype actions: {error:#}");
-            return;
-        }
-        if changed {
+            };
+        if let Some(changes) = changes {
             self.freeze_playback_visual(window, cx);
-            self.apply_component_page(page, window, cx);
-            self.raised = raised;
+            self.apply_component_page(changes.page, window, cx);
+            self.raised = changes.raised;
             self.presentation.playback.as_mut().unwrap().visual = transition::Visual::default();
             self.set_selection(BTreeSet::new(), cx);
         }
@@ -90,12 +52,8 @@ impl Workspace {
         trigger: Trigger,
     ) -> Option<&Action> {
         let interaction = self.hierarchy.interactions.get(&id)?;
-        let action = match trigger {
-            Trigger::Click => &interaction.click,
-            Trigger::Hover => &interaction.hover,
-        };
-        action
-            .as_ref()?
+        interaction
+            .action(trigger)?
             .steps()
             .get(self.prototype_action_index(id, trigger))
     }
@@ -147,13 +105,7 @@ impl Workspace {
             return;
         }
         self.suspend(window, cx);
-        let before = self.snapshot_hierarchy();
-        let interaction = self.hierarchy.interactions.entry(id).or_default();
-        interaction.set(trigger, Action::from_steps(actions));
-        if interaction.is_empty() {
-            self.hierarchy.interactions.remove(&id);
-        }
-        self.history.borrow_mut().record(vec![before], None);
+        self.edit_interaction(id, |item| item.set(trigger, Action::from_steps(actions)));
         cx.notify();
     }
 
@@ -343,11 +295,9 @@ impl Workspace {
             Action::Navigate { target } | Action::ScrollTo { target } => {
                 self.layer_name(*target, cx)
             }
-            Action::Media { target, command } => format!(
-                "{} · {}",
-                self.layer_name(*target, cx),
-                t(media::label(*command))
-            ),
+            Action::Media { target, command } => {
+                format!("{} · {}", self.layer_name(*target, cx), t(command.label()))
+            }
             Action::ChangeVariant { target } => self
                 .pages
                 .component_sets

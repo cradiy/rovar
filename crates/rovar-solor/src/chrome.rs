@@ -1,11 +1,115 @@
 use crate::{
     app::{App, records},
     home,
-    ui::{Menu, alpha, button, center, icon, menu_button, row},
+    ui::{Menu, Palette, alpha, button, center, icon, menu_button, row},
 };
-use solor::{Context, Div, Instant, ScrollHandle, Styled, div, px, rgba, svg, text};
-use solor_widgets::{TabStrip, TabStripHandle};
+use solor::{
+    Context, Div, Instant, ScrollHandle, Styled, div,
+    layout::{Origin, Size},
+    px, rgba, svg, text,
+};
+use solor_platform::WindowHandle;
+use solor_widgets::{IconSource, TabStrip, TitleBar, TitleBarWindowControls, WidgetIcons};
 use std::{cell::Cell, path::PathBuf, time::Duration};
+
+pub const HEIGHT: f32 = 46.;
+const TAB_MIN: f32 = 118.;
+const GAP: f32 = 1.;
+const ADD: f32 = 28.;
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum Mode {
+    Compact,
+    Hidden,
+    System,
+}
+
+impl Mode {
+    pub fn from_config(config: &serde_json::Value) -> Self {
+        if !cfg!(target_os = "linux") {
+            return Self::Compact;
+        }
+        match config["titlebar"]
+            .as_str()
+            .map(str::to_ascii_lowercase)
+            .as_deref()
+        {
+            Some("hide" | "hidden" | "none") => Self::Hidden,
+            Some("system" | "native") => Self::System,
+            Some(_) => Self::Compact,
+            None => match std::env::var("XDG_CURRENT_DESKTOP").as_deref() {
+                Ok("niri" | "Hyprland") => Self::Hidden,
+                Ok("GNOME") => Self::Compact,
+                _ => Self::System,
+            },
+        }
+    }
+
+    pub fn id(self) -> &'static str {
+        match self {
+            Self::Compact => "compact",
+            Self::Hidden => "hide",
+            Self::System => "system",
+        }
+    }
+}
+
+#[derive(Clone)]
+pub struct Frame {
+    pub window: WindowHandle,
+    pub mode: Mode,
+}
+
+impl Frame {
+    pub fn bar(&self, c: Palette, center: Div) -> TitleBar {
+        let windows = cfg!(target_os = "windows");
+        TitleBar::new()
+            .window(self.window.clone())
+            .window_controls(match self.mode {
+                Mode::Compact => TitleBarWindowControls::Always,
+                Mode::Hidden | Mode::System => TitleBarWindowControls::Hidden,
+            })
+            .top_resize_edge(true)
+            .flex_shrink(0.)
+            .icons(
+                WidgetIcons::default()
+                    .window_minimize(IconSource::svg("minus"))
+                    .window_maximize(IconSource::svg("square"))
+                    .window_restore(IconSource::svg("copy"))
+                    .window_close(IconSource::svg("x")),
+            )
+            .style_with(move |s| {
+                s.height = px(HEIGHT);
+                s.border_width = px(1.);
+                s.border_color = alpha(c.text, 13);
+                s.bg = c.workspace.into();
+                s.padding_left = px(0.);
+                s.padding_right = px(0.);
+                s.center_padding_x = px(0.);
+                s.gap = px(0.);
+                s.controls_gap = px(if windows { 0. } else { 6. });
+                s.controls_padding_x = px(if windows { 0. } else { 10. });
+                for (button, close) in [(&mut s.control_button, false), (&mut s.close_button, true)]
+                {
+                    button.width = px(if windows { 46. } else { 24. });
+                    button.height = px(if windows { HEIGHT } else { 24. });
+                    button.radius = px(if windows { 0. } else { 12. });
+                    button.fg_rest = c.muted;
+                    button.fg_hover = c.text;
+                    button.fg_pressed = c.text;
+                    button.bg_rest = alpha(c.text, if windows { 0 } else { 14 }).into();
+                    button.bg_hover = if close {
+                        alpha(c.danger, if windows { 255 } else { 204 })
+                    } else {
+                        alpha(c.text, if windows { 24 } else { 34 })
+                    }
+                    .into();
+                    button.bg_pressed = button.bg_hover.clone();
+                }
+            })
+            .center(center.w_full().h_full())
+    }
+}
 
 pub fn titlebar(app: App, cx: &mut Context<'_>) -> Div {
     let c = app.colors;
@@ -23,10 +127,12 @@ pub fn titlebar(app: App, cx: &mut Context<'_>) -> Div {
             Ok(Some(r.read(item)?.id.clone()))
         })
         .expect("active tab");
-    let handle = TabStripHandle::new();
+    let count = cx
+        .derived(move |r| Ok(tabs.read_items(r)?.len()))
+        .expect("tabs");
     let last = Cell::new(None);
     let strip = TabStrip::new(tabs)
-        .handle(&handle)
+        .min_w(count.map(|n| px(*n as f32 * (TAB_MIN + GAP) + ADD)))
         .active(active)
         .on_select(move |id, cx| {
             let now = Instant::now();
@@ -96,11 +202,6 @@ pub fn titlebar(app: App, cx: &mut Context<'_>) -> Div {
         })
         .hover_preview_delay(Duration::from_millis(420))
         .render_preview(move |tab, cx| {
-            let file = cx.read(app.state).ok().and_then(|s| {
-                s.tabs
-                    .iter()
-                    .find(|t| t.file.path.to_string_lossy() == tab.id.as_str())
-            });
             div()
                 .w_full()
                 .items_stretch()
@@ -117,22 +218,22 @@ pub fn titlebar(app: App, cx: &mut Context<'_>) -> Div {
                         .child(text(tab.title.clone())),
                 )
                 .child(
-                    home::preview(app, file.map(|tab| &tab.file), cx)
+                    home::tab_preview(app, cx, tab.id.as_str())
                         .w_full()
                         .h(px(168.)),
                 )
         })
         .middle_click_close(true)
         .reorderable(true)
-        .min_tab_width(px(118.))
+        .min_tab_width(px(TAB_MIN))
         .max_tab_width(px(224.))
         .chrome_wings(true)
         .style_with(move |s| {
             s.root_bg = rgba(0).into();
             s.height = px(39.);
             s.tab_height = px(39.);
-            s.root_gap = px(1.);
-            s.track_gap = px(1.);
+            s.root_gap = px(GAP);
+            s.track_gap = px(GAP);
             s.track_padding_x = px(0.);
             s.root_padding_x = px(0.);
             s.tab_radius = px(8.);
@@ -142,7 +243,7 @@ pub fn titlebar(app: App, cx: &mut Context<'_>) -> Div {
             s.tab_selected.fg = c.text;
             s.tab_hover.bg = c.panel.into();
             s.tab_hover.fg = c.muted;
-            s.add_size = px(28.);
+            s.add_size = px(ADD);
             s.add_radius = px(6.);
             s.add_rest.fg = c.text;
             s.add_rest.bg = rgba(0).into();
@@ -158,14 +259,31 @@ pub fn titlebar(app: App, cx: &mut Context<'_>) -> Div {
     let reveal = cx
         .derived(move |r| {
             Ok((
-                r.read(active)?.clone(),
+                r.read(app.state)?.active,
+                *r.read(count)?,
                 r.read(metrics)?.map(|m| m.viewport.width),
             ))
         })
         .expect("selected tab and strip width");
-    cx.subscribe(reveal, move |(id, _)| {
-        if let Some(id) = id
-            && let Err(error) = handle.scroll_to_tab(id)
+    // The strip only overflows at its minimum tab width. Reveal the trailing
+    // add button together with the last tab, even before its slot is mounted.
+    let scroll = track.clone();
+    cx.subscribe(reveal, move |&(index, count, _)| {
+        if let Some(index) = index.filter(|&i| i < count)
+            && let Err(error) = scroll.scroll_to_reveal(
+                Origin {
+                    x: px(index as f32 * (TAB_MIN + GAP)),
+                    y: px(0.),
+                },
+                Size {
+                    width: px(if index + 1 == count {
+                        TAB_MIN + GAP + ADD
+                    } else {
+                        TAB_MIN
+                    }),
+                    height: px(1.),
+                },
+            )
         {
             log::warn!("Could not reveal selected tab: {error}");
         }
@@ -197,13 +315,9 @@ pub fn titlebar(app: App, cx: &mut Context<'_>) -> Div {
             cx.update_in_place(app.state, |s| s.activate(None))
         });
     row()
-        .h(px(46.))
-        .flex_shrink(0.)
         .pl(px(10.))
         .pr(px(10.))
         .gap(px(6.))
-        .border_b(px(1.))
-        .border_color(alpha(c.text, 13))
         .child(menu_button(
             app,
             Menu::Application,
@@ -232,17 +346,12 @@ pub fn titlebar(app: App, cx: &mut Context<'_>) -> Div {
             let action = |cx: &mut Context<'_>, redo| {
                 button(cx, c, if redo { "redo-2" } else { "undo-2" }, 14.)
                     .text_color(app.state.map(move |s| {
-                        if s.editor().is_some_and(|e| {
-                            if redo {
-                                e.history.borrow().can_redo()
-                            } else {
-                                e.history.borrow().can_undo()
-                            }
-                        }) {
-                            c.text
+                        let cmd = if redo {
+                            crate::canvas::Edit::Redo
                         } else {
-                            c.muted
-                        }
+                            crate::canvas::Edit::Undo
+                        };
+                        if cmd.enabled(s) { c.text } else { c.muted }
                     }))
                     .on_click(move |cx| app.history(cx, redo))
             };

@@ -1,4 +1,5 @@
 use super::*;
+mod controls;
 use crate::{
     auto_layout::{Mode, Sizing},
     geometry::point,
@@ -99,8 +100,7 @@ impl<A: Clone + PartialEq, T> Editor<A, T> {
         Some(before)
     }
     pub fn layout_target(&self) -> Option<usize> {
-        let ids = self.selection_ids();
-        (ids.len() == 1).then(|| *ids.first().unwrap())
+        self.single_selection()
     }
 
     pub fn constraint_geometry(&self, id: usize) -> Option<(Rect, [f32; 2])> {

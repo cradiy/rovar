@@ -1,19 +1,13 @@
 use crate::document::{self, AssetSource};
 use anyhow::{Context as _, Result, ensure};
 use gpui::{App, AppContext, Context, Entity, Global, WeakEntity};
+use rovar_core::components::LibraryMetadata as Metadata;
 use rovar_format::Writer;
-use serde::{Deserialize, Serialize};
 use std::{
     collections::HashMap,
     path::{Path, PathBuf},
 };
 pub(crate) mod colors;
-
-#[derive(Serialize, Deserialize)]
-struct Metadata {
-    name: String,
-    size: [f32; 2],
-}
 
 #[derive(Clone, Debug)]
 pub(crate) struct Entry {
@@ -330,12 +324,8 @@ fn catalog(directory: &Path, synchronize: bool) -> Result<Vec<Entry>> {
             }
             let reader = document::open_reader(&path)?;
             let metadata: Metadata = serde_json::from_slice(&reader.read("component", 4096)?)?;
-            valid_name(&metadata.name)?;
+            metadata.validate()?;
             entry.name = metadata.name;
-            ensure!(
-                metadata.size.iter().all(|v| v.is_finite() && *v >= 0.),
-                "Invalid component size"
-            );
             entry.size = metadata.size;
             let previews = directory.join("previews");
             entry.preview =

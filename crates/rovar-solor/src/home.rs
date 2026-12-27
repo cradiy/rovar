@@ -170,18 +170,103 @@ fn start(app: App, cx: &mut Context<'_>, primary: bool) -> Div {
         })
 }
 
-pub fn preview(app: App, file: Option<&Recent>, cx: &Context<'_>) -> Div {
+fn preview(app: App, cx: &mut Context<'_>, key: Signal<Recent>, container: Div, card: bool) -> Div {
     let c = app.colors;
-    let mut preview = center().overflow_hidden().rounded(px(7.)).bg(c.workspace);
-    if let Some(name) = file.and_then(|f| f.preview.as_ref())
-        && let Ok(studio) = cx.read(app.state)
+    let file = cx.read(key).expect("preview file");
+    let studio = cx.read(app.state).expect("workspace");
+    let directory = studio.library.directory.clone();
+    let previews = directory.join("previews");
+    let cover = move |name: Option<&String>| {
+        let Some(name) = name else {
+            return if card {
+                blank_canvas(c)
+            } else {
+                center().child(icon("frame", 30.).text_color(c.muted))
+            };
+        };
+        center()
+            .absolute()
+            .inset(px(if card { 18. } else { 0. }))
+            .overflow_hidden()
+            .rounded(px(7.))
+            .bg(c.workspace)
+            .when(card, |node| {
+                node.rounded(px(5.))
+                    .border(px(1.))
+                    .border_color(alpha(c.text, 21))
+            })
+            .child(
+                image(previews.join(name))
+                    .w_full()
+                    .h_full()
+                    .object_fit(ObjectFit::Contain),
+            )
+    };
+    if file.preview.is_some()
+        || studio
+            .tabs
+            .iter()
+            .any(|t| t.file.path == file.path && t.dirty())
     {
-        let path = studio.library.directory.join("previews").join(name);
-        preview = preview.child(image(path).w_full().h_full().object_fit(ObjectFit::Contain));
-    } else {
-        preview = preview.child(icon("frame", 30.).text_color(c.muted));
+        return container.child(cover(file.preview.as_ref()));
     }
-    preview
+    let path = file.path.clone();
+    let modified = file.modified;
+    cx.spawn(move |cx| async move {
+        let name = match crate::document::recover_preview(path.clone(), &directory).await {
+            Ok(Some(name)) => name,
+            Ok(None) => return Ok(()),
+            Err(error) => {
+                log::warn!(
+                    "Could not restore preview for {}: {error:#}",
+                    path.display()
+                );
+                return Ok(());
+            }
+        };
+        let preview = cx.update_in_place(app.state, |studio| {
+            let file = studio
+                .library
+                .session
+                .recent
+                .iter_mut()
+                .find(|f| f.path == path && f.modified == modified)?;
+            let name = file.preview.get_or_insert(name).clone();
+            if let Some(tab) = studio.tab_at_mut(&path)
+                && tab.file.modified == modified
+                && !tab.dirty()
+            {
+                tab.file.preview.get_or_insert_with(|| name.clone());
+            }
+            Some(name)
+        })?;
+        if let Some(name) = preview {
+            cx.update_in_place(key, |file| file.preview = Some(name))?;
+        }
+        Ok(())
+    });
+    container.child_match(key.map(|f| f.preview.clone()), move |name| {
+        Some(cover(name.as_ref()))
+    })
+}
+
+pub fn tab_preview(app: App, cx: &mut Context<'_>, id: &str) -> Div {
+    let container = center()
+        .overflow_hidden()
+        .rounded(px(7.))
+        .bg(app.colors.workspace);
+    let Some(file) = cx
+        .read(app.state)
+        .expect("workspace")
+        .tabs
+        .iter()
+        .find(|t| t.file.path.to_string_lossy() == id)
+        .map(|tab| tab.file.clone())
+    else {
+        return container;
+    };
+    let key = cx.signal(file);
+    preview(app, cx, key, container, false)
 }
 
 fn blank_canvas(c: Palette) -> Div {
@@ -211,7 +296,7 @@ fn blank_canvas(c: Palette) -> Div {
     canvas
 }
 
-fn artwork(app: App, file: &Recent, width: Signal<f32>, cx: &Context<'_>) -> Div {
+fn artwork(app: App, key: Signal<Recent>, width: Signal<f32>, cx: &mut Context<'_>) -> Div {
     let c = app.colors;
     let grid = center()
         .h(width.map(|w| px(w * 0.57)))
@@ -235,18 +320,7 @@ fn artwork(app: App, file: &Recent, width: Signal<f32>, cx: &Context<'_>) -> Div
             }
             Ok(())
         });
-    if file.preview.is_some() {
-        grid.child(
-            preview(app, Some(file), cx)
-                .absolute()
-                .inset(px(18.))
-                .rounded(px(5.))
-                .border(px(1.))
-                .border_color(alpha(c.text, 21)),
-        )
-    } else {
-        grid.child(blank_canvas(c))
-    }
+    preview(app, cx, key, grid, true)
 }
 
 fn elapsed(modified: u64) -> String {
@@ -364,9 +438,10 @@ fn card(
     key: Signal<Recent>,
     width: Signal<f32>,
     all: bool,
-) -> solor_widgets::ContextMenu {
+) -> impl solor::IntoElement + use<> {
     let c = app.colors;
     let hover = cx.signal(false);
+    let art = artwork(app, key, width, cx);
     let file = cx.read(key).expect("mounted file");
     let title = file.title.clone();
     let modified = file.modified;
@@ -387,7 +462,7 @@ fn card(
                 alpha(c.text, 18)
             }
         }))
-        .child(artwork(app, file, width, cx))
+        .child(art)
         .child(
             row()
                 .p(px(16.))

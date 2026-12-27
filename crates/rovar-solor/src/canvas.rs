@@ -1,14 +1,22 @@
 mod clipboard;
 mod commands;
+pub(crate) mod corners;
 mod create;
+pub(crate) mod crop;
+pub(crate) mod gradient;
 mod interaction;
+mod picking;
 pub mod render;
-mod typography;
+mod spacing;
+pub(crate) mod svg;
+pub(crate) mod typography;
+pub(crate) mod vector;
 
 pub use clipboard::Clipboard;
 pub use commands::{Edit, MenuTarget, menu as context_menu};
 pub use create::SHAPES;
-pub use interaction::{Gesture, ResizeFrame, key, select, shape_label};
+pub use interaction::{Gesture, ResizeFrame, key, modifiers, select, shape_label};
+pub use picking::LayerPicker;
 pub use typography::{Cache, measure};
 
 use crate::{
@@ -16,44 +24,78 @@ use crate::{
     ui::{Menu, alpha, center, icon, menu_button, row},
 };
 use anyhow::Result;
-use rovar_core::{
-    geometry::{point, union},
-    tools::Tool,
-};
+use rovar_core::{geometry::Point, tools::Tool};
 use rovar_i18n::t;
 use solor::{Context, Div, Styled, component, div, px, rgba, text};
 
 pub fn choose(app: App, cx: &mut Context<'_>, tool: Tool) -> Result<()> {
     cx.set(app.menu, None)?;
     cx.focus(app.focus)?;
-    if tool == Tool::Image {
-        return create::image(app, cx, None);
+    if let Some(kind) = create::media_kind(tool) {
+        return create::import(app, cx, kind, None);
     }
     cx.update_in_place(app.state, |studio| {
         studio.gesture.pen = None;
         if let Some(editor) = studio.editor_mut() {
+            editor.end_vector_edit();
             editor.tools.choose(tool);
         }
     })
 }
 
-pub fn zoom(app: App, cx: &mut Context<'_>, value: f32) -> Result<()> {
+pub fn insets(app: App, cx: &Context<'_>) -> Result<(f32, f32)> {
+    Ok((
+        if *cx.read(app.assets.sidebar)? {
+            294.
+        } else {
+            0.
+        },
+        if *cx.read(app.assets.inspector)? {
+            302.
+        } else {
+            0.
+        },
+    ))
+}
+
+#[derive(Clone, Copy)]
+pub enum Zoom {
+    In,
+    Out,
+    Fit,
+    Selection,
+    Scale(f32),
+}
+
+pub fn zoom(app: App, cx: &mut Context<'_>, action: Zoom) -> Result<()> {
     cx.set(app.menu, None)?;
+    cx.focus(app.focus)?;
+    set_zoom(app, cx, action, true)
+}
+
+pub fn set_zoom(app: App, cx: &mut Context<'_>, action: Zoom, commit: bool) -> Result<()> {
+    let insets = insets(app, cx)?;
     cx.update_in_place(app.state, |studio| {
+        if studio.gesture.drag.is_some() {
+            return;
+        }
         let dims = studio.gesture.size.get();
         let (width, height) = (dims.width.get(), dims.height.get());
         if let Some(editor) = studio.editor_mut() {
-            if value > 0. {
-                editor.view.zoom_at(point(width / 2., height / 2.), value);
-            } else if let Some(bounds) = editor
-                .layer_ids()
-                .into_iter()
-                .filter_map(|id| editor.world_bounds(id))
-                .reduce(union)
-            {
-                editor.view.frame(bounds, true, width, height, (294., 302.));
+            let factor = match action {
+                Zoom::In => Some(1.25),
+                Zoom::Out => Some(0.8),
+                Zoom::Scale(v) => Some(v / editor.view.zoom),
+                Zoom::Fit | Zoom::Selection => None,
+            };
+            if let Some(factor) = factor {
+                editor.view.zoom_center(factor, width, height, insets);
+            } else if let Some(r) = editor.content_bounds(matches!(action, Zoom::Selection)) {
+                editor.view.frame(r, true, width, height, insets);
             }
-            studio.changed();
+            if commit {
+                studio.changed();
+            }
         }
     })
 }
@@ -87,6 +129,43 @@ fn surface(app: App, cx: &mut Context<'_>) -> Div {
     interaction::bind(app, cx, canvas)
 }
 
+#[derive(Clone, Copy, PartialEq)]
+pub(crate) enum Inline {
+    Corner(corners::Input),
+    Gap {
+        index: usize,
+        pos: Point,
+        horizontal: bool,
+    },
+}
+
+impl Inline {
+    fn input(self, app: App) -> Div {
+        let (pos, color) = match self {
+            Self::Corner(input) => (input.pos, app.colors.accent),
+            Self::Gap { pos, .. } => (pos, app.colors.component),
+        };
+        div()
+            .absolute()
+            .left(px(pos.x))
+            .top(px(pos.y))
+            .w(px(76.))
+            .h(px(26.))
+            .bg(app.colors.panel)
+            .border(px(1.))
+            .border_color(color)
+            .rounded(px(5.))
+            .focusable()
+            .on_focus_within(move |within, cx| {
+                if !within && cx.read(app.state)?.gesture.inline == Some(self) {
+                    cx.update_in_place(app.state, |s| s.gesture.inline = None)?;
+                }
+                Ok(())
+            })
+            .child(crate::inspector::canvas_input(app, self))
+    }
+}
+
 pub fn view(app: App) -> Div {
     div()
         .absolute()
@@ -104,6 +183,9 @@ pub fn view(app: App) -> Div {
         .child_when_some(app.state.map(|s| s.gesture.text), move |&id| {
             component(move |cx| typography::input(app, cx, id))
         })
+        .child_when_some(app.state.map(|s| s.gesture.inline), move |&input| {
+            input.input(app)
+        })
 }
 
 pub fn tool_icon(tool: Tool) -> &'static str {
@@ -120,6 +202,9 @@ pub fn tool_icon(tool: Tool) -> &'static str {
         Tool::Bezier => "pen-tool",
         Tool::Text => "type",
         Tool::Image => "image",
+        Tool::Svg => "file-code",
+        Tool::Audio => "music",
+        Tool::Video => "film",
         _ => "square",
     }
 }

@@ -1,6 +1,5 @@
 use super::*;
-mod release;
-use release::Release;
+use rovar_client::release::{self, Release};
 
 #[derive(Default)]
 struct State {

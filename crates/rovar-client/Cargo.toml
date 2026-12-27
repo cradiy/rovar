@@ -21,6 +21,7 @@ web-time = "1"
 
 [target.'cfg(not(target_family = "wasm"))'.dependencies]
 futures-channel = "0.3"
+semver = "1"
 reqwest = { version = "0.13", default-features = false, features = ["json", "rustls", "stream"] }
 tokio = { version = "1", features = ["rt-multi-thread", "time", "net", "io-util"] }
 

@@ -7,7 +7,7 @@ use std::{
 
 use anyhow::{Context as _, Result};
 use async_channel::Sender;
-use rovar_core::session::Recent;
+use rovar_core::{paint::ColorStyle, session::Recent};
 use rovar_i18n::t;
 use solor::{
     AsyncContext, Context, Render, Signal, SignalVec, Styled, component, div,
@@ -18,20 +18,25 @@ use solor_platform::{ColorScheme, FilePickerOptions, WindowHandle, pick_files};
 use solor_widgets::TabItem;
 
 use crate::{
-    canvas, chrome,
+    assets, canvas, chrome,
     document::{Canvas, Tab},
-    home, inspector, layers,
+    home, inspector, layers, settings,
     storage::{self, Library},
     ui::{self, Palette},
 };
 
 pub struct Studio {
     pub library: Library,
+    pub catalog: assets::Catalog,
     pub tabs: Vec<Tab>,
     pub active: Option<usize>,
     next: usize,
+    quit_after_export: bool,
     tx: Sender<Request>,
+    shaper: solor::TextShaper,
     pub gesture: canvas::Gesture,
+    pub grid_guides: bool,
+    pub playback: crate::media::Playback,
     pub clipboard: Option<canvas::Clipboard>,
     pub scrub: Option<inspector::Scrub>,
 }
@@ -42,27 +47,34 @@ pub struct App {
     pub page_count: Signal<usize>,
     pub composition: Signal<inspector::Composition>,
     pub resize: Signal<Option<canvas::ResizeFrame>>,
+    pub nodes: Signal<Option<canvas::vector::Controls>>,
     pub headers: SignalVec<TabItem>,
     pub fonts: SignalVec<String>,
     pub images: Signal<crate::media::Images>,
     pub player: Signal<Option<crate::present::Player>>,
     pub focus: FocusHandle,
-    pub rename: FocusHandle,
+    pub layers: layers::Tree,
+    pub picker: canvas::LayerPicker,
     pub menu: Signal<Option<ui::Menu>>,
     pub paint: inspector::PaintEditor,
+    pub prototype: inspector::Prototype,
     pub error: Signal<String>,
     pub typing: Signal<bool>,
     pub colors: Palette,
     pub home: home::Files,
     pub server_dialog: Signal<bool>,
+    #[cfg(any(unix, windows))]
+    pub updates: settings::Updates,
     pub records: records::Prompts,
+    pub svg: canvas::svg::Prompt,
+    pub assets: assets::Panel,
     pages: solor::NavigationStack<Page>,
 }
 
 #[derive(Clone, Copy)]
 enum Page {
     Workspace,
-    Settings,
+    Settings(settings::Section),
 }
 
 enum Request {
@@ -81,7 +93,12 @@ enum Request {
     },
     Quit,
     Preferences,
-    LibraryColor(String, rovar_core::paint::ColorStyle),
+    Assets(assets::Task),
+    LibraryColor {
+        id: String,
+        style: Option<ColorStyle>,
+        previous: Option<ColorStyle>,
+    },
 }
 
 impl Tab {
@@ -112,27 +129,84 @@ impl Studio {
         self.tabs.get_mut(self.active?)?.editor_mut()
     }
 
-    fn tab_at_mut(&mut self, path: &Path) -> Option<&mut Tab> {
+    pub(crate) fn tab_at_mut(&mut self, path: &Path) -> Option<&mut Tab> {
         self.tabs.iter_mut().find(|tab| tab.file.path == path)
+    }
+
+    pub(crate) fn finish_export(&mut self, path: &Path) {
+        if let Some(tab) = self.tab_at_mut(path) {
+            tab.exporting = false;
+            if std::mem::take(&mut tab.close_after_export) {
+                self.request(Request::Close(path.into()));
+            }
+        }
+        if self.quit_after_export && !self.tabs.iter().any(|tab| tab.exporting) {
+            self.quit_after_export = false;
+            self.request(Request::Quit);
+        }
     }
 
     fn request(&self, request: Request) {
         let _ = self.tx.try_send(request);
     }
 
-    pub fn changed(&self) {
+    pub fn set_preference(&mut self, key: &str, value: &str) {
+        self.library.config[key] = value.into();
+        self.request(Request::Preferences);
+    }
+
+    pub fn reflow(&mut self, preview: bool) {
+        if let Some(tab) = self.active.and_then(|i| self.tabs.get_mut(i))
+            && let Err(error) = tab.reflow(&self.shaper, preview)
+        {
+            log::error!("Could not resolve document layout: {error:#}");
+        }
+    }
+
+    pub fn changed(&mut self) {
+        if self.gesture.drag.is_none() {
+            self.reflow(false);
+        }
+        if let Some(e) = self
+            .active
+            .and_then(|i| self.tabs.get(i))
+            .and_then(Tab::editor)
+        {
+            self.playback.retain(e, |id| {
+                e.layer_info(id)
+                    .is_some_and(|(l, p)| !e.effective_layer(l, p).hidden)
+            });
+        }
         self.request(Request::Change);
     }
 
-    pub fn save_library_color(&mut self, id: String, style: rovar_core::paint::ColorStyle) {
+    pub fn save_library_color(&mut self, id: String, style: Option<ColorStyle>) {
         if let Some(colors) = &mut self.library.colors {
-            colors.insert(id.clone(), style.clone());
-            self.request(Request::LibraryColor(id, style));
+            let previous = if let Some(color) = &style {
+                colors.insert(id.clone(), color.clone())
+            } else {
+                colors.remove(&id)
+            };
+            self.request(Request::LibraryColor {
+                id,
+                style,
+                previous,
+            });
+        }
+    }
+
+    pub fn update_assets(&mut self, task: assets::Task) {
+        if !self.catalog.busy {
+            self.catalog.busy = true;
+            self.catalog.error.clear();
+            self.request(Request::Assets(task));
         }
     }
 
     pub(crate) fn cancel_gesture(&mut self) {
         self.finish_scrub(false);
+        self.gesture.crop = None;
+        self.gesture.inline = None;
         if let Some(editor) = self
             .active
             .and_then(|i| self.tabs.get_mut(i))
@@ -148,6 +222,7 @@ impl Studio {
                 }
             }
         }
+        self.reflow(false);
     }
 
     pub fn activate(&mut self, index: Option<usize>) {
@@ -158,7 +233,23 @@ impl Studio {
         let size = self.gesture.size.get();
         self.gesture = canvas::Gesture::default();
         self.gesture.size.set(size);
+        self.playback.clear();
         self.active = index;
+        self.reflow(false);
+    }
+
+    fn cycle_tab(&mut self, backwards: bool) {
+        let count = self.tabs.len();
+        if count == 0 {
+            return;
+        }
+        let index = match (self.active, backwards) {
+            (Some(i), true) if i > 0 => i - 1,
+            (_, true) => count - 1,
+            (Some(i), false) => (i + 1) % count,
+            (None, false) => 0,
+        };
+        self.activate(Some(index));
     }
 
     fn open_recent(&mut self, file: Recent) -> Option<TabItem> {
@@ -251,7 +342,7 @@ impl App {
         cx.focus(self.focus)?;
         if let Some(header) = cx.update_in_place(self.state, |s| s.open_recent(file))? {
             self.headers.push(header, cx)?;
-            cx.read(self.state)?.changed();
+            cx.read(self.state)?.request(Request::Change);
         }
         Ok(())
     }
@@ -275,6 +366,7 @@ impl App {
                             loaded.sync_recent(&mut studio.library.session);
                         }
                         *tab = loaded;
+                        studio.reflow(false);
                         None
                     }
                     Err(error) => {
@@ -322,10 +414,7 @@ impl App {
 
     pub fn preference(self, cx: &mut Context<'_>, name: &str, value: &str) -> Result<()> {
         cx.set(self.menu, None)?;
-        cx.update_in_place(self.state, |studio| {
-            studio.library.config[name] = value.into();
-            studio.request(Request::Preferences);
-        })?;
+        cx.update_in_place(self.state, |s| s.set_preference(name, value))?;
         self.pages.replace(*self.pages.current(cx)?, cx)
     }
 
@@ -378,11 +467,7 @@ impl App {
                     .await?;
                 }
                 other => {
-                    cx.update_in_place(self.state, |studio| {
-                        if let Some(tab) = studio.tab_at_mut(&source) {
-                            tab.exporting = false;
-                        }
-                    })?;
+                    cx.update_in_place(self.state, |studio| studio.finish_export(&source))?;
                     if let Err(error) = other {
                         cx.set(self.error, format!("{error:#}"))?;
                     }
@@ -402,7 +487,16 @@ impl App {
 
     pub fn settings(self, cx: &mut Context<'_>) -> Result<()> {
         cx.set(self.menu, None)?;
-        self.pages.push(Page::Settings, cx)
+        cx.update_in_place(self.state, |studio| {
+            studio.cancel_gesture();
+            studio.playback.clear();
+        })?;
+        self.pages
+            .push(Page::Settings(settings::Section::General), cx)
+    }
+
+    pub fn settings_section(self, cx: &mut Context<'_>, section: settings::Section) -> Result<()> {
+        self.pages.replace(Page::Settings(section), cx)
     }
 
     pub fn back(self, cx: &mut Context<'_>) -> Result<()> {
@@ -411,9 +505,32 @@ impl App {
     }
 
     pub fn history(self, cx: &mut Context<'_>, redo: bool) -> Result<()> {
+        if cx.read(self.state)?.gesture.drag.is_some() {
+            return Ok(());
+        }
+        if cx.read(self.state)?.gesture.pen.is_some() {
+            return cx.update_in_place(self.state, |studio| {
+                if let Some(pen) = studio.gesture.pen.as_mut() {
+                    pen.replay(redo);
+                }
+            });
+        }
         if cx.read(self.state)?.scrub.is_some() {
             self.paint.cancel(self, cx)?;
             return self.paint.sync(self, cx);
+        }
+        if matches!(
+            cx.read(self.menu)?,
+            Some(
+                ui::Menu::Prototype(..)
+                    | ui::Menu::Picker(inspector::Field {
+                        source: inspector::Source::Action(_),
+                        ..
+                    })
+            )
+        ) {
+            cx.set(self.menu, None)?;
+            cx.focus(self.focus)?;
         }
         if matches!(cx.read(self.menu)?, Some(ui::Menu::Styles(_))) {
             self.paint.dismiss(self, cx)?;
@@ -549,11 +666,20 @@ impl Documents {
                 self.save(cx, None).await
             }
             Request::Close(path) => {
-                cx.update_in_place(self.state, |s| {
+                if cx.update_in_place(self.state, |s| {
+                    if let Some(tab) = s.tab_at_mut(&path)
+                        && tab.exporting
+                    {
+                        tab.close_after_export = true;
+                        return true;
+                    }
                     if s.tab().is_some_and(|t| t.file.path == path) {
                         s.cancel_gesture();
                     }
-                })?;
+                    false
+                })? {
+                    return Ok(());
+                }
                 self.save(cx, Some(&path)).await
             }
             Request::Export {
@@ -574,15 +700,17 @@ impl Documents {
                     Ok(save) => save.export(root, destination).await,
                     Err(error) => Err(error),
                 };
-                cx.update_in_place(self.state, |studio| {
-                    if let Some(tab) = studio.tab_at_mut(&source) {
-                        tab.exporting = false;
-                    }
-                })?;
+                cx.update_in_place(self.state, |studio| studio.finish_export(&source))?;
                 result
             }
             Request::Quit => {
-                cx.update_in_place(self.state, Studio::cancel_gesture)?;
+                if cx.update_in_place(self.state, |studio| {
+                    studio.cancel_gesture();
+                    studio.quit_after_export = studio.tabs.iter().any(|tab| tab.exporting);
+                    studio.quit_after_export
+                })? {
+                    return Ok(());
+                }
                 self.save(cx, None).await?;
                 if cx.read(self.state, |studio| studio.tabs.iter().any(Tab::dirty))? {
                     cx.read(self.state, |studio| studio.request(Request::Quit))?;
@@ -600,31 +728,37 @@ impl Documents {
                 })?;
                 Library::save_config(path, config).await
             }
-            Request::LibraryColor(id, style) => {
+            Request::Assets(task) => task.execute(self.state, cx).await,
+            Request::LibraryColor {
+                id,
+                style,
+                previous,
+            } => {
                 let directory = cx.read(self.state, |s| s.library.directory.clone())?;
-                match Library::save_color(&directory, id.clone(), style).await {
-                    Ok(updated) => cx.update_in_place(self.state, |s| {
-                        if let Some(colors) = &mut s.library.colors {
-                            colors.extend(updated);
-                        }
-                    }),
-                    Err(error) => {
-                        cx.update_in_place(self.state, |s| {
-                            if let Some(colors) = &mut s.library.colors {
+                if let Err(error) = Library::save_color(&directory, &id, style.as_ref()).await {
+                    cx.update_in_place(self.state, |s| {
+                        if let Some(colors) = &mut s.library.colors
+                            && colors.get(&id) == style.as_ref()
+                        {
+                            if let Some(old) = previous {
+                                colors.insert(id, old);
+                            } else {
                                 colors.remove(&id);
                             }
-                        })?;
-                        Err(error)
-                    }
+                        }
+                    })?;
+                    return Err(error);
                 }
+                Ok(())
             }
             Request::Change | Request::Save => self.save(cx, None).await,
         }
     }
 }
 
-pub fn workspace(window: WindowHandle, library: Library) -> impl Render {
+pub fn workspace(frame: chrome::Frame, library: Library) -> impl Render {
     component(move |cx| {
+        let window = frame.window.clone();
         let (tx, rx) = async_channel::unbounded();
         let tabs: Vec<_> = library
             .session
@@ -633,16 +767,22 @@ pub fn workspace(window: WindowHandle, library: Library) -> impl Render {
             .map(Tab::restored)
             .collect();
         let headers = cx.signal_vec(tabs.iter().map(Tab::header));
-        let system_dark = window.color_scheme() != Some(ColorScheme::Light);
+        let errors = cx.signal(String::new());
+        let playback = crate::media::Playback::new(cx, window.clone(), errors);
         let state = cx.signal(Studio {
             library,
+            playback,
+            catalog: Default::default(),
+            shaper: cx.text_shaper(),
             next: tabs.len() + 1,
+            quit_after_export: false,
             tabs,
             active: None,
             tx: tx.clone(),
             scrub: None,
             clipboard: None,
             gesture: Default::default(),
+            grid_guides: true,
         });
         let images = crate::media::Images::attach(cx);
         let home = home::Files::new(cx);
@@ -654,7 +794,8 @@ pub fn workspace(window: WindowHandle, library: Library) -> impl Render {
             images,
         };
         let pages = cx.navigation_stack(Page::Workspace);
-        let errors = cx.signal(String::new());
+        #[cfg(any(unix, windows))]
+        let updates = settings::Updates::start(cx, state);
         window.set_close_guard(move || tx.try_send(Request::Quit).is_err());
         cx.spawn(move |cx| async move {
             for path in std::env::args_os().skip(1) {
@@ -667,6 +808,7 @@ pub fn workspace(window: WindowHandle, library: Library) -> impl Render {
                 }
             }
             let mut next = None;
+            let mut save_error: Option<String> = None;
             loop {
                 let request = match next.take() {
                     Some(request) => request,
@@ -685,9 +827,23 @@ pub fn workspace(window: WindowHandle, library: Library) -> impl Render {
                         }
                     }
                 }
+                let saving = matches!(
+                    request,
+                    Request::Change | Request::Save | Request::Close(_) | Request::Quit
+                );
                 if let Err(error) = documents.handle(&cx, request, &window).await {
                     log::error!("{error:#}");
-                    cx.set(errors, format!("{error:#}"))?;
+                    let mut message = format!("{error:#}");
+                    if saving {
+                        message = rovar_i18n::message("save-failed", &[("error", message)]);
+                        save_error = Some(message.clone());
+                    }
+                    cx.set(errors, message)?;
+                } else if saving
+                    && let Some(previous) = save_error.take()
+                    && cx.read(errors, |s| s == &previous)?
+                {
+                    cx.set(errors, String::new())?;
                 }
             }
             Ok(())
@@ -695,12 +851,13 @@ pub fn workspace(window: WindowHandle, library: Library) -> impl Render {
         pages
             .host(move |page| {
                 let page = *page;
+                let frame = frame.clone();
                 component(move |cx| {
                     let dark =
                         match cx.read(state).expect("workspace").library.config["theme"].as_str() {
                             Some("dark") => true,
                             Some("light") => false,
-                            _ => system_dark,
+                            _ => frame.window.color_scheme() != Some(ColorScheme::Light),
                         };
                     let app = App {
                         colors: Palette::new(dark),
@@ -711,6 +868,9 @@ pub fn workspace(window: WindowHandle, library: Library) -> impl Render {
                         resize: state
                             .derived(cx, |s| s.editor().and_then(canvas::ResizeFrame::new))
                             .expect("selection handles"),
+                        nodes: state
+                            .derived(cx, canvas::vector::Controls::read)
+                            .expect("vector controls"),
                         composition: state
                             .derived(cx, |s| {
                                 s.editor()
@@ -722,22 +882,34 @@ pub fn workspace(window: WindowHandle, library: Library) -> impl Render {
                         images,
                         home,
                         server_dialog: cx.signal(false),
+                        #[cfg(any(unix, windows))]
+                        updates,
                         records: records::Prompts::new(cx),
+                        svg: canvas::svg::Prompt::new(cx),
+                        assets: assets::Panel::new(cx, state),
                         pages,
                         error: errors,
                         player: cx.signal(None),
                         focus: FocusHandle::new(),
-                        rename: FocusHandle::new(),
+                        layers: layers::Tree::new(cx),
+                        picker: canvas::LayerPicker::new(cx),
                         menu: cx.signal(None),
-                        paint: inspector::PaintEditor::new(cx),
+                        paint: inspector::PaintEditor::new(cx, state),
+                        prototype: inspector::Prototype::new(cx),
                         fonts: cx.signal_vec([]),
                         typing: cx.signal(false),
                     };
                     let theme = solor_widgets::WidgetThemeRuntime::new(cx, app.colors);
                     let view = match page {
-                        Page::Workspace => shell(app, cx),
-                        Page::Settings => ui::settings(app, cx),
+                        Page::Workspace => shell(app, cx, &frame),
+                        Page::Settings(section) => settings::view(app, cx, &frame, section),
                     };
+                    #[cfg(any(unix, windows))]
+                    let view = view.child(updates.dialog(app));
+                    let font = settings::font(cx.read(state).expect("workspace"));
+                    let view = view.when(font != rovar_core::text::SYSTEM_FONT, |v| {
+                        v.font_family(solor::FontFamily::from(font.to_owned()))
+                    });
                     solor_widgets::provide_widget_theme(theme, view)
                 })
             })
@@ -746,7 +918,7 @@ pub fn workspace(window: WindowHandle, library: Library) -> impl Render {
     })
 }
 
-fn shell(app: App, cx: &mut Context<'_>) -> solor::Div {
+fn shell(app: App, cx: &mut Context<'_>, frame: &chrome::Frame) -> solor::Div {
     #[derive(Clone, PartialEq)]
     enum View {
         Home,
@@ -761,6 +933,8 @@ fn shell(app: App, cx: &mut Context<'_>) -> solor::Div {
             Some(_) => View::Editor,
         })
         .expect("workspace view");
+    let motion = solor::SnapshotTransition::new(cx);
+    let escape_motion = motion.clone();
     div()
         .w_full()
         .h_full()
@@ -773,9 +947,13 @@ fn shell(app: App, cx: &mut Context<'_>) -> solor::Div {
         .focusable()
         .auto_focus()
         .on_key_down(move |event, cx| {
+            #[cfg(any(unix, windows))]
+            if *cx.read(app.updates.open)? {
+                return Ok(());
+            }
             if cx.read(app.player)?.is_some() {
                 if event.key == Key::Escape {
-                    crate::present::stop(app, cx)?;
+                    crate::present::escape(app, cx, &escape_motion)?;
                 }
                 cx.prevent_default();
                 return Ok(());
@@ -783,7 +961,20 @@ fn shell(app: App, cx: &mut Context<'_>) -> solor::Div {
             if cx.is_default_prevented()
                 || *cx.read(app.server_dialog)?
                 || app.records.active(cx)?
+                || app.assets.prompt_active(cx)?
+                || *cx.read(app.svg.open)?
             {
+                return Ok(());
+            }
+            if *cx.read(app.picker.open)? {
+                if !event.modifiers.secondary() {
+                    cx.prevent_default();
+                    return Ok(());
+                }
+                app.picker.finish(cx)?;
+            }
+            if app.layers.cancel_sort(event, cx)? {
+                cx.prevent_default();
                 return Ok(());
             }
             if event.key == Key::Escape && cx.read(app.menu)?.is_some() {
@@ -792,10 +983,25 @@ fn shell(app: App, cx: &mut Context<'_>) -> solor::Div {
                 cx.prevent_default();
                 return Ok(());
             }
+            if cx.read(state)?.gesture.crop.is_some() {
+                if !*cx.read(app.typing)? {
+                    if matches!(event.key, Key::Escape | Key::Enter) {
+                        canvas::crop::finish(app, cx, event.key == Key::Enter)?;
+                    }
+                    cx.prevent_default();
+                }
+                return Ok(());
+            }
+            canvas::modifiers(app, event, cx)?;
             let modifiers = event.modifiers;
             if modifiers.secondary() {
                 match *Shortcut::from(event.key.clone()).key() {
-                    Key::N => app.new_tab(cx)?,
+                    Key::N | Key::T => app.new_tab(cx)?,
+                    Key::Tab => {
+                        cx.set(app.menu, None)?;
+                        cx.focus(app.focus)?;
+                        cx.update_in_place(state, |s| s.cycle_tab(modifiers.shift))?;
+                    }
                     Key::O => app.choose_file(cx)?,
                     Key::S => app.save(cx)?,
                     Key::E if modifiers.shift => app.export(cx)?,
@@ -803,6 +1009,8 @@ fn shell(app: App, cx: &mut Context<'_>) -> solor::Div {
                     Key::W => {
                         if let Some(path) = cx.read(state)?.tab().map(|tab| tab.file.path.clone()) {
                             app.close(cx, &path)?;
+                        } else if cfg!(target_os = "macos") {
+                            cx.read(state)?.request(Request::Quit);
                         }
                     }
                     Key::Z if !*cx.read(app.typing)? => app.history(cx, modifiers.shift)?,
@@ -815,12 +1023,16 @@ fn shell(app: App, cx: &mut Context<'_>) -> solor::Div {
             canvas::key(app, event, cx)
         })
         .on_key_up(move |event, cx| {
+            canvas::modifiers(app, event, cx)?;
             if event.key == Key::Space && cx.read(state)?.gesture.space {
                 cx.update_in_place(state, |studio| studio.gesture.space = false)?;
             }
             Ok(())
         })
-        .child(chrome::titlebar(app, cx).inert(app.player.map(Option::is_some)))
+        .child(frame.bar(
+            app.colors,
+            chrome::titlebar(app, cx).inert(app.player.map(Option::is_some)),
+        ))
         .child_match(view, move |view| {
             let view = view.clone();
             Some(component(move |cx| {
@@ -836,14 +1048,31 @@ fn shell(app: App, cx: &mut Context<'_>) -> solor::Div {
                     .child(canvas::view(app))
                     .child(layers::sidebar(app, cx))
                     .child(inspector::sidebar(app, cx))
-                    .child(canvas::toolbar(app, cx))
+                    .child(
+                        canvas::vector::toolbar(app, cx)
+                            .display(app.nodes.map(|p| ui::show(p.is_some()))),
+                    )
+                    .child_match(state.map(|s| s.gesture.crop.is_some()), move |&cropping| {
+                        Some(component(move |cx| {
+                            if cropping {
+                                canvas::crop::overlay(app, cx)
+                            } else {
+                                canvas::toolbar(app, cx)
+                            }
+                        }))
+                    })
+                    .child(assets::drag_preview(app))
             }))
         })
         .child(ui::overlay(app))
         .child(app.records.rename_dialog(app))
+        .child(canvas::svg::dialog(app))
         .child(app.records.delete_dialog(app))
+        .child(assets::dialog(app))
+        .child(app.assets.styles.dialog(app))
         .child(crate::servers::dialog(app))
         .child_when(app.player.map(Option::is_some), move || {
-            component(move |cx| crate::present::view(app, cx))
+            let motion = motion.clone();
+            component(move |cx| crate::present::view(app, cx, motion))
         })
 }

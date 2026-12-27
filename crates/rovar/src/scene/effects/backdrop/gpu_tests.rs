@@ -1,9 +1,9 @@
-use super::{Filter, Region};
 use crate::scene::artboard::Rect;
 use gpui::{
     Bounds, ContentMask, DevicePixels, EffectQuad, Quad, ScaledPixels, Scene, point, px, rgb, size,
 };
 use gpui_wgpu::{WgpuContext, WgpuExternalRendererConfig, WgpuRenderer, wgpu};
+use rovar_core::effects::backdrop::{Filter, Region};
 
 fn bounds(x: f32, y: f32, width: f32, height: f32) -> Bounds<ScaledPixels> {
     Bounds::new(

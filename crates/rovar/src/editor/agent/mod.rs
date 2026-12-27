@@ -596,8 +596,7 @@ impl Workspace {
                 "Media capture is not supported by the export renderer",
             ));
         }
-        let mut jobs = super::export::Snapshot::new(page)
-            .jobs([id].into(), window)
+        let mut jobs = super::export::jobs(page, [id].into(), window)
             .map_err(|e| Error::new("CAPTURE_FAILED", e.to_string()))?;
         let job = jobs.remove(0);
         let width = (job.bounds.width * params.scale as f32).ceil();

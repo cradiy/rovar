@@ -1,7 +1,7 @@
 use gpui::{
     Bounds, EffectShader, EffectUniforms, Pixels, Point, SubtreeBloomPass, SubtreeEffectPass,
 };
-pub(crate) use rovar_core::effects::backdrop::{Filter, Region, radius, supports_shape};
+pub(crate) use rovar_core::effects::backdrop::{Filter, supports_shape};
 
 #[cfg(all(test, not(target_family = "wasm")))]
 mod gpu_tests;

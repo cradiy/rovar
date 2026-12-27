@@ -26,39 +26,13 @@ struct Row {
 }
 
 impl Workspace {
-    fn common_export_presets(&self) -> Option<Vec<Preset>> {
-        let ids = self.selection_ids();
-        let mut values = ids
-            .iter()
-            .map(|id| self.hierarchy.exports.get(id).cloned().unwrap_or_default());
-        let first = values.next().unwrap_or_default();
-        values.all(|value| value == first).then_some(first)
-    }
-
     fn edit_export_presets(
         &mut self,
         group: Option<Group>,
         edit: impl Fn(&mut Vec<Preset>),
         cx: &mut Context<Self>,
     ) {
-        let before = self.snapshot_hierarchy();
-        for id in self.selection_ids() {
-            if !self.layer_editable(id) {
-                continue;
-            }
-            let presets = self.hierarchy.exports.entry(id).or_default();
-            edit(presets);
-            if presets.is_empty() {
-                self.hierarchy.exports.remove(&id);
-            }
-        }
-        if let Change::Hierarchy { value, .. } = &before
-            && *value != self.hierarchy
-        {
-            if group.is_none() {
-                self.history.borrow_mut().break_group();
-            }
-            self.history.borrow_mut().record(vec![before], group);
+        if self.change_export_presets(group, edit) {
             cx.notify();
         }
     }
@@ -81,7 +55,7 @@ impl Workspace {
         cx: &mut Context<Self>,
     ) {
         let selection = (self.pages.active.clone(), self.selection_ids());
-        let presets = self.common_export_presets().unwrap_or_default();
+        let presets = self.common_export_presets().unwrap_or_default().to_owned();
         if self.export.controls.selection != selection {
             self.close_export_menus(window, cx);
             self.export.controls = Controls {
@@ -100,11 +74,7 @@ impl Workspace {
                         return;
                     }
                     if let InputEvent::Change(value) = event {
-                        let suffix: String = value
-                            .chars()
-                            .filter(|c| !c.is_control() && !"/\\:*?\"<>|".contains(*c))
-                            .take(100)
-                            .collect();
+                        let suffix = rovar_core::export::sanitize_name(value);
                         this.edit_export_presets(
                             Some(Group::ExportSuffix(
                                 target.1.iter().copied().collect(),
@@ -147,28 +117,8 @@ impl Workspace {
         window: &Window,
         cx: &gpui::App,
     ) -> Result<Vec<Job>> {
-        let roots: BTreeSet<_> = self
-            .selection_ids()
-            .into_iter()
-            .filter(|id| {
-                self.hierarchy
-                    .exports
-                    .get(id)
-                    .is_some_and(|presets| !presets.is_empty())
-            })
-            .collect();
-        let jobs = self.export_jobs(roots.clone(), window, cx)?;
-        Ok(roots
-            .into_iter()
-            .zip(jobs)
-            .flat_map(|(id, job)| {
-                self.hierarchy.exports[&id].iter().map(move |preset| {
-                    let mut job = job.clone();
-                    job.preset = preset.clone();
-                    job
-                })
-            })
-            .collect())
+        rovar_export::Snapshot::<crate::render::svg::Host>::new(self.snapshot_page(cx))
+            .configured_jobs(self.selection_ids(), fragments(window))
     }
 
     pub(in crate::editor) fn export_properties(&self, cx: &mut Context<Self>) -> Div {
@@ -226,7 +176,6 @@ impl Workspace {
             })
             .children(
                 presets
-                    .as_deref()
                     .unwrap_or_default()
                     .iter()
                     .enumerate()
@@ -548,15 +497,7 @@ impl Workspace {
                 .spawn(async move {
                     let job = job?;
                     crate::render::raster::prepare().await?;
-                    let svg = job.svg()?;
-                    let scale = (320. / job.bounds.width.max(job.bounds.height).max(1.)).min(1.);
-                    let size = [
-                        (job.bounds.width * scale).ceil().max(1.) as u32,
-                        (job.bounds.height * scale).ceil().max(1.) as u32,
-                    ];
-                    let options = crate::render::svg::render_options(!job.text.is_empty())?;
-                    let png =
-                        crate::render::raster::render(&svg, size, scale, false, false, &options)?;
+                    let png = job.preview()?;
                     let mut pixels = image::load_from_memory(&png)?.into_rgba8();
                     for pixel in pixels.pixels_mut() {
                         pixel.0.swap(0, 2);

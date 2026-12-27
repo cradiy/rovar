@@ -1,194 +1,303 @@
-use super::{App, Canvas, button, field, heading, properties::selected, row, segment, show};
+mod actions;
+mod editor;
+mod media;
+mod property;
+mod transition;
+
+use super::{App, Canvas, button, field, heading, icon, properties::selected, row, show, ui};
 use crate::{document::Asset, layers};
-use rovar_core::presentation::{Action, Interaction, ScrollAxis, Trigger};
+use anyhow::Result;
+use rovar_core::presentation::{self, ScrollAxis, Trigger};
 use rovar_i18n::t;
-use solor::{Context, Div, SharedString, Signal, Styled, component, div, px, text};
+use solor::{
+    AnchorHandle, AnchorOptions, Context, Div, Overlay, OverlayPlacement, ParentElement,
+    SharedString, Signal, Styled, component, div, px, rgba, text,
+};
 use solor_widgets::{Select, SelectOption};
 use std::hash::{DefaultHasher, Hash, Hasher};
 
-fn scroll_container(e: &Canvas) -> bool {
-    selected(e)
-        .is_some_and(|id| e.hierarchy.layouts.contains_key(&id) || e.board_by_id(id).is_some())
+type Interaction = presentation::Interaction<Asset>;
+type Action = presentation::Action<Asset>;
+
+#[derive(Clone, PartialEq)]
+struct SelectedStep {
+    page: (std::path::PathBuf, String),
+    source: usize,
+    trigger: Trigger,
+    step: usize,
 }
 
-fn edit(e: &mut Canvas, f: impl FnOnce(&mut Interaction<Asset>)) {
-    let Some(id) = selected(e).filter(|&id| e.layer_editable(id)) else {
-        return;
-    };
-    let before = e.snapshot_hierarchy();
-    let item = e.hierarchy.interactions.entry(id).or_default();
-    f(item);
-    if item.is_empty() {
-        e.hierarchy.interactions.remove(&id);
-    }
-    e.history.borrow_mut().record(vec![before], None);
+#[derive(Clone, Copy)]
+pub(crate) struct Prototype {
+    pub enabled: Signal<bool>,
+    pub trigger: Signal<Trigger>,
+    selected: Signal<Option<SelectedStep>>,
 }
 
-fn description(e: &Canvas, action: &Action<Asset>) -> String {
-    let (name, target) = match action {
-        Action::Navigate { target } => ("prototype-navigate", Some(*target)),
-        Action::SetProperty { target, property } => (property.key(), Some(*target)),
-        Action::OpenOverlay { target, .. } => ("prototype-open-overlay", Some(*target)),
-        Action::ScrollTo { target } => ("prototype-scroll-to", Some(*target)),
-        Action::ChangeVariant { .. } => ("prototype-variant-action", None),
-        Action::CloseOverlay => ("prototype-close-overlay", None),
-        Action::Back => ("prototype-back", None),
-        Action::Media { target, .. } => ("prototype-media-control", Some(*target)),
-        Action::Multiple { .. } => ("prototype-actions", None),
-    };
-    target.map_or_else(
-        || t(name).to_owned(),
-        |id| format!("{} · {}", t(name), layers::label(e, id)),
-    )
-}
-
-fn add_action(app: App, cx: &mut Context<'_>, trigger: Signal<Trigger>) -> Select {
-    let mut add = vec![
-        SelectOption::new("back", t("prototype-back")),
-        SelectOption::new("close", t("prototype-close-overlay")),
-    ];
-    if let Some(e) = cx.read(app.state).ok().and_then(|s| s.editor()) {
-        for board in &e.boards {
-            for (name, key) in [
-                ("go", "prototype-navigate"),
-                ("show", "prototype-open-overlay"),
-            ] {
-                add.push(SelectOption::new(
-                    format!("{name}-{}", board.id),
-                    format!("{} · {}", t(key), board.name),
-                ));
-            }
+impl Prototype {
+    pub fn new(cx: &mut Context<'_>) -> Self {
+        Self {
+            enabled: cx.signal(false),
+            trigger: cx.signal(Trigger::Click),
+            selected: cx.signal(None),
         }
     }
-    field::select(app, None::<SharedString>, add)
-        .placeholder(format!("＋  {}", t("prototype-add-action")))
-        .on_change(move |value, cx| {
-            let trigger = *cx.read(trigger)?;
-            app.edit(cx, |e| {
-                let action = match value.as_str() {
-                    "back" => Action::Back,
-                    "close" => Action::CloseOverlay,
-                    raw => {
-                        let Some((kind, target)) = raw.split_once('-') else {
-                            return;
-                        };
-                        let Ok(target) = target.parse::<usize>() else {
-                            return;
-                        };
-                        if e.board_by_id(target).is_none() {
-                            return;
-                        }
-                        if kind == "go" {
-                            Action::Navigate { target }
-                        } else {
-                            Action::OpenOverlay {
-                                target,
-                                settings: Default::default(),
-                            }
-                        }
-                    }
-                };
-                edit(e, |item| {
-                    let mut actions = item
-                        .get(trigger)
-                        .map(Action::into_steps)
-                        .unwrap_or_default();
-                    actions.push(action);
-                    item.set(trigger, Action::from_steps(actions));
-                });
+
+    pub fn connection(
+        self,
+        cx: &Context<'_>,
+        studio: &crate::app::Studio,
+        source: usize,
+        world: rovar_core::geometry::Point,
+    ) -> Result<Option<presentation::connections::Connection<Asset>>> {
+        let Some(e) = studio.editor() else {
+            return Ok(None);
+        };
+        let trigger = *cx.read(self.trigger)?;
+        let step = cx
+            .read(self.selected)?
+            .as_ref()
+            .filter(|s| {
+                s.source == source
+                    && s.trigger == trigger
+                    && studio.editing_page().as_ref() == Some(&s.page)
             })
-        })
+            .map_or(0, |s| s.step);
+        Ok(Some(presentation::connections::Connection::new(
+            e,
+            source,
+            trigger,
+            step,
+            world,
+            || e.capture_page(|buffer| buffer),
+        )))
+    }
 }
 
-fn actions(app: App, cx: &mut Context<'_>, frames: Signal<u64>) -> Div {
-    let c = app.colors;
-    let hover = cx.signal(false);
-    let click = hover.derived(cx, |v| !*v).expect("click");
-    let trigger = hover
-        .derived(cx, |v| if *v { Trigger::Hover } else { Trigger::Click })
-        .expect("trigger");
-    let current =
-        move |e: &Canvas, trigger| e.hierarchy.interactions.get(&selected(e)?)?.get(trigger);
-    let count = cx
-        .derived(move |r| {
-            Ok(r.read(app.state)?
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Popup {
+    Add,
+    Action(usize),
+    Transition,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) struct ActionField {
+    pub source: usize,
+    pub trigger: Trigger,
+    pub index: usize,
+}
+
+impl ActionField {
+    pub fn menu(self) -> ui::Menu {
+        ui::Menu::Prototype(self.source, self.trigger, Popup::Action(self.index))
+    }
+
+    pub fn property(self, e: &Canvas) -> Option<(usize, &presentation::property::Property<Asset>)> {
+        if selected(e) != Some(self.source) {
+            return None;
+        }
+        let item = e.hierarchy.interactions.get(&self.source)?;
+        match item.action(self.trigger)?.steps().get(self.index)? {
+            Action::SetProperty { target, property } => Some((*target, property)),
+            _ => None,
+        }
+    }
+
+    pub fn edit(self, e: &mut Canvas, f: impl FnOnce(&mut presentation::paint::Paint<Asset>)) {
+        if selected(e) != Some(self.source) {
+            return;
+        }
+        e.edit_interaction(self.source, |item| {
+            if let Some(Action::SetProperty { property, .. }) =
+                item.step_mut(self.trigger, self.index)
+                && let Some(paint) = property.paint_mut()
+            {
+                f(paint);
+            }
+        });
+    }
+}
+
+#[derive(Clone, Copy)]
+struct Panel {
+    app: App,
+    source: usize,
+    trigger: Trigger,
+}
+
+impl Panel {
+    fn item(self, e: &Canvas) -> Option<&Interaction> {
+        e.hierarchy.interactions.get(&self.source)
+    }
+
+    fn steps(self, e: &Canvas) -> &[Action] {
+        self.item(e)
+            .and_then(|i| i.action(self.trigger))
+            .map_or(&[], Action::steps)
+    }
+
+    fn change(self, e: &mut Canvas, f: impl FnOnce(&mut Interaction)) {
+        if selected(e) == Some(self.source) {
+            e.edit_interaction(self.source, f);
+        }
+    }
+
+    fn edit(self, cx: &mut Context<'_>, f: impl FnOnce(&mut Interaction)) -> Result<()> {
+        self.app.edit(cx, |e| self.change(e, f))
+    }
+
+    fn close(self, cx: &mut Context<'_>) -> Result<()> {
+        cx.set(self.app.menu, None)?;
+        cx.focus(self.app.focus)
+    }
+
+    fn menu(self, popup: Popup) -> ui::Menu {
+        ui::Menu::Prototype(self.source, self.trigger, popup)
+    }
+
+    fn showing(self, popup: Popup, menu: Option<ui::Menu>) -> bool {
+        let wanted = self.menu(popup);
+        menu == Some(wanted)
+            || matches!(menu, Some(ui::Menu::Picker(f)) if f.action().is_some_and(|a| a.menu() == wanted))
+    }
+
+    fn open(self, cx: &mut Context<'_>, popup: Popup) -> Result<()> {
+        if let Popup::Action(step) = popup {
+            let selected = cx
+                .read(self.app.state)?
+                .editing_page()
+                .map(|page| SelectedStep {
+                    page,
+                    source: self.source,
+                    trigger: self.trigger,
+                    step,
+                });
+            cx.set(self.app.prototype.selected, selected)?;
+        }
+        cx.set(self.app.menu, Some(self.menu(popup)))
+    }
+
+    fn anchor(self, el: Div, popup: Popup) -> Div {
+        let menu = self.menu(popup);
+        let anchor = AnchorHandle::new();
+        let position = AnchorOptions::new().viewport_padding(px(12.));
+        let position = match popup {
+            Popup::Add => position.gap(px(6.)).alignment(solor::OverlayAlignment::End),
+            Popup::Action(_) => position.placement(OverlayPlacement::Left).gap(px(28.)),
+            Popup::Transition => position.placement(OverlayPlacement::Left).gap(px(116.)),
+        };
+        let overlay = Overlay::new(
+            self.app.menu.map(move |p| self.showing(popup, *p)),
+            move || {
+                component(move |cx| match popup {
+                    Popup::Add => self.add_menu(cx),
+                    Popup::Action(index) => editor::view(self, cx, index),
+                    Popup::Transition => transition::view(self, cx),
+                })
+            },
+        )
+        .anchored(anchor, position)
+        .dismiss_on_escape(false)
+        .consume_outside_pointer(false)
+        .ignore_declarer_on_outside_pointer(true)
+        .on_dismiss(move |cx| cx.set(self.app.menu, None));
+        el.track_anchor(anchor)
+            .cursor_pointer()
+            .on_click(move |cx| {
+                cx.focus(self.app.focus)?;
+                if *cx.read(self.app.menu)? == Some(menu) {
+                    self.close(cx)
+                } else {
+                    self.open(cx, popup)
+                }
+            })
+            .overlay(overlay)
+    }
+
+    fn behavior(self, cx: &mut Context<'_>) -> Div {
+        let app = self.app;
+        let c = app.colors;
+        let mut body = section(app)
+            .gap(px(16.))
+            .child(heading("prototype-behavior"));
+        let axes = [
+            ("prototype-scroll-none", ScrollAxis::None),
+            ("prototype-scroll-vertical", ScrollAxis::Vertical),
+            ("prototype-scroll-horizontal", ScrollAxis::Horizontal),
+            ("prototype-scroll-both", ScrollAxis::Both),
+        ];
+        let current = app.state.map(move |s| {
+            let axis = s
                 .editor()
-                .and_then(|e| current(e, *r.read(trigger).ok()?))
-                .map_or(0, |a| a.steps().len()))
-        })
-        .expect("action count");
+                .and_then(|e| self.item(e))
+                .map_or(ScrollAxis::None, |i| i.scroll);
+            axes.iter()
+                .find(|(_, a)| *a == axis)
+                .map(|(key, _)| SharedString::from(*key))
+        });
+        let axis = field::select(
+            app,
+            current,
+            axes.map(|(key, _)| SelectOption::new(key, t(key))),
+        )
+        .on_change(move |value, cx| {
+            if let Some((_, axis)) = axes.into_iter().find(|(key, _)| *key == value.as_str()) {
+                self.edit(cx, |item| item.scroll = axis)?;
+            }
+            Ok(())
+        });
+        body = body.child(
+            row()
+                .justify_between()
+                .display(app.state.map(move |s| {
+                    show(s.editor().is_some_and(|e| {
+                        e.hierarchy.layouts.contains_key(&self.source)
+                            || e.board_by_id(self.source).is_some()
+                    }))
+                }))
+                .child(text(t("prototype-scroll")).text_color(c.muted))
+                .child(div().w(px(136.)).child(axis)),
+        );
+        for (fixed, key) in [(true, "prototype-fixed"), (false, "prototype-pass-through")] {
+            let enabled = app
+                .state
+                .derived(cx, move |s| {
+                    s.editor()
+                        .and_then(|e| self.item(e))
+                        .is_some_and(|item| if fixed { item.fixed } else { item.pass_through })
+                })
+                .expect("prototype behavior");
+            body = body.child(field::toggle(app, t(key), enabled, move |v, cx| {
+                self.edit(cx, |item| {
+                    if fixed {
+                        item.fixed = v
+                    } else {
+                        item.pass_through = v
+                    }
+                })
+            }));
+        }
+        body
+    }
+}
+
+fn section(app: App) -> Div {
     div()
         .items_stretch()
-        .gap(px(14.))
-        .mt(px(12.))
-        .pt(px(12.))
+        .flex_shrink(0.)
         .border_t(px(1.))
-        .border_color(c.border)
-        .child(
-            text(app.state.map(|s| {
-                SharedString::from(
-                    s.editor()
-                        .and_then(|e| Some(layers::label(e, selected(e)?)))
-                        .unwrap_or_default(),
-                )
-            }))
-            .font_weight(600)
-            .truncate(),
-        )
-        .child(
-            row()
-                .bg(c.workspace)
-                .p(px(3.))
-                .rounded(px(10.))
-                .child(
-                    segment(cx, c, click, "", t("prototype-click"))
-                        .on_click(move |cx| cx.set(hover, false)),
-                )
-                .child(
-                    segment(cx, c, hover, "", t("prototype-hover"))
-                        .on_click(move |cx| cx.set(hover, true)),
-                ),
-        )
-        .child(
-            heading("prototype-actions")
-                .child(text(count.map(|n| SharedString::from(n.to_string()))).text_color(c.muted)),
-        )
-        .child(div().items_stretch().keyed_children(count, move |i| {
-            component(move |cx| {
-                let label = cx
-                    .derived(move |r| {
-                        let trigger = *r.read(trigger)?;
-                        let value = r.read(app.state)?.editor().and_then(|e| {
-                            Some(description(e, current(e, trigger)?.steps().get(i)?))
-                        });
-                        Ok(SharedString::from(value.unwrap_or_default()))
-                    })
-                    .expect("action summary");
-                row()
-                    .gap(px(6.))
-                    .h(px(36.))
-                    .border_b(px(1.))
-                    .border_color(c.border)
-                    .child(text(label).flex_1().truncate())
-                    .child(button(cx, c, "minus", 14.).on_click(move |cx| {
-                        let trigger = *cx.read(trigger)?;
-                        app.edit(cx, |e| {
-                            edit(e, |item| {
-                                if let Some(action) = item.get(trigger) {
-                                    let mut actions = action.into_steps();
-                                    if i < actions.len() {
-                                        actions.remove(i);
-                                        item.set(trigger, Action::from_steps(actions));
-                                    }
-                                }
-                            })
-                        })
-                    }))
-            })
-        }))
-        .child_match(frames, move |_| {
-            Some(component(move |cx| add_action(app, cx, trigger)))
-        })
+        .border_color(app.colors.border)
+        .py(px(18.))
+        .gap(px(14.))
+}
+
+fn caption(app: App, key: &'static str) -> Div {
+    row()
+        .h(px(16.))
+        .text_size(px(11.))
+        .text_color(app.colors.muted)
+        .child(text(t(key)))
 }
 
 fn starting_frame(app: App, cx: &mut Context<'_>) -> Select {
@@ -223,9 +332,114 @@ fn starting_frame(app: App, cx: &mut Context<'_>) -> Select {
     })
 }
 
-pub fn view(app: App, cx: &mut Context<'_>) -> Div {
+fn interaction(app: App, cx: &mut Context<'_>, source: usize, trigger: Signal<Trigger>) -> Div {
     let c = app.colors;
-    // Select owns its options. Rebuild only the two menus when their choices change.
+    let p = Panel {
+        app,
+        source,
+        trigger: Trigger::Click,
+    };
+    let master = app
+        .state
+        .derived(cx, move |s| {
+            Some(s.editor()?.hierarchy.components.get(&source)?.master)
+        })
+        .expect("source role");
+    let mut tabs = row().bg(c.workspace).rounded(px(7.)).p(px(2.)).gap(px(2.));
+    for (kind, label) in [
+        (Trigger::Click, "prototype-click"),
+        (Trigger::Hover, "prototype-hover"),
+    ] {
+        let active = trigger
+            .derived(cx, move |current| *current == kind)
+            .expect("active trigger");
+        tabs = tabs.child(
+            ui::segment(cx, c, active, "", t(label))
+                .rounded(px(5.))
+                .h(px(25.))
+                .border(px(0.))
+                .text_color(c.text)
+                .child(
+                    div()
+                        .size(px(5.))
+                        .rounded(px(3.))
+                        .bg(c.accent)
+                        .display(app.state.map(move |s| {
+                            show(
+                                s.editor()
+                                    .and_then(|e| p.item(e))
+                                    .and_then(|i| i.action(kind))
+                                    .is_some(),
+                            )
+                        })),
+                )
+                .on_click(move |cx| {
+                    p.close(cx)?;
+                    cx.set(trigger, kind)
+                }),
+        );
+    }
+    div()
+        .items_stretch()
+        .flex_shrink(0.)
+        .child(
+            section(app)
+                .child(
+                    row()
+                        .gap(px(8.))
+                        .min_h(px(22.))
+                        .child(
+                            icon(
+                                master.map(|m| {
+                                    if m.is_some() {
+                                        "diamond"
+                                    } else {
+                                        "mouse-pointer-2"
+                                    }
+                                }),
+                                15.,
+                            )
+                            .text_color(c.accent),
+                        )
+                        .child(
+                            div()
+                                .flex_1()
+                                .min_w(px(0.))
+                                .gap(px(4.))
+                                .child(
+                                    text(app.state.map(move |s| {
+                                        SharedString::from(
+                                            s.editor()
+                                                .map(|e| layers::label(e, source))
+                                                .unwrap_or_default(),
+                                        )
+                                    }))
+                                    .font_weight(600)
+                                    .truncate(),
+                                )
+                                .child_match(master, move |m| {
+                                    m.map(|main| {
+                                        caption(
+                                            app,
+                                            if main {
+                                                "prototype-main-component"
+                                            } else {
+                                                "prototype-instance"
+                                            },
+                                        )
+                                    })
+                                }),
+                        ),
+                )
+                .child(tabs)
+                .child_match(trigger, move |&trigger| {
+                    Some(component(move |cx| Panel { trigger, ..p }.actions(cx)))
+                }),
+        )
+        .child(p.behavior(cx))
+}
+
+pub fn view(app: App, cx: &mut Context<'_>) -> Div {
     let frames = app
         .state
         .derived(cx, |s| {
@@ -238,94 +452,38 @@ pub fn view(app: App, cx: &mut Context<'_>) -> Div {
             key.finish()
         })
         .expect("prototype frame choices");
-    let mut body = div()
-        .items_stretch()
-        .gap(px(14.))
-        .mt(px(8.))
-        .pt(px(14.))
-        .border_t(px(1.))
-        .border_color(c.border)
-        .child(heading("prototype-behavior"));
-    let axes = [
-        ("prototype-scroll-none", ScrollAxis::None),
-        ("prototype-scroll-vertical", ScrollAxis::Vertical),
-        ("prototype-scroll-horizontal", ScrollAxis::Horizontal),
-        ("prototype-scroll-both", ScrollAxis::Both),
-    ];
-    let current = app.state.map(move |s| {
-        let axis = s
-            .editor()
-            .and_then(|e| e.hierarchy.interactions.get(&selected(e)?))
-            .map_or(ScrollAxis::None, |i| i.scroll);
-        axes.iter()
-            .find(|(_, a)| *a == axis)
-            .map(|(key, _)| SharedString::from(*key))
-    });
-    let axis = field::select(
-        app,
-        current,
-        axes.map(|(key, _)| SelectOption::new(key, t(key))),
-    )
-    .on_change(move |value, cx| {
-        if cx.read(app.state)?.editor().is_some_and(scroll_container)
-            && let Some((_, axis)) = axes.into_iter().find(|(key, _)| *key == value.as_str())
-        {
-            app.edit(cx, |e| edit(e, |item| item.scroll = axis))?;
-        }
-        Ok(())
-    });
-    body = body.child(
-        row()
-            .display(
-                app.state
-                    .map(|s| show(s.editor().is_some_and(scroll_container))),
-            )
-            .gap(px(10.))
-            .child(text(t("prototype-scroll")).text_color(c.muted))
-            .child(div().flex_1().child(axis)),
-    );
-    for (fixed, key) in [(true, "prototype-fixed"), (false, "prototype-pass-through")] {
-        let enabled = app
-            .state
-            .derived(cx, move |s| {
-                s.editor()
-                    .and_then(|e| e.hierarchy.interactions.get(&selected(e)?))
-                    .is_some_and(|item| if fixed { item.fixed } else { item.pass_through })
-            })
-            .expect("prototype behavior");
-        body = body.child(field::toggle(app, t(key), enabled, move |v, cx| {
-            app.edit(cx, |e| {
-                edit(e, |item| {
-                    if fixed {
-                        item.fixed = v
-                    } else {
-                        item.pass_through = v
-                    }
-                })
-            })
-        }));
-    }
-    let selected = app
+    let source = app
         .state
-        .derived(cx, |s| s.editor().and_then(selected).is_some())
-        .expect("source");
+        .derived(cx, |s| Some((s.editing_page()?, selected(s.editor()?)?)))
+        .expect("prototype source");
+    let trigger = app.prototype.trigger;
     div()
         .items_stretch()
         .flex_1()
+        .min_h(px(0.))
         .overflow_y_scroll()
-        .gap(px(12.))
         .px(px(8.))
-        .py(px(6.))
-        .child(text(t("prototype-start")).text_color(c.muted))
-        .child_match(frames, move |_| {
-            Some(component(move |cx| starting_frame(app, cx)))
-        })
         .child(
             div()
                 .items_stretch()
-                .gap(px(12.))
-                .display(selected.map(|v| show(*v)))
-                .child(actions(app, cx, frames))
-                .child(body),
+                .flex_shrink(0.)
+                .gap(px(6.))
+                .pt(px(4.))
+                .pb(px(18.))
+                .child(caption(app, "prototype-start"))
+                .child_match(frames, move |_| {
+                    Some(component(move |cx| starting_frame(app, cx)))
+                }),
         )
+        .child_match(source, move |source| {
+            let id = source.as_ref().map(|(_, id)| *id);
+            Some(component(move |cx| match id {
+                Some(id) => interaction(app, cx, id, trigger),
+                None => section(app).child(ui::empty(
+                    app.colors,
+                    "mouse-pointer-2",
+                    t("prototype-select"),
+                )),
+            }))
+        })
 }

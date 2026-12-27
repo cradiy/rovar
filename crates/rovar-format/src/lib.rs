@@ -49,6 +49,24 @@ fn rewrite(snapshot: &Reader, target: &Path) -> Result<()> {
 
 /// Publish a new container only after the callback commits it successfully.
 pub fn write_atomic<T>(target: &Path, write: impl FnOnce(&mut Writer) -> Result<T>) -> Result<T> {
+    let (temporary, result) = stage(target, write)?;
+    rovar_storage::fs::rename(&temporary, target)?;
+    sync_parent(target)?;
+    Ok(result)
+}
+
+/// Publish a first save without exposing an incomplete container or replacing another file.
+pub fn create_atomic<T>(target: &Path, write: impl FnOnce(&mut Writer) -> Result<T>) -> Result<T> {
+    let (temporary, result) = stage(target, write)?;
+    temporary.persist_noclobber(target).map_err(|e| e.error)?;
+    sync_parent(target)?;
+    Ok(result)
+}
+
+fn stage<T>(
+    target: &Path,
+    write: impl FnOnce(&mut Writer) -> Result<T>,
+) -> Result<(rovar_storage::tempfile::TempPath, T)> {
     let directory = target.parent().unwrap_or(Path::new("."));
     let temporary = rovar_storage::tempfile::NamedTempFile::new_in(directory)?.into_temp_path();
     let mut output = Writer::create(&temporary)?;
@@ -58,9 +76,7 @@ pub fn write_atomic<T>(target: &Path, write: impl FnOnce(&mut Writer) -> Result<
         "Uncommitted container"
     );
     drop(output);
-    rovar_storage::fs::rename(&temporary, target)?;
-    sync_parent(target)?;
-    Ok(result)
+    Ok((temporary, result))
 }
 
 #[cfg(test)]

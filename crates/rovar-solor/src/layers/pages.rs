@@ -9,15 +9,14 @@ use rovar_core::document::Page;
 use rovar_i18n::{message, t};
 use solor::{
     Context, Div, Instant, ListScrollHandle, ScrollAlignment, SharedString, Signal, Styled,
-    TextShaper, component, div, keyboard::Key, pointer::PointerId, px, rgba, text,
-    text::TextInputState, uniform_list,
+    TextShaper, component, div, pointer::PointerId, px, rgba, text, uniform_list,
 };
 use solor_widgets::MenuItem;
 use std::time::Duration;
 
 const ROW: f32 = 34.;
 
-fn edit(
+pub(crate) fn edit(
     app: App,
     cx: &mut Context<'_>,
     f: impl FnOnce(&mut Canvas, &TextShaper) -> Result<bool>,
@@ -165,43 +164,11 @@ impl Panel {
             .expect("workspace")
             .editor()
             .and_then(|e| e.pages.entries.get(e.pages.index(&id)?))
-            .map(|p| p.page.name.as_str())
+            .map(|p| p.page.name.clone())
             .unwrap_or_default();
-        let mut input = TextInputState::new(name);
-        input.select_all();
-        let draft = cx.signal(input);
-        ui::input_frame(app, cx)
-            .px(px(8.))
-            .w_full()
-            .on_key_down(move |event, cx| {
-                if event.key == Key::Escape {
-                    cx.set(self.renaming, None)?;
-                    cx.set(app.typing, false)?;
-                    cx.focus(app.focus)?;
-                    cx.prevent_default();
-                }
-                Ok(())
-            })
-            .child(
-                ui::text_input(app, draft)
-                    .auto_focus(true)
-                    .on_submit(move |_, cx| cx.focus(app.focus))
-                    .on_blur(move |cx| {
-                        cx.set(app.typing, false)?;
-                        if cx.read(self.renaming)?.as_ref() != Some(&id) {
-                            return Ok(());
-                        }
-                        let name = cx.read(draft)?.text().to_owned();
-                        cx.set(self.renaming, None)?;
-                        cx.update_in_place(app.state, |s| {
-                            if let Some(e) = s.editor_mut()
-                                && e.rename_page(&id, &name)
-                            {
-                                s.changed();
-                            }
-                        })
-                    }),
-            )
+        super::editing::input(app, cx, self.renaming, id, name, |e, id, name| {
+            e.rename_page(id, name)
+        })
     }
 
     fn entry(self, index: usize, cx: &mut Context<'_>) -> Div {

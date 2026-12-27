@@ -5,6 +5,9 @@ authors.workspace = true
 edition = "2024"
 publish = false
 
+[features]
+audio-cover = ["dep:symphonia"]
+
 [dependencies]
 anyhow = "1"
 derive_more = { version = "2", features = ["add", "add_assign", "mul"] }
@@ -12,10 +15,12 @@ hex = "0.4"
 i_overlay = "9"
 kurbo = "0.13"
 rovar-format = { path = "../rovar-format" }
+rovar-svg = { path = "../rovar-svg" }
 serde = { version = "1", features = ["derive", "rc"] }
 # Component baselines contain JSON numbers and must survive save/load unchanged.
 serde_json = { version = "1", features = ["float_roundtrip"] }
 sha2 = "0.11"
+symphonia = { version = "0.6.1", optional = true, default-features = false, features = ["mp3", "flac", "aac", "isomp4", "ogg", "wav", "all-meta"] }
 taffy = { version = "0.10.1", default-features = false, features = [
   "std",
   "taffy_tree",

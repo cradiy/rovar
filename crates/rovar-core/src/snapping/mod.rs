@@ -198,6 +198,10 @@ impl Snapping {
     }
 
     pub fn snap_delta(&mut self, zoom: f32, delta: Point) -> Point {
+        self.snap_delta_on_axes(zoom, delta, [true; 2])
+    }
+
+    pub fn snap_delta_on_axes(&mut self, zoom: f32, delta: Point, axes: [bool; 2]) -> Point {
         self.guides.clear();
         self.gaps.clear();
         if (delta.x.abs() + delta.y.abs()) * zoom < 3. {
@@ -207,7 +211,10 @@ impl Snapping {
             return delta;
         };
         let mut snapped = delta;
-        for axis in 0..2 {
+        for (axis, enabled) in axes.into_iter().enumerate() {
+            if !enabled {
+                continue;
+            }
             let (start, len, offset) = if axis == 0 {
                 (r.x, r.width, delta.x)
             } else {

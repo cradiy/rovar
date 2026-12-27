@@ -73,22 +73,6 @@ pub(crate) fn render(
     }
     #[cfg(not(target_family = "wasm"))]
     {
-        let tree = resvg::usvg::Tree::from_str(svg, options)?;
-        if vector {
-            return Ok(tree
-                .to_string(&resvg::usvg::WriteOptions::default())
-                .into_bytes());
-        }
-        let mut pixels = resvg::tiny_skia::Pixmap::new(size[0], size[1])
-            .ok_or_else(|| anyhow::anyhow!("Invalid render dimensions"))?;
-        if preview {
-            pixels.fill(resvg::tiny_skia::Color::from_rgba8(18, 20, 25, 255));
-        }
-        resvg::render(
-            &tree,
-            resvg::tiny_skia::Transform::from_scale(scale, scale),
-            &mut pixels.as_mut(),
-        );
-        Ok(pixels.encode_png()?)
+        rovar_svg::render(svg, size, scale, preview, vector, options).map_err(anyhow::Error::msg)
     }
 }

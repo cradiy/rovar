@@ -1,0 +1,401 @@
+use crate::{
+    app::{App, Studio},
+    chrome::{Frame, Mode},
+    inspector::{field, typography},
+    ui::{self, Menu, Palette, alpha, center, icon, row},
+};
+use rovar_core::text::SYSTEM_FONT;
+use rovar_i18n::{Language, t};
+use solor::{Context, Div, Styled, div, percent, px, rgba, text};
+use solor_widgets::SelectOption;
+
+#[cfg(any(unix, windows))]
+mod skill;
+#[cfg(any(unix, windows))]
+mod updates;
+#[cfg(any(unix, windows))]
+pub use updates::Updates;
+
+#[derive(Clone, Copy, PartialEq)]
+pub enum Section {
+    General,
+    Appearance,
+    #[cfg(any(unix, windows))]
+    Ai,
+    About,
+}
+
+impl Section {
+    fn labels(self) -> (&'static str, &'static str, &'static str) {
+        match self {
+            Self::General => (
+                "settings-2",
+                "settings-general",
+                "settings-general-description",
+            ),
+            Self::Appearance => (
+                "palette",
+                "settings-appearance",
+                "settings-appearance-description",
+            ),
+            #[cfg(any(unix, windows))]
+            Self::Ai => (
+                "sparkles",
+                "settings-skill-title",
+                "settings-ai-description",
+            ),
+            Self::About => ("info", "settings-about", "settings-about-description"),
+        }
+    }
+}
+
+pub fn font(s: &Studio) -> &str {
+    if cfg!(target_os = "linux") {
+        s.library.config["ui_font"]
+            .as_str()
+            .filter(|s| !s.is_empty())
+            .unwrap_or(SYSTEM_FONT)
+    } else {
+        SYSTEM_FONT
+    }
+}
+
+fn card(c: Palette) -> Div {
+    div()
+        .items_stretch()
+        .flex_shrink(0.)
+        .p(px(22.))
+        .rounded(px(14.))
+        .bg(c.panel)
+        .border(px(1.))
+        .border_color(alpha(c.text, 15))
+}
+
+#[cfg(any(unix, windows))]
+fn action(
+    cx: &mut Context<'_>,
+    c: Palette,
+    primary: impl Into<solor::style::Property<bool>>,
+) -> Div {
+    let hover = cx.signal(false);
+    let primary = primary.into();
+    let state = cx
+        .derived(move |r| Ok((r.read_prop(&primary)?, *r.read(hover)?)))
+        .expect("settings action");
+    center()
+        .h(px(34.))
+        .px(px(14.))
+        .gap(px(7.))
+        .flex_shrink(0.)
+        .rounded(px(8.))
+        .cursor_pointer()
+        .on_hover(move |over, cx| cx.set(hover, over))
+        .bg(state.map(move |(primary, over)| {
+            if *over {
+                c.hover
+            } else if *primary {
+                c.selected
+            } else {
+                c.input
+            }
+        }))
+        .text_color(state.map(move |(primary, _)| if *primary { c.accent } else { c.text }))
+}
+
+#[cfg(any(unix, windows))]
+fn footer(c: Palette) -> Div {
+    row()
+        .justify_between()
+        .gap(px(16.))
+        .pt(px(22.))
+        .border_t(px(1.))
+        .border_color(c.border)
+}
+
+fn choice(
+    app: App,
+    label: &'static str,
+    key: &'static str,
+    value: &str,
+    options: impl IntoIterator<Item = SelectOption>,
+) -> Div {
+    row()
+        .justify_between()
+        .gap(px(20.))
+        .child(text(t(label)))
+        .child(
+            div().w(px(230.)).child(
+                field::select(app, value, options)
+                    .style_with_cx(|style, _, _| {
+                        style.height = px(34.);
+                        style.radius = px(6.);
+                        Ok(())
+                    })
+                    .on_change(move |value, cx| {
+                        if key == "language"
+                            && let Some(lang) = Language::available()
+                                .into_iter()
+                                .find(|l| l.id() == value.as_str())
+                        {
+                            rovar_i18n::set_language(lang);
+                        }
+                        app.preference(cx, key, value.as_str())
+                    }),
+            ),
+        )
+}
+
+fn general(app: App) -> Div {
+    card(app.colors).child(choice(
+        app,
+        "language",
+        "language",
+        rovar_i18n::preference().id(),
+        Language::available()
+            .into_iter()
+            .map(|lang| SelectOption::new(lang.id(), lang.label())),
+    ))
+}
+
+fn appearance(app: App, cx: &mut Context<'_>, frame: &Frame) -> Div {
+    let c = app.colors;
+    let s = cx.read(app.state).expect("preferences");
+    let config = &s.library.config;
+    let mut content = div().items_stretch().gap(px(28.)).child(
+        card(c).child(choice(
+            app,
+            "settings-theme",
+            "theme",
+            config["theme"].as_str().unwrap_or("system"),
+            [
+                ("system", "theme-system"),
+                ("light", "theme-light"),
+                ("dark", "theme-dark"),
+            ]
+            .map(|(value, key)| SelectOption::new(value, t(key))),
+        )),
+    );
+    if cfg!(target_os = "linux") {
+        let family = typography::family_name(font(s)).to_owned();
+        let mode = Mode::from_config(config);
+        let pending = mode != frame.mode;
+        let field = ui::input_frame(app, cx)
+            .px(px(9.))
+            .h(px(32.))
+            .gap(px(8.))
+            .child(text(family).flex_1().truncate())
+            .child(icon("chevron-down", 12.).text_color(c.muted));
+        content = content
+            .child(
+                card(c)
+                    .gap(px(10.))
+                    .child(
+                        row()
+                            .justify_between()
+                            .child(text(t("settings-ui-font")))
+                            .child(
+                                center()
+                                    .text_size(px(11.))
+                                    .text_color(c.accent)
+                                    .cursor_pointer()
+                                    .child(text(t("settings-use-system-font")))
+                                    .on_click(move |cx| app.preference(cx, "ui_font", SYSTEM_FONT)),
+                            ),
+                    )
+                    .child(ui::menu_button(app, Menu::InterfaceFont, field))
+                    .child(
+                        div()
+                            .px(px(14.))
+                            .h(px(54.))
+                            .rounded(px(8.))
+                            .bg(c.workspace)
+                            .justify_center()
+                            .text_size(px(16.))
+                            .child(text(t("settings-font-preview"))),
+                    ),
+            )
+            .child(
+                card(c)
+                    .gap(px(8.))
+                    .child(choice(
+                        app,
+                        "settings-titlebar",
+                        "titlebar",
+                        mode.id(),
+                        [
+                            (Mode::Compact, "settings-titlebar-inline"),
+                            (Mode::Hidden, "settings-titlebar-hidden"),
+                            (Mode::System, "settings-titlebar-system"),
+                        ]
+                        .map(|(value, label)| SelectOption::new(value.id(), t(label))),
+                    ))
+                    .child(
+                        text(t(if pending {
+                            "settings-restart-pending"
+                        } else {
+                            "settings-titlebar-hint"
+                        }))
+                        .text_size(px(11.))
+                        .text_color(if pending {
+                            c.accent
+                        } else {
+                            c.muted
+                        }),
+                    ),
+            );
+    }
+    content
+}
+
+fn about(app: App) -> Div {
+    let c = app.colors;
+    let info = card(c)
+        .gap(px(5.))
+        .child(text(format!("Rovar {}", env!("CARGO_PKG_VERSION"))))
+        .child(
+            text(format!(
+                "{} ({})",
+                std::env::consts::OS,
+                std::env::consts::ARCH
+            ))
+            .text_size(px(11.))
+            .text_color(c.muted),
+        );
+    #[cfg(any(unix, windows))]
+    let info = info.child(app.updates.panel(app));
+    info
+}
+
+fn entry(cx: &mut Context<'_>, c: Palette, active: bool) -> Div {
+    let hover = cx.signal(false);
+    row()
+        .gap(px(10.))
+        .px(px(12.))
+        .h(px(40.))
+        .rounded(px(9.))
+        .cursor_pointer()
+        .on_hover(move |v, cx| cx.set(hover, v))
+        .bg(hover.map(move |v| {
+            if active {
+                c.selected
+            } else if *v {
+                c.hover
+            } else {
+                rgba(0)
+            }
+        }))
+        .text_color(hover.map(move |v| if active || *v { c.text } else { c.muted }))
+}
+
+pub fn view(app: App, cx: &mut Context<'_>, frame: &Frame, active: Section) -> Div {
+    let c = app.colors;
+    let mut sidebar = div()
+        .items_stretch()
+        .gap(px(4.))
+        .w(percent(20.))
+        .min_w(px(176.))
+        .max_w(px(224.))
+        .flex_shrink(0.)
+        .border_r(px(1.))
+        .border_color(alpha(c.text, 13))
+        .py(px(24.))
+        .px(px(16.))
+        .child(
+            div()
+                .px(px(12.))
+                .mb(px(22.))
+                .child(text(t("settings")).font_weight(600).text_size(px(20.))),
+        );
+    for section in [
+        Section::General,
+        Section::Appearance,
+        #[cfg(any(unix, windows))]
+        Section::Ai,
+        Section::About,
+    ] {
+        let (glyph, title, _) = section.labels();
+        sidebar = sidebar.child(
+            entry(cx, c, section == active)
+                .child(icon(glyph, 16.))
+                .child(text(t(title)))
+                .when(section != active, |e| {
+                    e.on_click(move |cx| app.settings_section(cx, section))
+                }),
+        );
+    }
+    let (_, title, description) = active.labels();
+    let content = match active {
+        Section::General => general(app),
+        Section::Appearance => appearance(app, cx, frame),
+        #[cfg(any(unix, windows))]
+        Section::Ai => skill::panel(app, cx),
+        Section::About => about(app),
+    };
+    let back = entry(cx, c, false)
+        .gap(px(8.))
+        .px(px(10.))
+        .h(px(32.))
+        .child(icon("arrow-left", 16.))
+        .child(text(t("settings-back")))
+        .on_click(move |cx| app.back(cx));
+    div()
+        .w_full()
+        .h_full()
+        .items_stretch()
+        .bg(c.workspace)
+        .text_size(px(13.))
+        .text_color(c.text)
+        .track_focus(app.focus)
+        .focusable()
+        .auto_focus()
+        .on_key_down(move |event, cx| {
+            #[cfg(any(unix, windows))]
+            if *cx.read(app.updates.open)? {
+                return Ok(());
+            }
+            if !cx.is_default_prevented() && event.key == solor::keyboard::Key::Escape {
+                if cx.read(app.menu)?.is_some() {
+                    cx.set(app.menu, None)?;
+                    cx.focus(app.focus)?;
+                } else {
+                    app.back(cx)?;
+                }
+                cx.prevent_default();
+            }
+            Ok(())
+        })
+        .child(frame.bar(c, row().pl(px(16.)).child(back)))
+        .child(
+            div()
+                .flex_1()
+                .min_h(px(0.))
+                .flex_row()
+                .items_stretch()
+                .child(sidebar)
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w(px(0.))
+                        .overflow_y_scroll()
+                        .items_center()
+                        .px(px(28.))
+                        .py(px(48.))
+                        .child(
+                            div()
+                                .items_stretch()
+                                .w_full()
+                                .max_w(px(720.))
+                                .gap(px(34.))
+                                .flex_shrink(0.)
+                                .child(
+                                    div()
+                                        .gap(px(10.))
+                                        .child(text(t(title)).font_weight(600).text_size(px(26.)))
+                                        .child(text(t(description)).text_color(c.muted)),
+                                )
+                                .child(content),
+                        ),
+                ),
+        )
+        .child(ui::overlay(app))
+}

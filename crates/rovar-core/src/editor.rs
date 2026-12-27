@@ -1,8 +1,12 @@
 //! Editable state for one open document. A host can attach its native input
 //! handler to each text box or use the shared text buffer directly.
+mod appearance;
+mod arrange;
 mod buffers;
 mod clipboard;
 pub use clipboard::{Duplicate, LayerClipboard, LayerFragment, Paste};
+mod components;
+pub use components::Placement;
 mod edit;
 mod layers;
 mod layout;
@@ -13,6 +17,7 @@ pub use page::Session;
 mod scene;
 mod transform;
 mod tree;
+mod vector;
 use crate::{
     boolean,
     document::Page,
@@ -136,15 +141,19 @@ impl<A: Clone, T> Editor<A, T> {
         self.texts.get_mut(index)
     }
 
+    pub fn single_selection(&self) -> Option<usize> {
+        match self.multi_selection.len() {
+            0 => self.selected_text.or(self.selected_shape).or(self.selected),
+            1 => self.multi_selection.first().copied(),
+            _ => None,
+        }
+    }
+
     pub fn selection_ids(&self) -> BTreeSet<usize> {
         if !self.multi_selection.is_empty() {
             self.multi_selection.clone()
         } else {
-            self.selected_text
-                .or(self.selected_shape)
-                .or(self.selected)
-                .into_iter()
-                .collect()
+            self.single_selection().into_iter().collect()
         }
     }
 

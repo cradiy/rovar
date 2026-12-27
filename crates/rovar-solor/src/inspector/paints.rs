@@ -32,24 +32,29 @@ fn stack(e: &Canvas, stroke: bool) -> Option<Stack> {
     })
 }
 
+pub(super) fn current(
+    e: &Canvas,
+    stroke: bool,
+    entry: Option<(uuid::Uuid, Field)>,
+) -> Option<Field> {
+    let stack = stack(e, stroke)?;
+    Some(
+        entry
+            .filter(|&(owner, f)| {
+                Field::owner(e) == Some(owner) && (stack.start..stack.end).contains(&f.index)
+            })
+            .map_or(Field::layer(stroke, stack.start), |(_, f)| f),
+    )
+}
+
 pub(super) fn active(app: App, cx: &mut Context<'_>, stroke: bool) -> Signal<Field> {
     cx.derived(move |r| {
         let entry = r.read(app.paint.active)?[stroke as usize];
         let index = r
             .read(app.state)?
             .editor()
-            .and_then(|e| {
-                let stack = stack(e, stroke)?;
-                Some(
-                    entry
-                        .filter(|&(owner, f)| {
-                            Field::owner(e) == Some(owner)
-                                && (stack.start..stack.end).contains(&f.index)
-                        })
-                        .map_or(stack.start, |(_, f)| f.index),
-                )
-            })
-            .unwrap_or_default();
+            .and_then(|e| current(e, stroke, entry))
+            .map_or(0, |f| f.index);
         Ok(Field::layer(stroke, index))
     })
     .expect("active paint layer")
@@ -367,6 +372,10 @@ pub(super) fn inline_values(app: App, field: Field) -> Div {
     values(app, field, Row::Inline)
 }
 
+pub(super) fn solid_values(app: App, field: Field) -> Div {
+    values(app, field, Row::Layer)
+}
+
 fn values(app: App, field: Field, kind: Row) -> Div {
     row()
         .min_w(px(0.))
@@ -396,7 +405,7 @@ fn value_row(app: App, cx: &mut Context<'_>, field: Field, kind: Row) -> Div {
             entry.child(field::string(app, field)),
             field::inline_number(app, field.alpha(), "%"),
         )
-    } else if field.background() {
+    } else if field.solid_only() {
         (
             entry.child(field::string(app, field)),
             field::number(app, field.alpha(), "%"),

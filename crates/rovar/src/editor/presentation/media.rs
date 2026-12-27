@@ -2,46 +2,6 @@ use super::*;
 use std::cell::RefCell;
 use uic::components::input::{Input, InputAppearance};
 
-pub(super) const COMMANDS: [MediaCommand; 11] = [
-    MediaCommand::Play,
-    MediaCommand::Pause,
-    MediaCommand::Toggle,
-    MediaCommand::Restart,
-    MediaCommand::SeekBy { seconds: 10 },
-    MediaCommand::SeekBy { seconds: -10 },
-    MediaCommand::SeekTo { seconds: 0 },
-    MediaCommand::Rate { percent: 150 },
-    MediaCommand::Volume { percent: 50 },
-    MediaCommand::Mute,
-    MediaCommand::Unmute,
-];
-
-pub(super) fn label(command: MediaCommand) -> &'static str {
-    match command {
-        MediaCommand::Play => "prototype-media-play",
-        MediaCommand::Pause => "prototype-media-pause",
-        MediaCommand::Toggle => "prototype-media-toggle",
-        MediaCommand::Restart => "prototype-media-restart",
-        MediaCommand::SeekBy { seconds } if seconds < 0 => "prototype-media-rewind",
-        MediaCommand::SeekBy { .. } => "prototype-media-forward",
-        MediaCommand::SeekTo { .. } => "prototype-media-seek",
-        MediaCommand::Rate { .. } => "prototype-media-rate",
-        MediaCommand::Volume { .. } => "prototype-media-volume",
-        MediaCommand::Mute => "prototype-media-mute",
-        MediaCommand::Unmute => "prototype-media-unmute",
-    }
-}
-
-fn parameter(command: MediaCommand) -> Option<(&'static str, f64)> {
-    Some(match command {
-        MediaCommand::SeekBy { seconds } => ("prototype-media-seconds", f64::from(seconds).abs()),
-        MediaCommand::SeekTo { seconds } => ("prototype-media-time", f64::from(seconds)),
-        MediaCommand::Rate { percent } => ("prototype-media-speed", f64::from(percent) / 100.),
-        MediaCommand::Volume { percent } => ("prototype-media-level", f64::from(percent)),
-        _ => return None,
-    })
-}
-
 type Target = (usize, usize, Trigger, usize, Action);
 
 pub(super) struct State {
@@ -71,9 +31,7 @@ impl State {
 
 impl Workspace {
     pub(super) fn prototype_media(&self, cx: &gpui::App) -> Vec<(usize, String)> {
-        self.shapes
-            .iter()
-            .filter(|s| s.kind.is_playable() && !self.effective_layer(s.layer, s.board).hidden)
+        self.prototype_media_targets()
             .map(|s| (s.id, self.layer_name(s.id, cx)))
             .collect()
     }
@@ -104,7 +62,7 @@ impl Workspace {
         {
             return;
         }
-        let Some((_, previous)) = parameter(command) else {
+        let Some(previous) = command.parameter() else {
             return;
         };
         let value = self
@@ -117,29 +75,7 @@ impl Workspace {
             .parse::<f64>()
             .ok()
             .filter(|v| v.is_finite());
-        let updated = value.and_then(|value| {
-            Some(match command {
-                MediaCommand::SeekBy { seconds } if (1. ..=86400.).contains(&value) => {
-                    MediaCommand::SeekBy {
-                        seconds: value.round() as i32 * seconds.signum(),
-                    }
-                }
-                MediaCommand::SeekTo { .. } if (0. ..=86400.).contains(&value) => {
-                    MediaCommand::SeekTo {
-                        seconds: value.round() as u32,
-                    }
-                }
-                MediaCommand::Rate { .. } if (0.25..=4.).contains(&value) => MediaCommand::Rate {
-                    percent: (value * 100.).round() as u16,
-                },
-                MediaCommand::Volume { .. } if (0. ..=100.).contains(&value) => {
-                    MediaCommand::Volume {
-                        percent: value.round() as u8,
-                    }
-                }
-                _ => return None,
-            })
-        });
+        let updated = value.and_then(|value| command.with_parameter(value));
         if let Some(command) = updated {
             self.set_prototype_action(
                 id,
@@ -150,8 +86,8 @@ impl Workspace {
             );
         }
         let value = updated
-            .and_then(parameter)
-            .map_or(previous, |(_, value)| value);
+            .and_then(MediaCommand::parameter)
+            .map_or(previous.value, |parameter| parameter.value);
         self.presentation
             .media
             .input
@@ -178,10 +114,11 @@ impl Workspace {
                     .child(t("prototype-media-operation")),
             )
             .child(self.presentation_menu(Some(id), controls::Menu::MediaControl, cx));
-        let Some((label, value)) = parameter(command) else {
+        let Some(parameter) = command.parameter() else {
             self.presentation.media.target.replace(None);
             return Some(el);
         };
+        let (label, value) = (parameter.label, parameter.value);
         let key = Some((
             self.pages.generation,
             id,

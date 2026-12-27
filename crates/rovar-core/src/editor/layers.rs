@@ -131,9 +131,7 @@ impl<A: Clone + PartialEq, T> Editor<A, T> {
         self.selected = None;
         self.selected_text = None;
         self.selected_shape = None;
-        self.selected_node = None;
-        self.vector_edit = None;
-        self.vector_hover = None;
+        self.end_vector_edit();
         self.multi_selection.clear();
         if ids.len() == 1
             && let Some(&id) = ids.first()
