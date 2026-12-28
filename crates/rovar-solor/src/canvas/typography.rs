@@ -2,30 +2,38 @@ use super::render::{
     color::{ink, rgba},
     origin, project, size,
 };
-use crate::{app::App, ui::input_style};
+use crate::{app::App, ui};
 use anyhow::Result;
 use rovar_core::{
     document::Text,
-    geometry::{Point, Rect, point},
-    text::{self, SYSTEM_FONT, StyledText, TextStyle},
+    geometry::{Point, Rect, around, center, point},
+    text::{self, SYSTEM_FONT, StyledText, TextFormat, TextStyle},
     viewport::Viewport,
 };
 #[cfg(not(target_family = "wasm"))]
 use solor::text::StyledParagraph;
 use solor::{
     Context, Div, PaintContext, Rgba, Signal, Styled, TextShaper, div,
+    keyboard::{Key, KeyEvent, Modifier::Secondary},
     layout::Query,
     px,
-    style::{FontStyle, TextAlign, TextAttributes, Typography},
-    text::{FontFamily, FontRun, InkRun, TextInputState, TextRuns, VerticalAlign},
+    semantics::Role,
+    style::{FontStyle, TextAlign, TextAttributes, Transform, Typography},
+    text::{FontFamily, FontRun, InkRun, TextInputState, TextRuns, TextSelection, VerticalAlign},
 };
 #[cfg(target_family = "wasm")]
 mod browser;
 #[cfg(target_family = "wasm")]
 use browser::StyledParagraph;
-use solor_widgets::TextArea;
-use std::{cell::RefCell, collections::HashMap, rc::Rc};
+use std::{
+    cell::{Cell, RefCell},
+    collections::HashMap,
+    rc::Rc,
+};
 use uuid::Uuid;
+
+mod editing;
+mod rotation;
 
 #[cfg(not(target_family = "wasm"))]
 pub async fn font_families() -> std::io::Result<Vec<String>> {
@@ -74,6 +82,19 @@ fn slant(s: &TextStyle) -> FontStyle {
         FontStyle::Normal
     }
 }
+
+fn alignment(align: text::TextAlign) -> TextAlign {
+    match align {
+        text::TextAlign::Left => TextAlign::Left,
+        text::TextAlign::Center => TextAlign::Center,
+        text::TextAlign::Right => TextAlign::Right,
+    }
+}
+
+fn rotation(angle: f32) -> Rc<[Transform]> {
+    Rc::from([Transform::RotateDegrees(angle)])
+}
+
 pub(crate) fn attributes(s: &TextStyle, zoom: f32) -> Typography {
     Typography {
         size: px(s.size * zoom),
@@ -83,11 +104,7 @@ pub(crate) fn attributes(s: &TextStyle, zoom: f32) -> Typography {
             font_family: Some(font_family(&s.family)),
             font_style: Some(slant(s)),
             font_weight: Some(s.weight as u16),
-            text_align: Some(match s.align {
-                text::TextAlign::Left => TextAlign::Left,
-                text::TextAlign::Center => TextAlign::Center,
-                text::TextAlign::Right => TextAlign::Right,
-            }),
+            text_align: Some(alignment(s.align)),
             ..Default::default()
         })),
         ..Default::default()
@@ -163,12 +180,13 @@ struct Entry {
     zoom: f32,
     width: f32,
     styles: StyledText,
-    paragraph: StyledParagraph,
+    paragraph: Rc<StyledParagraph>,
 }
 
 #[derive(Default)]
 pub struct Cache {
     entries: RefCell<HashMap<Uuid, Entry>>,
+    rotated: rotation::Tiles,
 }
 
 impl Cache {
@@ -207,18 +225,20 @@ impl Cache {
                     zoom,
                     width: rect.width,
                     styles: t.styles.clone(),
-                    paragraph,
+                    paragraph: Rc::new(paragraph),
                 },
             );
         }
         let para = &entries[&text.uid].paragraph;
         let s = &t.styles.default;
+        let color = ink(s.fill_mode, s.color, &s.gradient, 1.);
+        if text.layer.rotation != 0. {
+            return self
+                .rotated
+                .paint(cx, para, rect, text.layer.rotation, color);
+        }
         cx.with_offset(origin(rect.origin()), |cx| {
-            para.paint(
-                cx,
-                size(rect.width, rect.height),
-                ink(s.fill_mode, s.color, &s.gradient, 1.),
-            )
+            para.paint(cx, size(rect.width, rect.height), color)
         })
     }
 
@@ -231,7 +251,39 @@ impl Cache {
                 .map(|t| t.uid)
                 .collect::<std::collections::HashSet<_>>();
             entries.retain(|uid, _| live.contains(uid));
+            self.rotated.prune();
         }
+    }
+
+    pub(super) fn paint_selection(
+        &self,
+        cx: &mut PaintContext<'_>,
+        text: &rovar_core::editor::TextBox,
+        rect: Rect,
+        accent: Rgba,
+    ) -> Result<()> {
+        let entries = self.entries.borrow();
+        let Some(entry) = entries.get(&text.uid) else {
+            return Ok(());
+        };
+        let mut bands = Vec::new();
+        entry.paragraph.paragraph().visit_range_bounds(
+            text.editor.selection(),
+            size(rect.width, rect.height),
+            |at, extent| {
+                let top = point(at.x.get(), at.y.get());
+                let w = point(extent.width.get().max(2.), 0.);
+                let h = point(0., extent.height.get());
+                let corners = [top, top + w, top + w + h, top + h];
+                let project =
+                    |p| origin(around(rect.origin() + p, center(rect), text.layer.rotation));
+                bands.push(corners.map(project));
+            },
+        );
+        for band in bands {
+            cx.fill_polygon(band, ui::alpha(accent, 81))?;
+        }
+        Ok(())
     }
 }
 
@@ -333,64 +385,33 @@ impl Label {
     }
 }
 
-fn sync(
+pub(super) fn format_shortcut(event: &KeyEvent) -> Option<TextFormat> {
+    if Key::B.with(Secondary).matches(event) {
+        Some(TextFormat::Bold)
+    } else if Key::I.with(Secondary).matches(event) {
+        Some(TextFormat::Italic)
+    } else if Key::U.with(Secondary).matches(event) {
+        Some(TextFormat::Underline)
+    } else {
+        None
+    }
+}
+
+#[derive(Clone, Copy, PartialEq)]
+struct InputRevision {
+    text: std::num::NonZeroU64,
+    selection: TextSelection,
+    zoom: f32,
+}
+
+#[derive(Clone, Copy)]
+struct Editing {
     app: App,
-    cx: &mut Context<'_>,
     id: usize,
     uid: Uuid,
     input: Signal<TextInputState>,
-) -> Result<()> {
-    let buffer = cx.read(input)?;
-    let selection = buffer.selection();
-    let Some(active) = cx
-        .read(app.state)?
-        .editor()
-        .and_then(|e| e.selected_text())
-        .filter(|t| t.uid == uid)
-    else {
-        return Ok(());
-    };
-    let changed = (active.editor.content != buffer.text()).then(|| buffer.text().to_owned());
-    cx.update_in_place(app.state, |s| {
-        if s.gesture.text != Some(id) {
-            return;
-        }
-        let Some(e) = s.editor_mut() else { return };
-        let Some(t) = e.texts.iter_mut().find(|t| t.uid == uid) else {
-            return;
-        };
-        t.editor.editing = true;
-        if let Some(content) = changed.as_deref() {
-            let old = &t.editor.content;
-            let common = |a: char, b: char| a == b;
-            let start = old
-                .chars()
-                .zip(content.chars())
-                .take_while(|&(a, b)| common(a, b))
-                .map(|(ch, _)| ch.len_utf8())
-                .sum::<usize>();
-            let suffix = old[start..]
-                .chars()
-                .rev()
-                .zip(content[start..].chars().rev())
-                .take_while(|&(a, b)| common(a, b))
-                .map(|(ch, _)| ch.len_utf8())
-                .sum::<usize>();
-            let range = start..old.len() - suffix;
-            e.history.borrow_mut().replace_text(
-                id,
-                &mut t.editor,
-                range,
-                &content[start..content.len() - suffix],
-                true,
-            );
-        }
-        t.editor.move_cursor(selection.anchor, false);
-        t.editor.move_cursor(selection.head, true);
-        if changed.is_some() {
-            s.changed();
-        }
-    })
+    zoom: Signal<f32>,
+    applied: Signal<Option<InputRevision>>,
 }
 
 pub fn input(app: App, cx: &mut Context<'_>, id: usize) -> Div {
@@ -400,58 +421,82 @@ pub fn input(app: App, cx: &mut Context<'_>, id: usize) -> Div {
     let Some(editor) = studio.editor() else {
         return div();
     };
-    let Some(t) = editor.texts.iter().find(|t| t.id == id) else {
+    let Some(t) = editor.text_by_id(id) else {
         return div();
     };
-    let rect = project(editor.view, editor.world_rect(id).expect("mounted text"));
-    let zoom = editor.view.zoom;
+    let angle = t.layer.rotation;
+    let initial = editor.world_rect(id).unwrap_or(t.rect);
+    let initial = (project(editor.view, initial), editor.view.zoom);
     let style = t.editor.styles.default.clone();
     let uid = t.uid;
     let mut buffer = TextInputState::new(t.editor.content.clone());
     if !t.editor.content.is_empty() {
         buffer
-            .set_runs(.., runs(&t.editor.styles, zoom))
+            .set_runs(.., runs(&t.editor.styles, editor.view.zoom))
             .expect("document styles");
         buffer.select_all();
     }
     let input = cx.signal(buffer);
-    let version = input
-        .derived(cx, |v| (v.text_revision(), v.selection()))
-        .expect("text revision");
+    let line_height = style.size * style.line_height;
+    let placement = app
+        .state
+        .derived(cx, move |s| {
+            let Some(e) = s.editor() else { return initial };
+            let Some(bounds) = e.world_rect(id) else {
+                return initial;
+            };
+            (project(e.view, bounds), e.view.zoom)
+        })
+        .expect("text placement");
+    let zoom = placement.derived(cx, |p| p.1).expect("text zoom");
     let applied = cx.signal(None);
+    let edit = Editing {
+        app,
+        id,
+        uid,
+        input,
+        zoom,
+        applied,
+    };
+    let preferred_x = Cell::new(None);
     let changed = cx
-        .derived(move |r| Ok(*r.read(applied)? != Some(*r.read(version)?)))
+        .derived(move |r| {
+            let revision = InputRevision::new(r.read(input)?, *r.read(zoom)?);
+            Ok(*r.read(applied)? != Some(revision))
+        })
         .expect("text editing");
-    let height = rect.height.max(style.size * style.line_height * zoom);
     div()
         .absolute()
-        .left(px(rect.x))
-        .top(px(rect.y))
-        .w(px(rect.width.max(1.)))
-        .h(px(height))
-        .on_frame_when(changed, move |_, cx| {
-            cx.set(applied, Some(*cx.read(version)?))?;
-            sync(app, cx, id, uid, input)
+        .left(placement.map(|p| px(p.0.x)))
+        .top(placement.map(|p| px(p.0.y)))
+        .w(placement.map(|p| px(p.0.width.max(1.))))
+        .h(placement.map(move |p| px(p.0.height.max(line_height * p.1))))
+        .when(angle != 0., |v| {
+            v.transform(rotation(angle))
+                .transform_origin_y(placement.map(|p| px(p.0.height * 0.5)))
         })
-        .on_key_down(move |event, cx| {
-            if event.key == solor::keyboard::Key::Escape {
-                cx.update_in_place(input, |buffer| {
-                    buffer.select(solor::text::TextSelection::caret(buffer.selection().head))
-                })??;
-                cx.focus(app.focus)?;
-                cx.prevent_default();
-            }
-            Ok(())
-        })
+        .overflow_y_scroll()
+        .on_frame_when(changed, move |_, cx| edit.sync(cx))
         .child(
-            TextArea::new(input)
-                .auto_focus(true)
-                .resizable(false)
-                .full_width(true)
+            // Canvas edits and formatting share the document's undo stack.
+            div()
+                .w_full()
+                .min_h(placement.map(|p| px(p.0.height)))
+                .flex_shrink(0.)
+                .cursor_text()
+                .role(Role::TextInput)
+                .multiline_text_input(input)
+                .auto_focus()
+                .on_text_input(move |_, cx| {
+                    // Preserve the selection before the host replaces it, even within a frame.
+                    edit.sync(cx)?;
+                    Ok(false)
+                })
+                .on_key_down(move |event, cx| edit.key(event, cx, &preferred_x))
                 .on_focus(move |cx| cx.set(app.typing, true))
                 .on_blur(move |cx| {
                     cx.set(app.typing, false)?;
-                    sync(app, cx, id, uid, input)?;
+                    edit.sync(cx)?;
                     cx.update_in_place(app.state, |s| {
                         if s.gesture.text == Some(id) {
                             s.gesture.text = None;
@@ -466,14 +511,19 @@ pub fn input(app: App, cx: &mut Context<'_>, id: usize) -> Div {
                         }
                     })
                 })
-                .style_with(move |input, _| {
-                    input_style(input, app.colors);
-                    input.focus_ring = Default::default();
-                    input.height = px(height).into();
-                    input.font_size = px(style.size * zoom);
-                    input.line_height = px(style.size * style.line_height * zoom);
-                    input.text_color = rgba(style.color);
-                    input.font_weight = style.weight as u16;
-                }),
+                .child(
+                    solor::text(input)
+                        .w_full()
+                        .text_size(zoom.map(move |z| px(style.size * z)))
+                        .line_height(zoom.map(move |z| px(line_height * z)))
+                        .text_color(rgba(style.color))
+                        .font_family(font_family(&style.family))
+                        .font_weight(style.weight as u16)
+                        .font_style(slant(&style))
+                        .letter_spacing(zoom.map(move |z| px(style.spacing * z)))
+                        .text_align(alignment(style.align))
+                        .selection_color(ui::alpha(app.colors.accent, 81))
+                        .caret_color(app.colors.accent),
+                ),
         )
 }

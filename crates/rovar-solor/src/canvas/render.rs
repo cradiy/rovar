@@ -6,6 +6,7 @@ mod guides;
 mod path;
 mod preview;
 mod vector;
+pub(super) use preview::rasterize;
 pub use preview::render as preview;
 
 use super::{
@@ -92,6 +93,7 @@ struct Frame<'a> {
     clip: Rect,
     scroll: &'a State,
     typing: Option<usize>,
+    selected_text: Option<usize>,
     vector: Option<usize>,
     crop: Option<&'a Crop<Asset>>,
     paragraphs: &'a typography::Cache,
@@ -252,6 +254,10 @@ impl Frame<'_> {
             self.effects(cx, id, rect, t.layer.rotation, 0., |cx| {
                 self.paragraphs.paint(cx, t, rect, self.view.zoom)
             })?;
+            if self.selected_text == Some(id) && t.editor.has_style_selection() {
+                self.paragraphs
+                    .paint_selection(cx, t, rect, self.media.colors.accent)?;
+            }
         }
         Ok(())
     }
@@ -578,6 +584,7 @@ pub fn paint(app: App, cx: &mut PaintContext<'_>) -> Result<()> {
         clip: screen(cx.size),
         scroll: &scroll,
         typing: gesture.text,
+        selected_text: editor.selected_text.filter(|_| review.is_none()),
         vector: editor.vector_edit,
         crop: gesture.crop.as_deref(),
     };
@@ -672,6 +679,7 @@ pub fn present(
         clip: bounds.intersect(screen(cx.size)),
         scroll,
         typing: None,
+        selected_text: None,
         vector: None,
         crop: None,
         paragraphs,

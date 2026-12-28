@@ -3,7 +3,10 @@ mod values;
 pub(crate) use family::{family_name, family_picker, font_menu};
 
 use super::{App, field, heading, properties, section};
-use crate::ui::{self, row};
+use crate::{
+    document::Canvas,
+    ui::{self, row},
+};
 use rovar_core::{
     property::{Property::*, TextProperty},
     text::{StyleChange, TextAlign, TextBuffer, TextFormat, VerticalAlign},
@@ -16,7 +19,7 @@ fn style_options<T: Copy + 'static>(
     cx: &mut Context<'_>,
     items: impl IntoIterator<Item = (&'static str, &'static str, T)>,
     selected: fn(&TextBuffer, T) -> bool,
-    change: fn(T, bool) -> StyleChange,
+    apply: fn(&mut Canvas, T),
 ) -> Div {
     let mut buttons = row().gap(px(4.));
     for (name, label, item) in items {
@@ -32,12 +35,19 @@ fn style_options<T: Copy + 'static>(
             t(label),
             field::choice(app, cx, name, active).on_click(move |cx| {
                 cx.focus(app.focus)?;
-                let change = change(item, !*cx.read(active)?);
-                app.edit(cx, |e| properties::style(e, change))
+                app.edit(cx, |e| apply(e, item))
             }),
         ));
     }
     buttons
+}
+
+pub(crate) fn toggle_format(e: &mut Canvas, format: TextFormat) {
+    if let Some(t) = e.selected_text() {
+        let change = format.change(!t.editor.format_active(format));
+        e.history.borrow_mut().break_group();
+        properties::style(e, change);
+    }
 }
 
 pub(super) fn view(app: App, cx: &mut Context<'_>) -> Div {
@@ -56,7 +66,7 @@ pub(super) fn view(app: App, cx: &mut Context<'_>) -> Div {
             ),
         ],
         TextBuffer::format_active,
-        TextFormat::change,
+        toggle_format,
     );
     let align = style_options(
         app,
@@ -67,7 +77,7 @@ pub(super) fn view(app: App, cx: &mut Context<'_>) -> Div {
             ("text-align-end", "text-align-right", TextAlign::Right),
         ],
         |text, value| text.effective_style().align == value && !text.mixed(TextProperty::Align),
-        |value, _| StyleChange::Align(value),
+        |e, value| properties::style(e, StyleChange::Align(value)),
     );
     let inline = style_options(
         app,
@@ -94,7 +104,7 @@ pub(super) fn view(app: App, cx: &mut Context<'_>) -> Div {
             text.effective_style().vertical_align == value
                 && !text.mixed(TextProperty::VerticalAlign)
         },
-        |value, _| StyleChange::VerticalAlign(value),
+        |e, value| properties::style(e, StyleChange::VerticalAlign(value)),
     )
     .gap(px(4.));
     let hint = app.state.map(|s| {

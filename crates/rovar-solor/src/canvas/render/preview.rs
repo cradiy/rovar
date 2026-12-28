@@ -6,7 +6,7 @@ use rovar_core::{
     geometry::{center, union},
 };
 use solor::{
-    Styled, Ui, component, div,
+    Render, Styled, Ui, component, div,
     platform::{ViewRenderer, WindowBackground},
     raster::{DeviceSize, RasterScale},
 };
@@ -50,6 +50,7 @@ pub fn render(cover: &Page<Asset>, assets: &BTreeMap<String, Asset>) -> Result<V
                 clip: super::screen(cx.size),
                 scroll: &scroll,
                 typing: None,
+                selected_text: None,
                 vector: None,
                 crop: None,
                 paragraphs: &typography::Cache::default(),
@@ -69,6 +70,11 @@ pub fn render(cover: &Page<Asset>, assets: &BTreeMap<String, Asset>) -> Result<V
             frame.draw_all(cx, items)
         })
     });
+    let pixels = rasterize(content, size)?;
+    crate::media::encode_png(pixels, WIDTH, HEIGHT)
+}
+
+pub(crate) fn rasterize(content: impl Render, size: solor::layout::Size) -> Result<Vec<u8>> {
     let mut ui = Ui::new();
     let view = ui.mount(content)?;
     ui.layout(view, size)?;
@@ -76,5 +82,5 @@ pub fn render(cover: &Page<Asset>, assets: &BTreeMap<String, Asset>) -> Result<V
     ui.unmount(view)?;
     let mut cpu = CpuRenderer::from(WindowBackground::Transparent);
     let frame = cpu.render(frame, size, RasterScale::ONE, false)?;
-    crate::media::encode_png(frame.rgba.to_vec(), WIDTH, HEIGHT)
+    Ok(frame.rgba.to_vec())
 }

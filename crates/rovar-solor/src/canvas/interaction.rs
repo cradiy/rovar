@@ -1,5 +1,8 @@
 use super::{Edit, Zoom, choose, commands::context_target, vector, zoom};
-use super::{Inline, corners, shape_label, spacing, typography::Label};
+use super::{
+    Inline, corners, shape_label, spacing,
+    typography::{self, Label},
+};
 use anyhow::Result;
 use rovar_core::{
     drawing::{BezierDraft, Draft},
@@ -34,6 +37,7 @@ use uuid::Uuid;
 use crate::{
     app::{App, Studio},
     document::{Asset, Canvas},
+    inspector::typography::toggle_format,
 };
 
 #[derive(Default)]
@@ -1161,7 +1165,14 @@ pub fn bind(app: App, cx: &mut Context<'_>, canvas: Div) -> Div {
                 }
             })
         });
-    viewport_events(canvas, move |pointer, delta, cx| {
+    let surface = div()
+        .w_full()
+        .h_full()
+        .child(canvas)
+        .child_when_some(s.map(|s| s.gesture.text), move |&id| {
+            component(move |cx| typography::input(app, cx, id))
+        });
+    viewport_events(surface, move |pointer, delta, cx| {
         if cx.read(s)?.gesture.drag.is_some() {
             return Ok(());
         }
@@ -1243,11 +1254,22 @@ pub(crate) fn review(app: App, cx: &mut Context<'_>) -> Div {
 }
 
 pub fn key(app: App, event: &KeyEvent, cx: &mut KeyDownContext<'_>) -> Result<()> {
-    if *cx.read(app.typing)? || cx.read(app.state)?.editor().is_none() {
+    let studio = cx.read(app.state)?;
+    let Some(editor) = studio.editor() else {
+        return Ok(());
+    };
+    if *cx.read(app.typing)? {
         return Ok(());
     }
     let mods = event.modifiers;
-    if mods.secondary() {
+    if let Some(format) = typography::format_shortcut(event)
+        && studio.gesture.drag.is_none()
+        && editor.selected_text.is_some()
+    {
+        if !event.repeat {
+            app.edit(cx, |e| toggle_format(e, format))?;
+        }
+    } else if mods.secondary() {
         match *Shortcut::from(event.key.clone()).key() {
             Key::K if mods.shift && !event.repeat && cx.read(app.state)?.gesture.drag.is_none() => {
                 choose(app, cx, Tool::Image)?

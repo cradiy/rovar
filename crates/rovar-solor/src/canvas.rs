@@ -185,9 +185,6 @@ pub fn view(app: App) -> Div {
             .absolute()
             .inset(px(0.)),
         )
-        .child_when_some(app.state.map(|s| s.gesture.text), move |&id| {
-            component(move |cx| typography::input(app, cx, id))
-        })
         .child_when_some(app.state.map(|s| s.gesture.inline), move |&input| {
             input.input(app)
         })
