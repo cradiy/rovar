@@ -4,7 +4,10 @@ mod native;
 pub use native::native_menu;
 
 use super::{alpha, center, icon, row};
-use crate::{app::App, canvas};
+use crate::{
+    app::App,
+    canvas::{self, ToolGroup},
+};
 use rovar_core::tools::Tool;
 use rovar_i18n::{Language, t};
 use solor::{
@@ -88,9 +91,7 @@ pub enum Menu {
     Source,
     Sync,
     Language,
-    Move,
-    Draw,
-    Pen,
+    Tools(ToolGroup),
     Boolean,
     BooleanTool,
     Zoom,
@@ -121,7 +122,16 @@ pub fn menu_button(app: App, menu: Menu, button: Div) -> Div {
         | Menu::Font
         | Menu::InterfaceFont
         | Menu::Sizing(_) => options.alignment(OverlayAlignment::End),
-        Menu::Move | Menu::Draw | Menu::Pen | Menu::BooleanTool => options
+        Menu::Tools(group) => options
+            .placement(OverlayPlacement::Above)
+            .viewport_padding(px(80.))
+            .alignment(if group == ToolGroup::Navigation {
+                OverlayAlignment::Start
+            } else {
+                OverlayAlignment::End
+            })
+            .gap(px(14.)),
+        Menu::BooleanTool => options
             .placement(OverlayPlacement::Above)
             .alignment(OverlayAlignment::Center)
             .gap(px(18.)),
@@ -225,19 +235,7 @@ fn popup(app: App, menu: Menu, cx: &mut Context<'_>) -> Div {
                 );
             }
         }
-        Menu::Move | Menu::Draw | Menu::Pen => {
-            let tools: &[_] = match menu {
-                Menu::Move => &[(Tool::Move, "tool-move"), (Tool::Hand, "tool-hand")],
-                Menu::Pen => &[(Tool::Bezier, "tool-pen"), (Tool::Pencil, "tool-pencil")],
-                _ => canvas::SHAPES,
-            };
-            for &(tool, key) in tools {
-                popup = popup.child(
-                    item(cx, t(key).into(), false)
-                        .on_click(move |cx| canvas::choose(app, cx, tool)),
-                );
-            }
-        }
+        Menu::Tools(group) => return tool_menu(app, cx, popup, group),
         Menu::Sizing(axis) => {
             use rovar_core::auto_layout::Mode;
             let Some(e) = cx.read(app.state).ok().and_then(|s| s.editor()) else {
@@ -370,6 +368,54 @@ fn popup(app: App, menu: Menu, cx: &mut Context<'_>) -> Div {
     popup
 }
 
+fn tool_menu(app: App, cx: &mut Context<'_>, popup: Div, group: ToolGroup) -> Div {
+    use solor::keyboard::Modifier::{Secondary, Shift};
+
+    let c = app.colors;
+    let selected = group.selection(app, cx);
+    let width = if group == ToolGroup::Shapes {
+        304.
+    } else {
+        216.
+    };
+    let mut popup = popup.w(px(width)).bg(c.input).text_size(px(13.));
+    for &(tool, label) in group.items() {
+        let keys = match tool {
+            Tool::Move => Some(Key::V.into()),
+            Tool::Hand => Some(Key::H.into()),
+            Tool::Rectangle => Some(Key::R.into()),
+            Tool::Line => Some(Key::L.into()),
+            Tool::Arrow => Some(Key::L.with(Shift)),
+            Tool::Ellipse => Some(Key::O.into()),
+            Tool::Image => Some(Key::K.with(Secondary).with(Shift)),
+            Tool::Bezier => Some(Key::P.into()),
+            Tool::Pencil => Some(Key::P.with(Shift)),
+            _ => None,
+        };
+        let title = if tool == Tool::Svg { "SVG" } else { t(label) };
+        let check = icon("check", 15.)
+            .opacity(selected.map(move |value| if *value == tool { 1. } else { 0. }));
+        let hover = cx.signal(false);
+        popup = popup.child(
+            row()
+                .h(px(36.))
+                .flex_shrink(0.)
+                .px(px(8.))
+                .gap(px(10.))
+                .rounded(px(6.))
+                .cursor_pointer()
+                .bg(hover.map(move |over| if *over { c.hover } else { rgba(0) }))
+                .on_hover(move |over, cx| cx.set(hover, over))
+                .child(center().w(px(16.)).flex_shrink(0.).child(check))
+                .child(icon(canvas::tool_icon(tool), 19.))
+                .child(text(title).flex_1().min_w(px(0.)).truncate())
+                .children(keys.map(|keys| text(shortcut_label(keys)).text_color(c.muted)))
+                .on_click(move |cx| canvas::choose(app, cx, tool)),
+        );
+    }
+    popup
+}
+
 fn frame_presets(app: App, cx: &mut Context<'_>, popup: Div) -> Div {
     use rovar_core::frame_presets::{GROUPS, matching};
     let c = app.colors;
@@ -433,6 +479,10 @@ fn frame_presets(app: App, cx: &mut Context<'_>, popup: Div) -> Div {
         }
     }
     list
+}
+
+fn shortcut_label(keys: solor::keyboard::Shortcut) -> String {
+    keys.to_string().replace("Cmd+", "⌘+")
 }
 
 fn file_items() -> [(
@@ -517,7 +567,7 @@ fn application(app: App, cx: &mut Context<'_>, popup: Div) -> Div {
             .child(icon(glyph, 15.))
             .child(div().flex_1().min_w(px(0.)).child(text(t(id)).truncate()))
             .children(shortcut.map(|keys| {
-                text(keys.to_string().replace("Cmd+", "⌘+"))
+                text(shortcut_label(keys))
                     .text_size(px(10.))
                     .text_color(c.muted)
             }))

@@ -1442,6 +1442,12 @@ fn shell(app: App, cx: &mut Context<'_>, frame: &chrome::Frame) -> solor::Div {
         .track_focus(app.focus)
         .focusable()
         .auto_focus()
+        .on_focus_within(move |within, cx| {
+            if !within {
+                cx.update_in_place(state, |s| s.gesture.release_modifiers())?;
+            }
+            Ok(())
+        })
         .on_key_down(move |event, cx| {
             #[cfg(any(target_os = "linux", target_os = "macos"))]
             if event.key == Key::Escape && cx.read(state)?.window.cancel_drag() {

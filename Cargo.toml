@@ -22,15 +22,15 @@ version = "0.5.1"
 authors = ["cradiy <cradiy.rs@gmail.com>"]
 
 [workspace.dependencies]
-solor-base = { git = "https://github.com/cradiy/solor.git", rev = "12aa7e68415e11de9965446c81decc81fea1eda3" }
-solor = { git = "https://github.com/cradiy/solor.git", rev = "12aa7e68415e11de9965446c81decc81fea1eda3" }
-solor-effects = { git = "https://github.com/cradiy/solor.git", rev = "12aa7e68415e11de9965446c81decc81fea1eda3" }
-solor-io = { git = "https://github.com/cradiy/solor.git", rev = "12aa7e68415e11de9965446c81decc81fea1eda3" }
-solor-media = { git = "https://github.com/cradiy/solor.git", rev = "12aa7e68415e11de9965446c81decc81fea1eda3" }
-solor-media-backend = { git = "https://github.com/cradiy/solor.git", rev = "12aa7e68415e11de9965446c81decc81fea1eda3" }
-solor-platform = { git = "https://github.com/cradiy/solor.git", rev = "12aa7e68415e11de9965446c81decc81fea1eda3" }
-solor-render-cpu = { git = "https://github.com/cradiy/solor.git", rev = "12aa7e68415e11de9965446c81decc81fea1eda3" }
-solor-widgets = { git = "https://github.com/cradiy/solor.git", rev = "12aa7e68415e11de9965446c81decc81fea1eda3" }
+solor-base = { git = "https://github.com/cradiy/solor.git", rev = "6095f34a1819963b55be2601724db25377cf8592" }
+solor = { git = "https://github.com/cradiy/solor.git", rev = "6095f34a1819963b55be2601724db25377cf8592" }
+solor-effects = { git = "https://github.com/cradiy/solor.git", rev = "6095f34a1819963b55be2601724db25377cf8592" }
+solor-io = { git = "https://github.com/cradiy/solor.git", rev = "6095f34a1819963b55be2601724db25377cf8592" }
+solor-media = { git = "https://github.com/cradiy/solor.git", rev = "6095f34a1819963b55be2601724db25377cf8592" }
+solor-media-backend = { git = "https://github.com/cradiy/solor.git", rev = "6095f34a1819963b55be2601724db25377cf8592" }
+solor-platform = { git = "https://github.com/cradiy/solor.git", rev = "6095f34a1819963b55be2601724db25377cf8592" }
+solor-render-cpu = { git = "https://github.com/cradiy/solor.git", rev = "6095f34a1819963b55be2601724db25377cf8592" }
+solor-widgets = { git = "https://github.com/cradiy/solor.git", rev = "6095f34a1819963b55be2601724db25377cf8592" }
 
 [profile.dev]
 debug = 0

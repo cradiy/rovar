@@ -5,6 +5,10 @@ authors.workspace = true
 edition = "2024"
 publish = false
 
+[package.metadata.solor.web]
+icon = "../../assets/rovar-mark.svg"
+apple-touch-icon = "../../assets/rovar-icon.png"
+
 [features]
 # Use the same-origin Rovar Server session instead of a local browser workspace.
 web-server = []

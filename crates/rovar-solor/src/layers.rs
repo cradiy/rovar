@@ -6,12 +6,13 @@ pub use pages::{delete_page, destinations};
 
 use crate::{
     app::App,
-    canvas::{Edit, MenuTarget, context_menu},
+    canvas::{Edit, MenuTarget, context_menu, tool_icon},
     document::Canvas,
     ui::{self, alpha, button, center, empty, icon, row, segment},
 };
 use rovar_core::scene_index::{Index, Kind};
 use rovar_core::shape::ShapeKind;
+use rovar_core::tools::Tool;
 use rovar_i18n::{count, message, t};
 use solor::{
     Context, Div, ListScrollHandle, ScrollAlignment, SharedString, Signal, Styled, component, div,
@@ -80,19 +81,20 @@ fn group_symbol(group: &rovar_core::layer::LayerGroup) -> &'static str {
 }
 
 fn shape_symbol(kind: ShapeKind) -> &'static str {
-    match kind {
-        ShapeKind::Ellipse => "circle",
-        ShapeKind::Star => "star",
-        ShapeKind::Polygon => "triangle",
-        ShapeKind::Pen | ShapeKind::Bezier => "pen-tool",
-        ShapeKind::Line => "minus",
-        ShapeKind::Arrow => "arrow-up",
-        ShapeKind::Image => "image",
-        ShapeKind::Svg => "file-code",
-        ShapeKind::Video => "film",
-        ShapeKind::Audio => "music",
-        _ => "square",
-    }
+    tool_icon(match kind {
+        ShapeKind::Rectangle => Tool::Rectangle,
+        ShapeKind::Ellipse => Tool::Ellipse,
+        ShapeKind::Star => Tool::Star,
+        ShapeKind::Polygon => Tool::Polygon,
+        ShapeKind::Pen => Tool::Pencil,
+        ShapeKind::Bezier => Tool::Bezier,
+        ShapeKind::Line => Tool::Line,
+        ShapeKind::Arrow => Tool::Arrow,
+        ShapeKind::Image => Tool::Image,
+        ShapeKind::Svg => Tool::Svg,
+        ShapeKind::Video => Tool::Video,
+        ShapeKind::Audio => Tool::Audio,
+    })
 }
 
 struct Scene(Rc<Index>);
@@ -217,7 +219,7 @@ fn control(app: App, cx: &mut Context<'_>, model: Signal<Layer>, visibility: boo
                     return Ok(());
                 }
                 let id = cx.read(model)?.id;
-                crate::canvas::choose(app, cx, rovar_core::tools::Tool::Move)?;
+                crate::canvas::choose(app, cx, Tool::Move)?;
                 app.edit(cx, |e| {
                     e.toggle_layer(id, visibility);
                     e.select_layers(e.selection_ids());

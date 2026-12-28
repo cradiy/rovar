@@ -15,7 +15,6 @@ pub(crate) mod vector;
 pub use clipboard::Clipboard;
 pub(crate) use clipboard::copy;
 pub use commands::{Edit, MenuTarget, menu as context_menu};
-pub use create::SHAPES;
 pub(crate) use interaction::review;
 pub use interaction::{Gesture, ResizeFrame, key, modifiers, select, shape_label};
 pub use picking::LayerPicker;
@@ -28,7 +27,7 @@ use crate::{
 use anyhow::Result;
 use rovar_core::{geometry::Point, tools::Tool};
 use rovar_i18n::t;
-use solor::{Context, Div, Styled, component, div, px, rgba, text};
+use solor::{Context, Div, Signal, Styled, component, div, px, rgba, text};
 
 pub fn choose(app: App, cx: &mut Context<'_>, tool: Tool) -> Result<()> {
     cx.set(app.menu, None)?;
@@ -193,7 +192,7 @@ pub fn tool_icon(tool: Tool) -> &'static str {
         Tool::Board => "frame",
         Tool::Ellipse => "circle",
         Tool::Line => "minus",
-        Tool::Arrow => "arrow-up",
+        Tool::Arrow => "arrow-up-right",
         Tool::Polygon => "triangle",
         Tool::Star => "star",
         Tool::Pencil => "pencil",
@@ -203,64 +202,60 @@ pub fn tool_icon(tool: Tool) -> &'static str {
         Tool::Svg => "file-code",
         Tool::Audio => "music",
         Tool::Video => "film",
-        _ => "square",
+        Tool::Rectangle => "square",
+    }
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum ToolGroup {
+    Navigation,
+    Shapes,
+    Pen,
+}
+
+impl ToolGroup {
+    pub fn items(self) -> &'static [(Tool, &'static str)] {
+        match self {
+            Self::Navigation => &[(Tool::Move, "tool-move"), (Tool::Hand, "tool-hand")],
+            Self::Shapes => create::SHAPES,
+            Self::Pen => &[(Tool::Bezier, "tool-pen"), (Tool::Pencil, "tool-pencil")],
+        }
+    }
+
+    pub fn selection(self, app: App, cx: &mut Context<'_>) -> Signal<Tool> {
+        app.state
+            .derived(cx, move |s| {
+                let Some(editor) = s.editor() else {
+                    return self.items()[0].0;
+                };
+                match self {
+                    Self::Navigation if editor.tools.hand => Tool::Hand,
+                    Self::Navigation => Tool::Move,
+                    Self::Shapes => editor.tools.shape,
+                    Self::Pen => editor.tools.pen,
+                }
+            })
+            .expect("selected tool")
     }
 }
 
 pub fn toolbar(app: App, cx: &mut Context<'_>) -> Div {
     let c = app.colors;
-    let mut bar = row()
-        .h(px(56.))
-        .rounded(px(14.))
-        .border(px(1.))
-        .border_color(alpha(c.text, 36))
-        .bg(c.panel)
-        .p(px(7.))
-        .gap(px(6.))
-        .on_pointer_down(|_, _| Ok(()));
-    for (tools, menu) in [
-        (&[Tool::Move, Tool::Hand][..], Some(Menu::Move)),
-        (&[Tool::Board][..], None),
-        (
-            &[
-                Tool::Rectangle,
-                Tool::Ellipse,
-                Tool::Line,
-                Tool::Arrow,
-                Tool::Polygon,
-                Tool::Star,
-            ][..],
-            Some(Menu::Draw),
-        ),
-        (&[Tool::Bezier, Tool::Pencil][..], Some(Menu::Pen)),
-        (&[Tool::Text][..], None),
-    ] {
-        let current = app
-            .state
-            .derived(cx, move |s| {
-                s.editor().map_or(tools[0], |e| match menu {
-                    Some(Menu::Move) if e.tools.hand => Tool::Hand,
-                    Some(Menu::Draw) => e.tools.shape,
-                    Some(Menu::Pen) => e.tools.pen,
-                    _ => tools[0],
-                })
-            })
-            .expect("current tool");
+    let active = app
+        .state
+        .derived(cx, |s| {
+            s.editor().map(|e| e.tools.active(s.gesture.text.is_some()))
+        })
+        .expect("active tool");
+    let button = |current: Signal<Tool>, cx: &mut Context<'_>| {
         let hover = cx.signal(false);
         let state = cx
-            .derived(move |r| {
-                let studio = r.read(app.state)?;
-                let tool = *r.read(current)?;
-                let active = studio
-                    .editor()
-                    .is_some_and(|e| e.tools.active(studio.gesture.text.is_some()) == tool);
-                Ok((active, *r.read(hover)?))
-            })
+            .derived(move |r| Ok((*r.read(active)? == Some(*r.read(current)?), *r.read(hover)?)))
             .expect("tool state");
         let picture = current
             .derived(cx, |tool| tool_icon(*tool))
             .expect("tool icon");
-        let control = center()
+        center()
             .size(px(40.))
             .rounded(px(8.))
             .cursor_pointer()
@@ -275,24 +270,43 @@ pub fn toolbar(app: App, cx: &mut Context<'_>) -> Div {
             }))
             .text_color(state.map(move |(active, _)| if *active { c.on_accent } else { c.text }))
             .on_hover(move |v, cx| cx.set(hover, v))
-            .on_click(move |cx| choose(app, cx, *cx.read(current)?));
-        let control = control.child(crate::ui::icon(picture, 21.));
-        let group = row().child(control).when_some(menu, |group, menu| {
-            group.child(menu_button(
-                app,
-                menu,
-                center()
-                    .w(px(22.))
-                    .h(px(36.))
-                    .text_color(c.muted)
-                    .child(icon("chevron-down", 12.)),
-            ))
-        });
-        bar = bar.child(group);
-        if menu == Some(Menu::Move) {
-            bar = bar.child(div().w(px(1.)).h(px(24.)).bg(c.border));
-        }
-    }
+            .on_click(move |cx| choose(app, cx, *cx.read(current)?))
+            .child(icon(picture, 23.))
+    };
+    let group = |group: ToolGroup, cx: &mut Context<'_>| {
+        let menu = Menu::Tools(group);
+        let hover = cx.signal(false);
+        let highlighted = cx
+            .derived(move |r| Ok(*r.read(hover)? || *r.read(app.menu)? == Some(menu)))
+            .expect("tool menu highlight");
+        let trigger = center()
+            .w(px(18.))
+            .h(px(40.))
+            .rounded(px(5.))
+            .bg(highlighted.map(move |on| if *on { c.hover } else { rgba(0) }))
+            .on_hover(move |over, cx| cx.set(hover, over))
+            .text_color(c.muted)
+            .child(icon("chevron-down", 12.));
+        row()
+            .gap(px(2.))
+            .child(button(group.selection(app, cx), cx))
+            .child(menu_button(app, menu, trigger))
+    };
+    let bar = row()
+        .h(px(56.))
+        .rounded(px(14.))
+        .border(px(1.))
+        .border_color(alpha(c.text, 36))
+        .bg(c.panel)
+        .p(px(7.))
+        .gap(px(6.))
+        .on_pointer_down(|_, _| Ok(()))
+        .child(group(ToolGroup::Navigation, cx))
+        .child(div().w(px(1.)).h(px(24.)).mx(px(2.)).bg(c.border))
+        .child(button(cx.signal(Tool::Board), cx))
+        .child(group(ToolGroup::Shapes, cx))
+        .child(group(ToolGroup::Pen, cx))
+        .child(button(cx.signal(Tool::Text), cx));
     div()
         .absolute()
         .inset_x(px(0.))

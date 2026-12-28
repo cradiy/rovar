@@ -130,6 +130,11 @@ pub(super) fn viewport_events(
     surface: Div,
     apply: impl Fn(&PointerEvent, ViewDelta, &mut Context<'_>) -> Result<()> + Copy + 'static,
 ) -> Div {
+    #[cfg(target_family = "wasm")]
+    let surface = surface.on_pointer_move(|event, _| {
+        crate::web::track_control(event.sample.modifiers);
+        Ok(())
+    });
     surface
         .on_scroll(move |event, cx| {
             #[cfg(not(target_family = "wasm"))]
@@ -291,6 +296,11 @@ fn rotation_handle(e: &Canvas, p: Point) -> Option<(usize, Point, LayerState)> {
 }
 
 impl Gesture {
+    pub fn release_modifiers(&mut self) {
+        self.space = false;
+        self.measure_target = None;
+    }
+
     pub fn idle(&self) -> bool {
         self.drag.is_none() && self.pen.is_none()
     }

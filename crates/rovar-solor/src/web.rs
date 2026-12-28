@@ -26,6 +26,11 @@ pub fn supports_local_fonts() -> bool {
     })
 }
 
+// The pointer may enter the canvas with Ctrl already held outside this tab.
+pub fn track_control(modifiers: solor::pointer::Modifiers) {
+    CONTROL_DOWN.set(modifiers.control);
+}
+
 // A browser pinch sets ctrlKey without a Control key press. Leave those events
 // unconsumed so Solor can deliver the actual pinch ratio through on_pinch.
 pub fn canvas_scroll_y(event: &solor::pointer::ScrollEvent) -> Option<f32> {
@@ -46,7 +51,7 @@ pub fn canvas_scroll_y(event: &solor::pointer::ScrollEvent) -> Option<f32> {
     Some(delta)
 }
 
-fn bind_gestures(canvas: &HtmlCanvasElement) -> Result<()> {
+fn bind_canvas_input(canvas: &HtmlCanvasElement) -> Result<()> {
     if let Some(window) = web_sys::window() {
         let control = Closure::<dyn Fn(Event)>::new(|event: Event| {
             CONTROL_DOWN.set(
@@ -62,8 +67,7 @@ fn bind_gestures(canvas: &HtmlCanvasElement) -> Result<()> {
                 .map_err(|error| anyhow::anyhow!("Cannot register {name}: {error:?}"))?;
         }
     }
-    // Menus have separate event roots. Keep unhandled gestures there from
-    // zooming the browser without intercepting Solor's input routing.
+    // The app owns the canvas context menu and zoom, including over overlays.
     let prevent = Closure::<dyn Fn(Event)>::new(|event: Event| {
         if !event.default_prevented()
             && event
@@ -76,7 +80,13 @@ fn bind_gestures(canvas: &HtmlCanvasElement) -> Result<()> {
     .into_js_value();
     let options = AddEventListenerOptions::new();
     options.set_passive(false);
-    for name in ["wheel", "gesturestart", "gesturechange", "gestureend"] {
+    for name in [
+        "contextmenu",
+        "wheel",
+        "gesturestart",
+        "gesturechange",
+        "gestureend",
+    ] {
         canvas
             .add_event_listener_with_callback_and_add_event_listener_options(
                 name,
@@ -105,7 +115,7 @@ pub async fn start() -> Result<()> {
         && let Some(canvas) = document.get_element_by_id("solor-canvas")
         && let Some(canvas) = canvas.dyn_ref::<HtmlCanvasElement>()
     {
-        bind_gestures(canvas)?;
+        bind_canvas_input(canvas)?;
         let _ = canvas.set_attribute("aria-label", "Rovar");
         if document.active_element() == document.body().map(Into::into)
             && let Err(error) = canvas.focus()

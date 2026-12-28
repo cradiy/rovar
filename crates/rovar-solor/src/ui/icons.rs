@@ -33,6 +33,7 @@ impl AssetSource for Icons {
             "arrow-left-right",
             "arrow-up",
             "arrow-up-from-line",
+            "arrow-up-right",
             "baseline",
             "blend",
             "bold",
