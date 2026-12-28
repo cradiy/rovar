@@ -12,17 +12,17 @@ use solor::{
     style::ObjectFit,
     text,
 };
-#[cfg(target_os = "linux")]
-use solor_platform::WaylandWindowExt;
 use solor_platform::{
     DragSourceWindowPolicy, SystemDragEnd, SystemDragEvent, SystemDragOptions, SystemDragResponse,
     WindowHandle,
 };
 use solor_widgets::{TabDetachOutcome, TabStrip};
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
+use uuid::Uuid;
 
 pub(super) struct Drag {
     pub(super) source: u64,
+    tab: Uuid,
     session: Option<solor_platform::SystemDragSession>,
     #[cfg(target_os = "linux")]
     grabbed: bool,
@@ -30,8 +30,7 @@ pub(super) struct Drag {
     index: Option<usize>,
 }
 
-// The source keeps the document through the native drag. Between accepting
-// the drop and mounting the destination, this slot owns the entire editor.
+// Hold the live editor outside both tab strips until the drop or cancellation.
 pub(super) struct Delivery {
     pub(super) source: u64,
     pub(super) target: u64,
@@ -41,18 +40,6 @@ pub(super) struct Delivery {
 }
 
 impl Window {
-    #[cfg(target_os = "linux")]
-    pub(crate) fn prepare_tab_detach(&self) {
-        // Only the original press carries the Wayland serial needed to restore a cancelled drag.
-        let windows = self.desktop.windows.borrow();
-        let entry = &windows[&self.id];
-        let token = entry.drag_token.clone();
-        token.take();
-        entry
-            .handle
-            .request_activation_token(move |value| token.set(value));
-    }
-
     pub(crate) fn bind_tabs(&self, app: App, cx: &mut Context<'_>, strip: TabStrip) -> TabStrip {
         let (handle, track) = {
             let windows = self.desktop.windows.borrow();
@@ -78,7 +65,6 @@ impl Window {
             {
                 return Ok(TabDetachOutcome::KeepLocal);
             }
-            let path = tab.file.path.clone();
             let preview = tab
                 .file
                 .preview
@@ -101,8 +87,10 @@ impl Window {
                     x: px(151.),
                     y: px(20.),
                 });
+            let token = tab.token;
             *desktop.drag.borrow_mut() = Some(Drag {
                 source: source.id,
+                tab: token,
                 session: None,
                 #[cfg(target_os = "linux")]
                 grabbed: false,
@@ -114,20 +102,18 @@ impl Window {
                 &handle,
                 options,
                 Some((Ui::new().with_assets(ui::Icons), icon)),
-                move |end| {
-                    #[cfg(target_os = "linux")]
-                    if request.is_last_tab && matches!(end, SystemDragEnd::Cancelled) {
-                        window.send(window.id, Request::RestoreDraggedTab(path.clone()));
-                    }
-                    window.finish_drag(path, end);
-                },
+                move |end| window.finish_drag(token, end),
             );
             match drag {
                 Ok(session) => {
+                    if !request.is_last_tab {
+                        // Serialize removal with any save or reload already in flight.
+                        state.request(Request::DetachTab(token));
+                    }
                     #[cfg(target_os = "linux")]
                     {
-                        // A compositor may ignore start_drag without ever sending
-                        // cancelled. Once a grab has started it has no time limit.
+                        // A compositor may ignore start_drag without sending cancelled.
+                        // The check must outlive the removed tab, but never time out a grab.
                         let window = source.clone();
                         let id = session.id();
                         cx.spawn(move |_| async move {
@@ -139,7 +125,8 @@ impl Window {
                                 window.cancel_drag();
                             }
                             Ok(())
-                        });
+                        })
+                        .detach();
                     }
                     if let Some(drag) = desktop.drag.borrow_mut().as_mut() {
                         drag.session = Some(session);
@@ -171,12 +158,9 @@ impl Window {
             .borrow()
             .as_ref()
             .filter(|drag| drag.source == self.id)
-            .and_then(|drag| drag.session.clone());
-        if let Some(session) = session {
-            self.desktop.drag.take();
-            for window in self.desktop.windows.borrow().values() {
-                window.strip.set_external_hover(None);
-            }
+            .and_then(|drag| drag.session.clone().map(|session| (drag.tab, session)));
+        if let Some((token, session)) = session {
+            self.finish_drag(token, SystemDragEnd::Cancelled);
             session.cancel();
             return true;
         }
@@ -215,13 +199,16 @@ impl Window {
         } else {
             strip.set_external_hover_view_x(over.then_some(position.x), Some(drag.width), false);
         }
-        // Accept the source canvas too. On Wayland a rejected drop can look
-        // identical to cancellation until a target accepts the offer.
-        SystemDragResponse::accept()
+        SystemDragResponse { accept: over }
     }
 
-    fn finish_drag(&self, path: PathBuf, end: SystemDragEnd) {
-        let Some(drag) = self.desktop.drag.take() else {
+    fn finish_drag(&self, token: Uuid, end: SystemDragEnd) {
+        let Some(drag) = self
+            .desktop
+            .drag
+            .borrow_mut()
+            .take_if(|d| d.source == self.id && d.tab == token)
+        else {
             return;
         };
         let windows = self.desktop.windows.borrow();
@@ -231,17 +218,21 @@ impl Window {
         let target = match end {
             SystemDragEnd::Dropped { target, .. } => {
                 let Some((&id, _)) = windows.iter().find(|(_, w)| w.handle == target) else {
+                    self.return_delivery(self.id);
                     return;
                 };
-                (id != self.id || drag.index.is_some()).then_some(id)
+                Some(id)
             }
             SystemDragEnd::Unaccepted => None,
-            SystemDragEnd::Cancelled => return,
+            SystemDragEnd::Cancelled => {
+                self.return_delivery(self.id);
+                return;
+            }
         };
         self.send(
             self.id,
             Request::Transfer {
-                path,
+                tab: drag.tab,
                 target,
                 index: drag.index,
             },
@@ -299,67 +290,44 @@ fn drag_card(title: String, preview: Option<PathBuf>, c: Palette) -> solor::Div 
         .child(cover)
 }
 
-impl App {
-    pub(crate) fn tab_drop(self, bar: solor::Div) -> solor::Div {
-        bar.on_frame_when(
-            self.state.map(|s| s.pending_reorder.is_some()),
-            move |_, cx| {
-                let change = cx.update_in_place(self.state, |s| {
-                    let (tab, raw) = s.pending_reorder.take()?;
-                    let from = s.tabs.iter().position(|t| t.token == tab)?;
-                    let to = (raw - usize::from(raw > from)).min(s.tabs.len() - 1);
-                    if from != to {
-                        s.reorder(from, to);
-                    }
-                    s.activate(Some(to));
-                    Some((from, to))
-                })?;
-                if let Some((from, to)) = change {
-                    self.headers.move_item(from, to, cx)?;
-                }
-                Ok(())
-            },
-        )
-    }
-}
-
 impl Documents {
-    #[cfg(target_os = "linux")]
-    pub(in crate::app) async fn restore_dragged_tab(
-        &self,
-        cx: &AsyncContext,
-        handle: &WindowHandle,
-        path: &Path,
-    ) -> Result<()> {
-        use futures_util::FutureExt;
-
-        if handle.state().is_none_or(|s| s.active) {
-            return Ok(());
-        }
-        let (tx, rx) = async_channel::bounded(1);
-        let _activation = handle.observe_state(move |state| {
-            if state.active {
-                let _ = tx.try_send(());
-            }
-        });
-        let token = self.window.desktop.windows.borrow()[&self.window.id]
-            .drag_token
-            .take();
-        if let Some(token) = token {
-            handle.activate_with_token(token);
-        } else {
-            handle.activate();
-        }
-        // Wayland restores the input region but may refuse an expired activation token.
-        // In that case use the same editor transfer as a drop on the desktop.
-        futures_util::select_biased! {
-            _ = rx.recv().fuse() => return Ok(()),
-            result = solor_io::sleep(std::time::Duration::from_millis(500)).fuse() => result?,
-        }
-        if !self.window.transferring()
-            && cx.read(self.state, |s| !s.quitting && s.tabs.len() == 1)?
+    pub(in crate::app) fn detach_tab(&self, cx: &AsyncContext, token: Uuid) -> Result<()> {
+        let desktop = &self.window.desktop;
+        if desktop
+            .drag
+            .borrow()
+            .as_ref()
+            .is_some_and(|d| d.source == self.window.id && d.tab == token)
+            && desktop.delivery.borrow().is_none()
         {
-            self.transfer(cx, path, None, None)?;
+            self.stage_tab(cx, token)?;
+        }
+        Ok(())
+    }
+
+    fn stage_tab(&self, cx: &AsyncContext, token: Uuid) -> Result<()> {
+        let delivery = cx.update_in_place(self.state, |s| {
+            let from = s
+                .tabs
+                .iter()
+                .position(|tab| tab.token == token && !tab.exporting && !tab.closing)?;
+            let active = s.active == Some(from);
+            let tab = s.remove(from);
+            if active && !s.tabs.is_empty() {
+                s.activate(Some(from.min(s.tabs.len() - 1)));
+            }
+            Some(Delivery {
+                source: self.window.id,
+                target: self.window.id,
+                from,
+                index: Some(from),
+                tab,
+            })
+        })?;
+        if let Some(delivery) = delivery {
+            let from = delivery.from;
+            self.window.desktop.delivery.replace(Some(delivery));
+            cx.splice(self.headers, from..from + 1, [])?;
         }
         Ok(())
     }
@@ -367,49 +335,36 @@ impl Documents {
     pub(in crate::app) fn transfer(
         &self,
         cx: &AsyncContext,
-        path: &Path,
+        token: Uuid,
         destination: Option<u64>,
         index: Option<usize>,
     ) -> Result<()> {
         let desktop = &self.window.desktop;
-        if desktop.delivery.borrow().is_some() {
-            return Ok(());
-        }
-        let Some(from) = cx.read(self.state, |s| {
-            s.tabs
-                .iter()
-                .position(|tab| tab.file.path == path && !tab.exporting && !tab.closing)
-        })?
-        else {
-            return Ok(());
-        };
-        if destination == Some(self.window.id) {
-            if let Some(raw) = index {
-                // move_item needs a Context and preserves TabStrip's live animation handles.
-                cx.update_in_place(self.state, |s| {
-                    s.pending_reorder = Some((s.tabs[from].token, raw));
-                })?;
-            }
-            return Ok(());
-        }
         let target = destination.unwrap_or_else(|| desktop.next.get());
-        let tab = cx.update_in_place(self.state, |s| {
-            let active = s.active == Some(from);
-            let tab = s.remove(from);
-            if active && !s.tabs.is_empty() {
-                s.activate(Some(from.min(s.tabs.len() - 1)));
-            }
-            tab
-        })?;
-        cx.splice(self.headers, from..from + 1, [])?;
-        cx.update_in_place(self.images, crate::media::Images::prune)?;
-        *desktop.delivery.borrow_mut() = Some(Delivery {
-            source: self.window.id,
-            target,
-            from,
-            index,
-            tab,
-        });
+        // A single tab stays in its hidden window. A quick drop can also
+        // arrive before the source has processed the detach request.
+        let detached = desktop.delivery.borrow().is_some();
+        if !detached {
+            self.stage_tab(cx, token)?;
+        }
+        {
+            let mut slot = desktop.delivery.borrow_mut();
+            let Some(delivery) = slot
+                .as_mut()
+                .filter(|d| d.source == self.window.id && d.tab.token == token)
+            else {
+                return Ok(());
+            };
+            delivery.target = target;
+            delivery.index = if !detached && target == self.window.id {
+                index.map(|i| i - usize::from(i > delivery.from))
+            } else {
+                index
+            };
+        }
+        if target != self.window.id {
+            cx.update_in_place(self.images, crate::media::Images::prune)?;
+        }
         if destination.is_none() {
             let startup = Startup {
                 library: cx.read(self.state, |s| s.library.clone())?,
@@ -453,8 +408,8 @@ impl Documents {
             index
         })?;
         cx.splice(self.headers, index..index, [header])?;
-        handle.activate();
         if delivery.source != self.window.id {
+            handle.activate();
             self.window.send(delivery.source, Request::Transferred);
         }
         Ok(())

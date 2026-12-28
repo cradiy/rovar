@@ -169,10 +169,6 @@ pub fn titlebar(app: App, cx: &mut Context<'_>) -> Div {
         .min_w(count.map(|n| px(*n as f32 * (TAB_MIN + GAP) + ADD)))
         .active(active)
         .on_select(move |id, cx| {
-            #[cfg(target_os = "linux")]
-            if *cx.read(count)? == 1 {
-                cx.read(app.state)?.window.prepare_tab_detach();
-            }
             let now = Instant::now();
             let double = last
                 .replace(Some((id.clone(), now)))
@@ -332,10 +328,8 @@ pub fn titlebar(app: App, cx: &mut Context<'_>) -> Div {
             cx.focus(app.focus)?;
             cx.update_in_place(app.state, |s| s.activate(None))
         });
-    let bar = row();
-    #[cfg(any(target_os = "linux", target_os = "macos"))]
-    let bar = app.tab_drop(bar);
-    bar.pl(px(10.))
+    row()
+        .pl(px(10.))
         .pr(px(10.))
         .gap(px(6.))
         .child(menu_button(

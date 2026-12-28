@@ -30,8 +30,6 @@ pub(super) struct Entry {
     pub(super) agent: Sender<super::agent::Call>,
     #[cfg(any(target_os = "linux", target_os = "macos"))]
     strip: solor_widgets::TabStripHandle,
-    #[cfg(target_os = "linux")]
-    drag_token: Rc<Cell<Option<String>>>,
 }
 
 pub(crate) struct Desktop {
@@ -194,8 +192,6 @@ impl Window {
                 agent,
                 #[cfg(any(target_os = "linux", target_os = "macos"))]
                 strip: solor_widgets::TabStripHandle::new(),
-                #[cfg(target_os = "linux")]
-                drag_token: Default::default(),
             },
         );
         #[cfg(any(target_os = "linux", target_os = "macos"))]

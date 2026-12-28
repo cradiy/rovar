@@ -43,8 +43,6 @@ pub struct Studio {
     pub catalog: assets::Catalog,
     pub tabs: Vec<Tab>,
     pub active: Option<usize>,
-    #[cfg(any(target_os = "linux", target_os = "macos"))]
-    pending_reorder: Option<(uuid::Uuid, usize)>,
     open_errors: VecDeque<open_error::OpenError>,
     next: usize,
     quitting: bool,
@@ -101,8 +99,10 @@ enum Page {
 
 enum Request {
     #[cfg(any(target_os = "linux", target_os = "macos"))]
+    DetachTab(uuid::Uuid),
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
     Transfer {
-        path: PathBuf,
+        tab: uuid::Uuid,
         target: Option<u64>,
         index: Option<usize>,
     },
@@ -110,8 +110,6 @@ enum Request {
     Receive,
     #[cfg(any(target_os = "linux", target_os = "macos"))]
     Transferred,
-    #[cfg(target_os = "linux")]
-    RestoreDraggedTab(PathBuf),
     Activate(PathBuf),
     Renamed(PathBuf),
     Refresh,
@@ -930,13 +928,9 @@ impl Documents {
     ) -> Result<()> {
         match request {
             #[cfg(any(target_os = "linux", target_os = "macos"))]
-            Request::Transfer {
-                path,
-                target,
-                index,
-            } => self.transfer(cx, &path, target, index),
-            #[cfg(target_os = "linux")]
-            Request::RestoreDraggedTab(path) => self.restore_dragged_tab(cx, window, &path).await,
+            Request::DetachTab(tab) => self.detach_tab(cx, tab),
+            #[cfg(any(target_os = "linux", target_os = "macos"))]
+            Request::Transfer { tab, target, index } => self.transfer(cx, tab, target, index),
             #[cfg(any(target_os = "linux", target_os = "macos"))]
             Request::Receive => self.receive(cx, window),
             #[cfg(any(target_os = "linux", target_os = "macos"))]
@@ -1171,8 +1165,6 @@ fn workspace(
             quitting: false,
             tabs,
             active: None,
-            #[cfg(any(target_os = "linux", target_os = "macos"))]
-            pending_reorder: None,
             open_errors: VecDeque::new(),
             tx: tx.clone(),
             scrub: None,
