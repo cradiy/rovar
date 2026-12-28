@@ -6,12 +6,11 @@ pub use pages::{delete_page, destinations};
 
 use crate::{
     app::App,
-    canvas::{Edit, MenuTarget, context_menu, tool_icon},
+    canvas::{Edit, MenuTarget, context_menu, shape_symbol},
     document::Canvas,
     ui::{self, alpha, button, center, empty, icon, row, segment},
 };
 use rovar_core::scene_index::{Index, Kind};
-use rovar_core::shape::ShapeKind;
 use rovar_core::tools::Tool;
 use rovar_i18n::{count, message, t};
 use solor::{
@@ -78,23 +77,6 @@ fn group_symbol(group: &rovar_core::layer::LayerGroup) -> &'static str {
     } else {
         "group"
     }
-}
-
-fn shape_symbol(kind: ShapeKind) -> &'static str {
-    tool_icon(match kind {
-        ShapeKind::Rectangle => Tool::Rectangle,
-        ShapeKind::Ellipse => Tool::Ellipse,
-        ShapeKind::Star => Tool::Star,
-        ShapeKind::Polygon => Tool::Polygon,
-        ShapeKind::Pen => Tool::Pencil,
-        ShapeKind::Bezier => Tool::Bezier,
-        ShapeKind::Line => Tool::Line,
-        ShapeKind::Arrow => Tool::Arrow,
-        ShapeKind::Image => Tool::Image,
-        ShapeKind::Svg => Tool::Svg,
-        ShapeKind::Video => Tool::Video,
-        ShapeKind::Audio => Tool::Audio,
-    })
 }
 
 struct Scene(Rc<Index>);

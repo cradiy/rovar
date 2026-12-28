@@ -10,7 +10,7 @@ use rovar_core::{
     text::{StyledText, TextBuffer},
 };
 use rovar_i18n::{count, t};
-use solor::{Context, Div, SharedString, Styled, div, px, text};
+use solor::{Context, Div, SharedString, Signal, Styled, div, px, text};
 
 /// Common values for the selection, computed in one walk for all input rows.
 #[derive(Clone, Copy, PartialEq)]
@@ -199,63 +199,67 @@ pub(super) fn scrub(e: &mut Canvas, field: Field, originals: &[(usize, Original)
     });
 }
 
-pub(super) fn actions(app: App, cx: &mut Context<'_>) -> Div {
+pub(super) fn actions(app: App, cx: &mut Context<'_>, selected: Signal<usize>) -> Div {
     let c = app.colors;
     let mut actions = row()
         .gap(px(6.))
-        .px(px(8.))
+        .px(px(6.))
+        .pt(px(14.))
+        .pb(px(14.))
         .flex_shrink(0.)
-        .display(
-            app.state
-                .map(|s| show(s.editor().is_some_and(|e| !e.multi_selection.is_empty()))),
-        )
-        .child(
-            text(app.state.map(|s| {
-                SharedString::from(count(
-                    "selection-count",
-                    s.editor().map_or(0, |e| e.multi_selection.len()),
-                ))
-            }))
-            .flex_1(),
-        );
+        .child(text(selected.map(|&n| SharedString::from(count("selection-count", n)))).flex_1());
     for (icon, label, action) in [
         ("copy", "duplicate-hint", Edit::Duplicate),
         ("trash-2", "delete-selection", Edit::Delete),
     ] {
         actions = actions.child(ui::hint(
             t(label),
-            button(cx, c, icon, 15.)
-                .size(px(28.))
-                .text_color(c.muted)
-                .on_click(move |cx| {
-                    cx.focus(app.focus)?;
-                    action.run(app, cx)
-                }),
+            button(cx, c, icon, 15.).size(px(28.)).on_click(move |cx| {
+                cx.focus(app.focus)?;
+                action.run(app, cx)
+            }),
         ));
     }
     actions
 }
 
-pub(super) fn dimensions(app: App) -> Div {
+pub(super) fn dimensions(app: App, cx: &mut Context<'_>, batch: bool) -> Div {
     let pair = |a, b, x, y| {
         row()
             .gap(px(8.))
             .child(field::number(app, Field::batch(a), x))
             .child(field::number(app, Field::batch(b), y))
     };
+    let (position, size) = if batch {
+        (pair(X, Y, "X", "Y"), pair(Width, Height, "W", "H"))
+    } else {
+        (
+            field::pair(app, X, Y, ["X", "Y"]),
+            super::size_fields(app, cx),
+        )
+    };
     div()
         .items_stretch()
         .gap(px(8.))
         .flex_shrink(0.)
+        .when(!batch, |panel| {
+            panel.display(app.state.map(|s| {
+                show(
+                    s.editor()
+                        .is_some_and(|e| e.selected_boolean().is_some() || e.has_auto_layout()),
+                )
+            }))
+        })
         .child(
             section(app)
                 .child(heading("position-canvas"))
-                .child(pair(X, Y, "X", "Y")),
+                .child(position),
         )
         .child(
             section(app)
+                .display(app.composition.map(|s| show(!s.empty)))
                 .child(heading("object-dimensions"))
-                .child(pair(Width, Height, "W", "H")),
+                .child(size),
         )
 }
 

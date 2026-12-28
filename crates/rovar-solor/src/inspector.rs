@@ -13,8 +13,9 @@ mod prototype;
 mod styles;
 pub(crate) mod typography;
 mod variants;
+pub(crate) mod zoom;
 pub use batch::Batch;
-pub use composition::{Composition, boolean_button};
+pub use composition::{Composition, boolean_button, boolean_menu};
 pub use field::Scrub;
 pub(crate) use field::{canvas_input, decimal, number_input};
 pub use picker::PaintEditor;
@@ -56,87 +57,89 @@ fn heading(label: &'static str) -> Div {
         .child(text(t(label)))
 }
 
-fn title(app: App, cx: &mut Context<'_>) -> Div {
+fn title(app: App, cx: &mut Context<'_>, count: solor::Signal<usize>) -> Div {
     let c = app.colors;
     let selection = app
         .state
         .derived(cx, |s| {
             let Some(e) = s.editor() else {
-                return ("layers", String::new(), false);
+                return ("layers", "", false);
             };
             let Some(id) = selected(e) else {
-                return ("layers", t("multi-selection").to_owned(), false);
+                return ("layers", t("multi-selection"), false);
             };
+            if !e.multi_selection.is_empty() {
+                let label = match e.hierarchy.groups.get(&id).and_then(|g| g.boolean) {
+                    Some(op) => t(op.key()),
+                    None if e.selected_mask().is_some() => t("mask-group"),
+                    None => t("group-selection"),
+                };
+                return ("layers", label, false);
+            }
             let kind = if let Some(shape) = e.selected_shape() {
-                canvas::shape_label(shape.kind)
+                if shape.kind == ShapeKind::Bezier {
+                    t("path")
+                } else {
+                    canvas::shape_label(shape.kind)
+                }
             } else if e.selected_text.is_some() {
                 t("text")
-            } else if let Some(op) = e.hierarchy.groups.get(&id).and_then(|g| g.boolean) {
-                t(op.key())
-            } else if e.selected_mask().is_some() {
-                t("mask-group")
-            } else if e.hierarchy.groups.contains_key(&id) {
-                t("group-selection")
             } else {
                 t("artboard")
             };
-            (
-                layers::symbol(e, id),
-                kind.to_string(),
-                e.board_by_id(id).is_some(),
-            )
+            (layers::symbol(e, id), kind, e.board_by_id(id).is_some())
         })
         .expect("object header");
-    let symbol = selection.derived(cx, |s| s.0).expect("kind");
     let hover = cx.signal(false);
-    div()
-        .items_stretch()
-        .gap(px(10.))
+    row()
+        .h(px(52.))
         .px(px(8.))
-        .py(px(5.))
+        .gap(px(8.))
         .flex_shrink(0.)
         .child(
-            row()
-                .gap(px(8.))
-                .child(
-                    center()
-                        .size(px(30.))
-                        .bg(c.input)
-                        .rounded(px(8.))
-                        .text_color(c.accent)
-                        .child(icon(symbol, 16.)),
-                )
-                .child(
-                    text(selection.map(|s| SharedString::from(s.1.clone())))
-                        .display(selection.map(|s| show(!s.2)))
-                        .text_size(px(13.))
-                        .font_weight(600)
-                        .flex_1()
-                        .truncate(),
-                )
-                .child(menu_button(
-                    app,
-                    Menu::FramePresets,
-                    row()
-                        .flex_1()
-                        .h(px(30.))
-                        .rounded(px(6.))
-                        .px(px(6.))
-                        .gap(px(8.))
-                        .display(selection.map(|s| show(s.2)))
-                        .on_hover(move |v, cx| cx.set(hover, v))
-                        .bg(hover.map(move |&over| if over { c.hover } else { solor::rgba(0) }))
-                        .child(text(t("artboard")).text_size(px(13.)).font_weight(600))
-                        .child(icon("chevron-down", 12.).text_color(c.muted)),
-                ))
-                .child(
-                    button(cx, c, "component", 16.)
-                        .display(app.assets.can_create.map(|v| show(*v)))
-                        .on_click(move |cx| crate::assets::create(app, cx)),
-                ),
+            center()
+                .size(px(30.))
+                .bg(alpha(c.accent, 20))
+                .rounded(px(10.))
+                .text_color(c.accent)
+                .child(icon(selection.map(|s| s.0), 15.)),
         )
+        .child(
+            text(selection.map(|s| SharedString::from(s.1)))
+                .display(selection.map(|s| show(!s.2)))
+                .text_size(px(13.))
+                .font_weight(600)
+                .flex_1()
+                .truncate(),
+        )
+        .child(menu_button(
+            app,
+            Menu::FramePresets,
+            row()
+                .flex_1()
+                .h(px(30.))
+                .rounded(px(6.))
+                .px(px(6.))
+                .gap(px(8.))
+                .display(selection.map(|s| show(s.2)))
+                .on_hover(move |v, cx| cx.set(hover, v))
+                .bg(hover.map(move |&over| if over { c.hover } else { solor::rgba(0) }))
+                .child(text(t("artboard")).text_size(px(13.)).font_weight(600))
+                .child(icon("chevron-down", 12.).text_color(c.muted)),
+        ))
+        .child(
+            text(count.map(|n| SharedString::from(n.to_string())))
+                .display(count.map(|&n| show(n > 1)))
+                .text_size(px(10.))
+                .text_color(c.muted),
+        )
+        .child(ui::hint(
+            t("component-create"),
+            button(cx, c, "component", 16.)
+                .display(app.assets.can_create.map(|v| show(*v)))
+                .on_click(move |cx| crate::assets::create(app, cx)),
+        ))
 }
-
 pub(crate) fn arrange(e: &mut Canvas, action: LayoutAction) {
     let set = e.layout_selection();
     if !set.supports(action) {
@@ -160,9 +163,9 @@ pub(crate) const ALIGNMENTS: [(&str, &str); 8] = [
     ("distribute-y", "rows-3"),
 ];
 
-fn layout(app: App, cx: &mut Context<'_>) -> Div {
+fn alignments(app: App, cx: &mut Context<'_>) -> Div {
     let c = app.colors;
-    let mut align = row().justify_between();
+    let mut align = row().justify_between().flex_shrink(0.);
     let enabled = app
         .state
         .derived(cx, |s| {
@@ -179,6 +182,10 @@ fn layout(app: App, cx: &mut Context<'_>) -> Div {
                 .on_click(move |cx| app.edit(cx, |e| arrange(e, LayoutAction::ALL[i]))),
         ));
     }
+    align
+}
+
+fn size_fields(app: App, cx: &mut Context<'_>) -> Div {
     let link = app
         .state
         .derived(cx, |s| {
@@ -192,16 +199,34 @@ fn layout(app: App, cx: &mut Context<'_>) -> Div {
             }
         })
         .expect("aspect lock");
-    let geometry = app
-        .state
-        .derived(cx, |s| {
-            s.editor().is_some_and(|e| {
-                e.multi_selection.is_empty()
-                    || e.selected_boolean().is_some()
-                    || e.has_auto_layout()
-            })
-        })
-        .expect("editable layout");
+    row()
+        .gap(px(8.))
+        .child(layout::dimension(app, cx, 0))
+        .child(layout::dimension(app, cx, 1))
+        .child(ui::hint(
+            link.map(|icon| {
+                SharedString::from(t(if *icon == "link" {
+                    "unlock-aspect"
+                } else {
+                    "lock-aspect"
+                }))
+            }),
+            center()
+                .size(px(24.))
+                .cursor_pointer()
+                .child(icon(link, 14.))
+                .on_click(move |cx| {
+                    app.edit(cx, |e| {
+                        if let Some(id) = selected(e) {
+                            layer(e, id, |l| l.aspect_locked = !l.aspect_locked);
+                        }
+                    })
+                }),
+        ))
+}
+
+fn layout(app: App, cx: &mut Context<'_>) -> Div {
+    let c = app.colors;
     let line = app
         .state
         .derived(cx, |s| {
@@ -214,71 +239,36 @@ fn layout(app: App, cx: &mut Context<'_>) -> Div {
         .child_match(line, |&yes| {
             Some(heading(if yes { "endpoints" } else { "layout" }))
         })
-        .child(align)
+        .child(alignments(app, cx))
+        .child_match(line, move |&yes| {
+            Some(if yes {
+                let caption = |key| text(t(key)).text_size(px(11.)).text_color(c.muted);
+                div()
+                    .items_stretch()
+                    .gap(px(8.))
+                    .child(caption("start-point"))
+                    .child(field::pair(app, StartX, StartY, ["X", "Y"]))
+                    .child(caption("end-point"))
+                    .child(field::pair(app, EndX, EndY, ["X", "Y"]))
+            } else {
+                field::pair(app, X, Y, ["X", "Y"])
+            })
+        })
+        .child(size_fields(app, cx).display(line.map(|&line| show(!line))))
+        .child(layout::position(app, cx))
         .child(
-            div()
-                .items_stretch()
-                .gap(px(8.))
-                .display(geometry.map(|v| show(*v)))
-                .child_match(line, move |&yes| {
-                    let fields = div().items_stretch().gap(px(8.));
-                    Some(if yes {
-                        let caption = |key| text(t(key)).text_size(px(11.)).text_color(c.muted);
-                        fields
-                            .child(caption("start-point"))
-                            .child(field::pair(app, StartX, StartY, ["X", "Y"]))
-                            .child(caption("end-point"))
-                            .child(field::pair(app, EndX, EndY, ["X", "Y"]))
-                    } else {
-                        fields.child(field::pair(app, X, Y, ["X", "Y"]))
-                    })
-                })
-                .child(
-                    row()
-                        .display(app.state.map(|s| {
-                            show(!s.editor().is_some_and(|e| {
-                                e.boolean_result_empty()
-                                    || e.selected_shape().is_some_and(|s| s.kind.is_line())
-                            }))
-                        }))
-                        .gap(px(8.))
-                        .child(layout::dimension(app, cx, 0))
-                        .child(layout::dimension(app, cx, 1))
-                        .child(ui::hint(
-                            link.map(|icon| {
-                                SharedString::from(t(if *icon == "link" {
-                                    "unlock-aspect"
-                                } else {
-                                    "lock-aspect"
-                                }))
-                            }),
-                            center()
-                                .size(px(24.))
-                                .cursor_pointer()
-                                .child(icon(link, 14.))
-                                .on_click(move |cx| {
-                                    app.edit(cx, |e| {
-                                        if let Some(id) = selected(e) {
-                                            layer(e, id, |l| l.aspect_locked = !l.aspect_locked);
-                                        }
-                                    })
-                                }),
-                        )),
-                )
-                .child(layout::position(app, cx))
-                .child(
-                    row()
-                        .w(px(123.))
-                        .display(app.state.map(|s| {
-                            show(s.editor().is_some_and(|e| {
-                                e.selected_shape.is_some() || e.selected_text.is_some()
-                            }))
-                        }))
-                        .child(number(app, Rotation, t("rotation"))),
-                ),
+            row()
+                .w(px(123.))
+                .display(app.state.map(|s| {
+                    show(
+                        s.editor().is_some_and(|e| {
+                            e.selected_shape.is_some() || e.selected_text.is_some()
+                        }),
+                    )
+                }))
+                .child(number(app, Rotation, t("rotation"))),
         )
 }
-
 fn corners(app: App, cx: &mut Context<'_>) -> Div {
     use rovar_core::property::Corner::*;
     let c = app.colors;
@@ -518,89 +508,103 @@ fn nodes(app: App, cx: &mut Context<'_>) -> Div {
 }
 
 fn design(app: App, cx: &mut Context<'_>) -> Div {
-    let c = app.colors;
     let selection = app
         .state
         .derived(cx, |s| {
-            s.editor().is_some_and(|e| !e.selection_ids().is_empty())
+            let e = s.editor()?;
+            if e.multi_selection.is_empty() {
+                e.single_selection().map(|_| false)
+            } else {
+                Some(true)
+            }
         })
         .expect("selection");
     div()
         .items_stretch()
         .flex_1()
         .min_h(px(0.))
-        .child(
-            empty(c, "sliders-horizontal", t("inspector-empty"))
-                .display(selection.map(|v| show(!v))),
-        )
-        .child_when(selection, move || {
-            component(move |cx| {
-                let scroll = solor::ScrollHandle::new();
-                let batch = app
-                    .batch
-                    .derived(cx, Option::is_some)
-                    .expect("batch controls");
-                let properties =
-                    div()
-                        .items_stretch()
-                        .flex_1()
-                        .min_h(px(0.))
-                        .overflow_y_scroll()
-                        .track_scroll(&scroll)
-                        .gap(px(8.))
-                        .pb(px(8.))
-                        .child(
-                            div()
-                                .px(px(8.))
-                                .pb(px(2.))
-                                .items_stretch()
-                                .flex_shrink(0.)
-                                .display(
-                                    app.state
-                                        .map(|s| show(s.editor().and_then(selected).is_some())),
-                                )
-                                .child(
-                                    field::frame(app, cx)
-                                        .px(px(8.))
-                                        .gap(px(10.))
-                                        .child(icon("pencil", 14.).text_color(c.muted))
-                                        .child(field::string(app, Name)),
-                                ),
-                        )
-                        .child(batch::actions(app, cx))
-                        .child(composition::controls(app, cx))
-                        .child(layout(app, cx))
-                        .child_match(batch, move |&enabled| {
-                            enabled.then(|| batch::dimensions(app))
-                        })
-                        .child(variants::controls(app, cx))
-                        .child(nodes(app, cx))
-                        .child(appearance(app, cx))
-                        .child_when_some(app.state.map(media::selected_asset), move |(id, file)| {
-                            let (id, file) = (*id, file.clone());
-                            component(move |cx| media::source(app, cx, id, &file))
-                        })
-                        .child(typography::view(app, cx).display(
-                            app.state.map(|s| {
-                                show(s.editor().is_some_and(|e| e.selected_text.is_some()))
-                            }),
-                        ))
-                        .child(paints::section(app, cx, false))
-                        .child_match(batch, move |&enabled| enabled.then(|| batch::color(app)))
-                        .child(paints::highlight(app, cx))
-                        .child(paints::section(app, cx, true))
-                        .child(layout::controls(app, cx))
-                        .child(effects::controls(app, cx))
-                        .child(export::controls(app, cx, scroll));
-                div()
-                    .items_stretch()
-                    .flex_1()
-                    .min_h(px(0.))
-                    .gap(px(8.))
-                    .child(title(app, cx))
-                    .child(properties)
-            })
+        .child_match(selection, move |&grouped| {
+            Some(component(move |cx| match grouped {
+                Some(grouped) => properties(app, cx, grouped),
+                None => empty(app.colors, "sliders-horizontal", t("inspector-empty")),
+            }))
         })
+}
+
+fn properties(app: App, cx: &mut Context<'_>, grouped: bool) -> Div {
+    let c = app.colors;
+    let scroll = solor::ScrollHandle::new();
+    let count = app
+        .state
+        .derived(cx, |s| s.editor().map_or(0, |e| e.multi_selection.len()))
+        .expect("selection count");
+    let batch = app
+        .batch
+        .derived(cx, Option::is_some)
+        .expect("batch controls");
+    let properties = div()
+        .items_stretch()
+        .flex_1()
+        .min_h(px(0.))
+        .overflow_y_scroll()
+        .track_scroll(&scroll)
+        .gap(px(8.))
+        .pb(px(8.));
+    let properties = if grouped {
+        properties
+            .child(batch::actions(app, cx, count))
+            .child(layout::controls(app, cx))
+            .child(variants::controls(app, cx))
+            .child(composition::controls(app, cx))
+            .child(alignments(app, cx).px(px(6.)))
+            .child_match(batch, move |&enabled| {
+                Some(component(move |cx| batch::dimensions(app, cx, enabled)))
+            })
+    } else {
+        properties
+            .child(
+                field::frame(app, cx)
+                    .flex_shrink(0.)
+                    .mx(px(12.))
+                    .mt(px(2.))
+                    .mb(px(6.))
+                    .px(px(8.))
+                    .gap(px(10.))
+                    .child(icon("pencil", 14.).text_color(c.muted))
+                    .child(field::string(app, Name)),
+            )
+            .child(layout(app, cx))
+            .child(variants::controls(app, cx))
+            .child(nodes(app, cx))
+    };
+    let properties = properties
+        .child(appearance(app, cx))
+        .when(!grouped, |panel| {
+            panel
+                .child_when_some(app.state.map(media::selected_asset), move |(id, file)| {
+                    let (id, file) = (*id, file.clone());
+                    component(move |cx| media::source(app, cx, id, &file))
+                })
+                .child(
+                    typography::view(app, cx).display(
+                        app.state
+                            .map(|s| show(s.editor().is_some_and(|e| e.selected_text.is_some()))),
+                    ),
+                )
+        })
+        .child(paints::section(app, cx, false))
+        .child_match(batch, move |&enabled| enabled.then(|| batch::color(app)))
+        .when(!grouped, |panel| panel.child(paints::highlight(app, cx)))
+        .child(paints::section(app, cx, true))
+        .when(!grouped, |panel| panel.child(layout::controls(app, cx)))
+        .child(effects::controls(app, cx))
+        .child(export::controls(app, cx, scroll));
+    div()
+        .items_stretch()
+        .flex_1()
+        .min_h(px(0.))
+        .child(title(app, cx, count))
+        .child(properties)
 }
 
 pub fn sidebar(app: App, cx: &mut Context<'_>) -> Div {
@@ -647,7 +651,6 @@ pub fn sidebar(app: App, cx: &mut Context<'_>) -> Div {
             ui::sidebar(app, 288.)
                 .display(open.map(|v| ui::show(*v)))
                 .right(px(14.))
-                .gap(px(10.))
                 .child(
                     row()
                         .gap(px(6.))
@@ -684,24 +687,12 @@ pub fn sidebar(app: App, cx: &mut Context<'_>) -> Div {
                 .child(
                     row()
                         .px(px(8.))
+                        .mt(px(10.))
+                        .mb(proto.map(|&on| px(if on { 10. } else { 4. })))
                         .h(px(30.))
                         .flex_shrink(0.)
                         .justify_between()
-                        .child(menu_button(
-                            app,
-                            Menu::Zoom,
-                            row()
-                                .gap(px(6.))
-                                .h(px(28.))
-                                .px(px(4.))
-                                .child(text(app.state.map(|s| {
-                                    SharedString::from(format!(
-                                        "{:.0}%",
-                                        100. * s.editor().map_or(1., |e| e.view.zoom)
-                                    ))
-                                })))
-                                .child(icon("chevron-down", 12.).text_color(c.muted)),
-                        ))
+                        .child(zoom::trigger(app, cx))
                         .child(
                             row()
                                 .gap(px(6.))
@@ -709,7 +700,7 @@ pub fn sidebar(app: App, cx: &mut Context<'_>) -> Div {
                                 .h(px(28.))
                                 .px(px(8.))
                                 .rounded(px(8.))
-                                .bg(c.input)
+                                .bg(alpha(c.accent, 20))
                                 .text_color(c.accent)
                                 .opacity(app.state.map(|s| {
                                     if s.editor().is_some_and(|e| !e.boards.is_empty()) {

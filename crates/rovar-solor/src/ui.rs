@@ -4,7 +4,9 @@ use crate::app::App;
 pub use icons::Icons;
 #[cfg(any(target_os = "macos", target_os = "linux"))]
 pub use menu::native_menu;
-pub use menu::{Menu, bind_menu, context_menu, context_panel, menu_button, styled_menu};
+pub use menu::{
+    Menu, bind_menu, context_menu, context_panel, menu_button, shortcut_label, styled_menu,
+};
 use rovar_i18n::t;
 use solor::{
     Context, Div, Rgba, Signal, Styled, Svg, component, div, px, rgb, rgba, style::BoxShadow, svg,
@@ -144,6 +146,32 @@ pub fn floating_layer() -> Div {
 pub fn row() -> Div {
     div().flex_row().items_center()
 }
+
+pub fn floating_toolbar(c: Palette, radius: f32) -> Div {
+    use solor_effects::{GlassLight, LiquidGlass};
+
+    let glass = LiquidGlass::regular()
+        .dark(c.dark)
+        .tint(c.glass)
+        .radius(px(radius))
+        .bevel(px(12.))
+        .frost(0.88)
+        .refraction(px(3.))
+        .dispersion(0.)
+        .rim_light(0.24);
+    row()
+        .gap(px(6.))
+        .rounded(px(radius))
+        .border(px(1.))
+        .border_color(c.border)
+        .shadow(LiquidGlass::elevation_shadows(c.dark))
+        .paint(move |cx| {
+            glass.paint(cx, GlassLight::studio());
+            Ok(())
+        })
+        .on_pointer_down(|_, _| Ok(()))
+}
+
 pub fn center() -> Div {
     row().justify_center()
 }

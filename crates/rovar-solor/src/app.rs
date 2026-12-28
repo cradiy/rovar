@@ -256,13 +256,17 @@ impl Studio {
             .and_then(Tab::editor_mut)
         {
             if self.gesture.drag.is_some() {
-                self.gesture.cancel(editor);
+                self.gesture.cancel_drag(editor);
             }
             if let Some(id) = self.gesture.text.take() {
                 editor.seal_text_edits();
                 if let Some(t) = editor.texts.iter_mut().find(|t| t.id == id) {
                     t.editor.editing = false;
                 }
+            }
+            // Leaving the canvas cancels an active drag but keeps points already placed.
+            if self.gesture.finish_pen(editor) {
+                self.schedule_save();
             }
         }
         self.reflow(false);

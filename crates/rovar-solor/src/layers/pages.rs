@@ -25,7 +25,6 @@ pub(crate) fn edit(
     let shaper = cx.text_shaper();
     let result = cx.update_in_place(app.state, |s| -> Result<()> {
         s.cancel_gesture();
-        s.gesture.pen = None;
         if let Some(e) = s.editor_mut()
             && f(e, &shaper)?
         {

@@ -1,6 +1,6 @@
 use super::{
     interaction::{commit_shape, shape, split},
-    tool_icon,
+    toolbar::{ToolGroup, info},
 };
 use crate::app::App;
 use anyhow::Result;
@@ -14,19 +14,6 @@ use rovar_i18n::t;
 use solor::Context;
 use solor_widgets::MenuItem;
 
-pub const SHAPES: &[(Tool, &str)] = &[
-    (Tool::Rectangle, "shape-rectangle"),
-    (Tool::Line, "shape-line"),
-    (Tool::Arrow, "shape-arrow"),
-    (Tool::Ellipse, "shape-ellipse"),
-    (Tool::Polygon, "shape-polygon"),
-    (Tool::Star, "shape-star"),
-    (Tool::Svg, "svg-import"),
-    (Tool::Image, "shape-image"),
-    (Tool::Video, "shape-video"),
-    (Tool::Audio, "shape-audio"),
-];
-
 pub(super) fn media_kind(tool: Tool) -> Option<ShapeKind> {
     match tool {
         Tool::Svg => Some(ShapeKind::Svg),
@@ -38,11 +25,12 @@ pub(super) fn media_kind(tool: Tool) -> Option<ShapeKind> {
 }
 
 pub(super) fn menu(app: App) -> MenuItem {
-    let items = [(Tool::Board, "artboard"), (Tool::Text, "text-box")]
+    let items = [Tool::Board, Tool::Text]
         .into_iter()
-        .chain(SHAPES.iter().copied())
-        .map(|(tool, label)| {
-            MenuItem::action(t(label), move |cx| insert(app, cx, tool)).icon(tool_icon(tool))
+        .chain(ToolGroup::Shapes.items().iter().copied())
+        .map(|tool| {
+            let item = info(tool);
+            MenuItem::action(t(item.label), move |cx| insert(app, cx, tool)).icon(item.icon)
         })
         .collect();
     MenuItem::submenu(t("context-create"), items).icon("plus")

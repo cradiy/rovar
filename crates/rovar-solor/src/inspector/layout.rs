@@ -361,7 +361,7 @@ pub(super) fn controls(app: App, cx: &mut Context<'_>) -> Div {
         .items_stretch()
         .gap(px(8.))
         .flex_shrink(0.)
-        .child(toggle(app, false).mx(px(14.)).display(app.state.map(|s| {
+        .child(toggle(app, false).mx(px(6.)).display(app.state.map(|s| {
             show(
                 s.editor()
                     .is_some_and(|e| !e.has_auto_layout() && e.can_auto_layout()),

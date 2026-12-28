@@ -8,17 +8,20 @@ use solor::{Context, Div, SharedString, Styled, px, rgba, text};
 pub struct Composition {
     pub boolean: bool,
     pub operation: Option<Operation>,
+    pub empty: bool,
     pub can_mask: bool,
     pub masked: bool,
 }
 
 impl From<&Canvas> for Composition {
     fn from(e: &Canvas) -> Self {
+        let operation = e
+            .boolean_target()
+            .and_then(|id| e.hierarchy.groups[&id].boolean);
         Self {
             boolean: e.can_boolean(),
-            operation: e
-                .boolean_target()
-                .and_then(|id| e.hierarchy.groups[&id].boolean),
+            operation,
+            empty: operation.is_some() && e.boolean_result_empty(),
             can_mask: e.can_mask(),
             masked: e.selected_mask().is_some(),
         }
@@ -31,8 +34,10 @@ fn action(app: App, cx: &mut Context<'_>, toolbar: bool) -> Div {
     center()
         .h(px(32.))
         .min_w(px(0.))
-        .px(px(if toolbar { 8. } else { 5. }))
-        .gap(px(if toolbar { 6. } else { 4. }))
+        .px(px(8.))
+        .gap(px(6.))
+        .text_size(px(12.))
+        .text_color(c.text)
         .rounded(px(6.))
         .cursor_pointer()
         .on_hover(move |active, cx| cx.set(hover, active))
@@ -71,8 +76,53 @@ pub fn boolean_button(app: App, cx: &mut Context<'_>, toolbar: bool) -> Div {
                     .truncate()
                     .when(!toolbar, |label| label.flex_1()),
             )
-            .child(icon("chevron-down", 10.)),
+            .child(icon("chevron-down", 12.)),
     )
+}
+
+pub fn boolean_menu(app: App, cx: &mut Context<'_>, popup: Div) -> Div {
+    let c = app.colors;
+    let mut popup = popup.w(px(210.)).p(px(5.)).rounded(px(10.)).bg(c.input);
+    for op in Operation::ALL {
+        let hover = cx.signal(false);
+        let selected = app
+            .composition
+            .derived(cx, move |s| s.operation == Some(op))
+            .expect("selected operation");
+        let background = cx
+            .derived(move |r| {
+                Ok(if *r.read(hover)? {
+                    c.hover
+                } else if *r.read(selected)? {
+                    c.selected
+                } else {
+                    rgba(0)
+                })
+            })
+            .expect("operation background");
+        popup = popup.child(
+            row()
+                .h(px(28.))
+                .flex_shrink(0.)
+                .px(px(8.))
+                .gap(px(8.))
+                .rounded(px(5.))
+                .cursor_pointer()
+                .bg(background)
+                .text_color(selected.map(move |&on| if on { c.accent } else { c.text }))
+                .on_hover(move |over, cx| cx.set(hover, over))
+                .child(center().w(px(14.)).child(
+                    icon("check", 13.).opacity(selected.map(|&on| if on { 1. } else { 0. })),
+                ))
+                .child(text(t(op.key())))
+                .on_click(move |cx| {
+                    cx.set(app.menu, None)?;
+                    cx.focus(app.focus)?;
+                    Edit::Boolean(op).run(app, cx)
+                }),
+        );
+    }
+    popup
 }
 
 pub(super) fn controls(app: App, cx: &mut Context<'_>) -> Div {
@@ -92,6 +142,7 @@ pub(super) fn controls(app: App, cx: &mut Context<'_>) -> Div {
         )
         .on_click(move |cx| Edit::Mask.run(app, cx));
     let release = action(app, cx, false)
+        .flex_shrink(0.)
         .display(state.map(|s| show(s.operation.is_some() && s.boolean)))
         .child(icon("ungroup", 16.))
         .child(text(t("boolean-release")))
@@ -110,9 +161,6 @@ pub(super) fn controls(app: App, cx: &mut Context<'_>) -> Div {
         .child(
             text(t("boolean-empty-result"))
                 .text_color(app.colors.muted)
-                .display(
-                    app.state
-                        .map(|s| show(s.editor().is_some_and(Canvas::boolean_result_empty))),
-                ),
+                .display(state.map(|s| show(s.empty))),
         )
 }

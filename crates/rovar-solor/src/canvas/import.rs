@@ -192,7 +192,6 @@ impl Pending {
         let visible = self.target.visible(studio);
         if visible {
             studio.cancel_gesture();
-            studio.gesture.pen = None;
         }
         let Some(e) = studio.tabs[index].editor_mut() else {
             return;

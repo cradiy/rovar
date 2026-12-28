@@ -287,14 +287,7 @@ pub(super) fn menu(app: App) -> MenuItem {
 
 pub fn toolbar(app: App, cx: &mut Context<'_>) -> Div {
     let c = app.colors;
-    let mut bar = row()
-        .p(px(6.))
-        .gap(px(6.))
-        .rounded(px(12.))
-        .bg(c.panel)
-        .border(px(1.))
-        .border_color(ui::alpha(c.text, 36))
-        .on_pointer_down(|_, _| Ok(()));
+    let mut bar = ui::floating_toolbar(c, 12.).p(px(6.));
     for (mode, title, glyph, hint) in [
         (Some(false), "nodes", "mouse-pointer-2", "nodes-hint"),
         (Some(true), "bend", "spline", "bend-hint"),

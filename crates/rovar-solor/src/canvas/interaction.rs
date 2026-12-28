@@ -1,5 +1,5 @@
 use super::{Edit, Zoom, choose, commands::context_target, vector, zoom};
-use super::{Inline, corners, spacing};
+use super::{Inline, corners, shape_label, spacing};
 use anyhow::Result;
 use rovar_core::{
     drawing::{BezierDraft, Draft},
@@ -155,23 +155,6 @@ pub(super) fn viewport_events(
         })
 }
 
-pub fn shape_label(kind: ShapeKind) -> &'static str {
-    t(match kind {
-        ShapeKind::Rectangle => "shape-rectangle",
-        ShapeKind::Ellipse => "shape-ellipse",
-        ShapeKind::Polygon => "shape-polygon",
-        ShapeKind::Star => "shape-star",
-        ShapeKind::Arrow => "shape-arrow",
-        ShapeKind::Image => "shape-image",
-        ShapeKind::Svg => return "SVG",
-        ShapeKind::Video => "shape-video",
-        ShapeKind::Audio => "shape-audio",
-        ShapeKind::Line => "shape-line",
-        ShapeKind::Pen => "tool-pencil",
-        ShapeKind::Bezier => "tool-pen",
-    })
-}
-
 pub(super) fn shape(editor: &Canvas, kind: ShapeKind, start: Point) -> Shape<Asset> {
     let name = message(
         "object-name",
@@ -322,12 +305,17 @@ impl Gesture {
         e.connection_port(index)
     }
 
-    fn finish_pen(&mut self, editor: &mut Canvas) {
-        if let Some(draft) = self.pen.take()
-            && draft.nodes().len() >= 2
-        {
-            commit_shape(editor, draft.shape);
+    pub(crate) fn finish_pen(&mut self, editor: &mut Canvas) -> bool {
+        let Some(draft) = self.pen.take() else {
+            return false;
+        };
+        if draft.nodes().len() < 2 {
+            editor.tools.choose(Tool::Move);
+            return false;
         }
+        editor.history.borrow_mut().break_group();
+        commit_shape(editor, draft.shape);
+        true
     }
 
     fn press(&mut self, editor: &mut Canvas, event: &PointerEvent, handle: Option<Action>) {
@@ -714,7 +702,7 @@ impl Gesture {
         }
     }
 
-    pub fn cancel(&mut self, editor: &mut Canvas) {
+    pub(crate) fn cancel_drag(&mut self, editor: &mut Canvas) {
         self.snapping.clear();
         self.measure_target = None;
         self.gap_hover = None;
@@ -749,11 +737,21 @@ impl Gesture {
                 }
                 _ => {}
             }
-        } else if editor.vector_edit.is_some() {
-            editor.end_vector_edit();
-        } else if self.pen.take().is_none() {
+        }
+    }
+
+    fn escape(&mut self, editor: &mut Canvas) {
+        let dragging = self.drag.is_some();
+        self.cancel_drag(editor);
+        if self.pen.take().is_some() {
             editor.tools.choose(Tool::Move);
-            editor.select_layer(None);
+        } else if !dragging {
+            if editor.vector_edit.is_some() {
+                editor.end_vector_edit();
+            } else {
+                editor.tools.choose(Tool::Move);
+                editor.select_layer(None);
+            }
         }
     }
 
@@ -1165,7 +1163,7 @@ pub fn bind(app: App, cx: &mut Context<'_>, canvas: Div) -> Div {
                 if let Some((e, g)) = split(studio)
                     && g.drag.as_ref().is_some_and(|drag| drag.pointer == pointer)
                 {
-                    g.cancel(e);
+                    g.cancel_drag(e);
                     studio.reflow(false);
                 }
             })
@@ -1258,7 +1256,7 @@ pub fn key(app: App, event: &KeyEvent, cx: &mut KeyDownContext<'_>) -> Result<()
     let mods = event.modifiers;
     if mods.secondary() {
         match *Shortcut::from(event.key.clone()).key() {
-            Key::K if mods.shift && !event.repeat && cx.read(app.state)?.gesture.idle() => {
+            Key::K if mods.shift && !event.repeat && cx.read(app.state)?.gesture.drag.is_none() => {
                 choose(app, cx, Tool::Image)?
             }
             Key::C => Edit::Copy.run(app, cx)?,
@@ -1286,26 +1284,32 @@ pub fn key(app: App, event: &KeyEvent, cx: &mut KeyDownContext<'_>) -> Result<()
             Key::Character('V' | 'v') if mods.shift => Edit::FlipVertical.run(app, cx)?,
             Key::Escape => cx.update_in_place(app.state, |s| {
                 if let Some((e, g)) = split(s) {
-                    g.cancel(e);
+                    g.escape(e);
                     s.reflow(false);
                 }
             })?,
             Key::Space => cx.update_in_place(app.state, |s| s.gesture.space = true)?,
             Key::Digit1 | Key::Character('!') if mods.shift => zoom(app, cx, Zoom::Fit)?,
             Key::Digit2 | Key::Character('@') if mods.shift => zoom(app, cx, Zoom::Selection)?,
+            Key::Delete | Key::Backspace if cx.read(app.state)?.gesture.pen.is_some() => {
+                app.history(cx, false)?
+            }
             Key::Delete | Key::Backspace if cx.read(app.nodes)?.is_some() => {
                 vector::perform(app, cx, rovar_core::drawing::nodes::NodeAction::Delete)?
             }
             Key::Delete | Key::Backspace => Edit::Delete.run(app, cx)?,
+            Key::Enter if event.repeat || cx.read(app.state)?.gesture.drag.is_some() => {}
+            Key::Enter
+                if cx.read(app.state)?.editor().is_some_and(|e| {
+                    e.tools.drawing == Some(DrawTool::Shape(ShapeKind::Bezier))
+                }) =>
+            {
+                choose(app, cx, Tool::Move)?
+            }
             Key::Enter => cx.update_in_place(app.state, |s| {
                 if let Some((e, g)) = split(s) {
-                    if g.drag.is_some() || event.repeat {
-                        return;
-                    }
                     if e.vector_edit.is_some() {
                         e.end_vector_edit();
-                    } else if g.pen.is_some() {
-                        g.finish_pen(e);
                     } else if let Some(id) = e.selected_shape {
                         e.start_vector_edit(id);
                     } else {
@@ -1335,7 +1339,13 @@ pub fn key(app: App, event: &KeyEvent, cx: &mut KeyDownContext<'_>) -> Result<()
                     e.finish_selection_move(before);
                 })?
             }
-            Key::Character(ch) => {
+            Key::Character(ch)
+                if !event.repeat
+                    && !mods.alt
+                    && !mods.control
+                    && !mods.meta
+                    && cx.read(app.state)?.gesture.drag.is_none() =>
+            {
                 if let Some(tool) = Tool::shortcut(&ch.to_ascii_lowercase().to_string(), mods.shift)
                 {
                     choose(app, cx, tool)?;

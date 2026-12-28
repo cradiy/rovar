@@ -141,10 +141,9 @@ impl Tree {
         cx.set(self.last, (!double && !shift).then_some((id, now)))?;
         cx.focus(app.focus)?;
         let drag = cx.update_in_place(app.state, |s| {
-            if s.gesture.text.is_some() || s.gesture.crop.is_some() || s.gesture.drag.is_some() {
+            if s.gesture.text.is_some() || s.gesture.crop.is_some() || !s.gesture.idle() {
                 s.cancel_gesture();
             }
-            s.gesture.pen = None;
             let e = s.editor_mut()?;
             e.end_vector_edit();
             e.tools.choose(Tool::Move);

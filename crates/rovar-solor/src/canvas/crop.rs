@@ -37,7 +37,6 @@ pub(crate) fn button(app: App, cx: &mut Context<'_>, field: Option<Field>) -> Di
                 };
                 if let Some(crop) = crop {
                     e.tools.choose(Tool::Move);
-                    gesture.pen = None;
                     gesture.crop = Some(Box::new(crop));
                 }
             })

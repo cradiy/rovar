@@ -4,11 +4,7 @@ mod native;
 pub use native::native_menu;
 
 use super::{alpha, center, icon, row};
-use crate::{
-    app::App,
-    canvas::{self, ToolGroup},
-};
-use rovar_core::tools::Tool;
+use crate::{app::App, canvas::ToolGroup};
 use rovar_i18n::{Language, t};
 use solor::{
     AnchorHandle, AnchorOptions, Context, Div, Edges, IntoElement, Overlay, OverlayAlignment,
@@ -115,6 +111,7 @@ pub fn menu_button(app: App, menu: Menu, button: Div) -> Div {
     let options = AnchorOptions::new().gap(px(6.)).viewport_padding(px(8.));
     let options = match menu {
         Menu::Export(_) => options.placement(OverlayPlacement::Left).gap(px(12.)),
+        Menu::Zoom => options.alignment(OverlayAlignment::End).gap(px(8.)),
         Menu::Source
         | Menu::Sync
         | Menu::Language
@@ -133,8 +130,8 @@ pub fn menu_button(app: App, menu: Menu, button: Div) -> Div {
             .gap(px(14.)),
         Menu::BooleanTool => options
             .placement(OverlayPlacement::Above)
-            .alignment(OverlayAlignment::Center)
-            .gap(px(18.)),
+            .alignment(OverlayAlignment::End)
+            .gap(px(14.)),
         _ => options,
     };
     let overlay = Overlay::new(
@@ -199,19 +196,7 @@ fn popup(app: App, menu: Menu, cx: &mut Context<'_>) -> Div {
         | Menu::Styles(_)
         | Menu::Prototype(..) => unreachable!(),
         Menu::Boolean | Menu::BooleanTool => {
-            let selected = cx
-                .read(app.composition)
-                .expect("boolean selection")
-                .operation;
-            popup = popup.w(px(210.));
-            for op in rovar_core::boolean::Operation::ALL {
-                popup = popup.child(item(cx, t(op.key()).into(), selected == Some(op)).on_click(
-                    move |cx| {
-                        cx.set(app.menu, None)?;
-                        canvas::Edit::Boolean(op).run(app, cx)
-                    },
-                ));
-            }
+            return crate::inspector::boolean_menu(app, cx, popup);
         }
         Menu::Font => return crate::inspector::typography::font_menu(app, cx, popup),
         Menu::InterfaceFont => {
@@ -235,7 +220,7 @@ fn popup(app: App, menu: Menu, cx: &mut Context<'_>) -> Div {
                 );
             }
         }
-        Menu::Tools(group) => return tool_menu(app, cx, popup, group),
+        Menu::Tools(group) => return group.menu(app, cx, popup),
         Menu::Sizing(axis) => {
             use rovar_core::auto_layout::Mode;
             let Some(e) = cx.read(app.state).ok().and_then(|s| s.editor()) else {
@@ -268,87 +253,7 @@ fn popup(app: App, menu: Menu, cx: &mut Context<'_>) -> Div {
                 );
             }
         }
-        Menu::Zoom => {
-            use canvas::Zoom;
-            use rovar_core::viewport::{MAX_ZOOM, MIN_ZOOM};
-            let Some(e) = cx.read(app.state).ok().and_then(|s| s.editor()) else {
-                return popup;
-            };
-            let view = e.view;
-            let choices = [
-                ("zoom-in", Zoom::In, view.zoom < MAX_ZOOM),
-                ("zoom-out", Zoom::Out, view.zoom > MIN_ZOOM),
-                ("zoom-fit", Zoom::Fit, !e.scene_index().order.is_empty()),
-                (
-                    "zoom-selection",
-                    Zoom::Selection,
-                    e.single_selection().is_some() || !e.multi_selection.is_empty(),
-                ),
-            ];
-            let invalid = cx.signal(false);
-            let restore = move |cx: &mut Context<'_>| {
-                cx.update_in_place(app.state, |s| {
-                    if let Some(e) = s.editor_mut() {
-                        e.view = view;
-                    }
-                })
-            };
-            let zoom = crate::inspector::number_input(app, t("menu-zoom"), 0., MAX_ZOOM * 100., 1.)
-                .suffix("%")
-                .auto_focus(true)
-                .value(app.state.map(|s| {
-                    crate::inspector::decimal(s.editor().map_or(100., |e| e.view.zoom * 100.))
-                }))
-                .on_change(move |v, cx| {
-                    cx.set(invalid, false)?;
-                    canvas::set_zoom(app, cx, Zoom::Scale((v as f32 / 100.).max(MIN_ZOOM)), false)
-                })
-                .on_commit(move |v, cx| {
-                    if v <= 0. {
-                        restore(cx)?;
-                        return cx.set(invalid, true);
-                    }
-                    cx.read(app.state)?.schedule_save();
-                    cx.set(app.menu, None)?;
-                    cx.focus(app.focus)
-                })
-                .on_cancel(move |_, cx| {
-                    restore(cx)?;
-                    cx.set(app.menu, None)?;
-                    cx.focus(app.focus)
-                });
-            popup = popup
-                .child(super::input_frame(app, cx).m(px(4.)).child(zoom))
-                .child(
-                    text(t("zoom-invalid"))
-                        .text_size(px(11.))
-                        .text_color(c.danger)
-                        .px(px(8.))
-                        .pb(px(4.))
-                        .display(invalid.map(|&v| super::show(v))),
-                )
-                .child(div().h(px(1.)).my(px(4.)).bg(c.border));
-            for (label, action, enabled) in choices {
-                popup = popup.child(
-                    item(cx, t(label).into(), false)
-                        .disabled(!enabled)
-                        .opacity(if enabled { 1. } else { 0.4 })
-                        .on_click(move |cx| canvas::zoom(app, cx, action)),
-                );
-            }
-            popup = popup.child(div().h(px(1.)).my(px(4.)).bg(c.border));
-            for percent in [50, 100, 200] {
-                let value = percent as f32 / 100.;
-                popup = popup.child(
-                    item(
-                        cx,
-                        format!("{percent}%"),
-                        (view.zoom - value).abs() < 0.0001,
-                    )
-                    .on_click(move |cx| canvas::zoom(app, cx, Zoom::Scale(value))),
-                );
-            }
-        }
+        Menu::Zoom => return crate::inspector::zoom::menu(app, cx, popup),
         Menu::Sort => {
             use rovar_core::session::FileSort::*;
 
@@ -364,54 +269,6 @@ fn popup(app: App, menu: Menu, cx: &mut Context<'_>) -> Div {
                 }));
             }
         }
-    }
-    popup
-}
-
-fn tool_menu(app: App, cx: &mut Context<'_>, popup: Div, group: ToolGroup) -> Div {
-    use solor::keyboard::Modifier::{Secondary, Shift};
-
-    let c = app.colors;
-    let selected = group.selection(app, cx);
-    let width = if group == ToolGroup::Shapes {
-        304.
-    } else {
-        216.
-    };
-    let mut popup = popup.w(px(width)).bg(c.input).text_size(px(13.));
-    for &(tool, label) in group.items() {
-        let keys = match tool {
-            Tool::Move => Some(Key::V.into()),
-            Tool::Hand => Some(Key::H.into()),
-            Tool::Rectangle => Some(Key::R.into()),
-            Tool::Line => Some(Key::L.into()),
-            Tool::Arrow => Some(Key::L.with(Shift)),
-            Tool::Ellipse => Some(Key::O.into()),
-            Tool::Image => Some(Key::K.with(Secondary).with(Shift)),
-            Tool::Bezier => Some(Key::P.into()),
-            Tool::Pencil => Some(Key::P.with(Shift)),
-            _ => None,
-        };
-        let title = if tool == Tool::Svg { "SVG" } else { t(label) };
-        let check = icon("check", 15.)
-            .opacity(selected.map(move |value| if *value == tool { 1. } else { 0. }));
-        let hover = cx.signal(false);
-        popup = popup.child(
-            row()
-                .h(px(36.))
-                .flex_shrink(0.)
-                .px(px(8.))
-                .gap(px(10.))
-                .rounded(px(6.))
-                .cursor_pointer()
-                .bg(hover.map(move |over| if *over { c.hover } else { rgba(0) }))
-                .on_hover(move |over, cx| cx.set(hover, over))
-                .child(center().w(px(16.)).flex_shrink(0.).child(check))
-                .child(icon(canvas::tool_icon(tool), 19.))
-                .child(text(title).flex_1().min_w(px(0.)).truncate())
-                .children(keys.map(|keys| text(shortcut_label(keys)).text_color(c.muted)))
-                .on_click(move |cx| canvas::choose(app, cx, tool)),
-        );
     }
     popup
 }
@@ -481,7 +338,7 @@ fn frame_presets(app: App, cx: &mut Context<'_>, popup: Div) -> Div {
     list
 }
 
-fn shortcut_label(keys: solor::keyboard::Shortcut) -> String {
+pub fn shortcut_label(keys: solor::keyboard::Shortcut) -> String {
     keys.to_string().replace("Cmd+", "⌘+")
 }
 
