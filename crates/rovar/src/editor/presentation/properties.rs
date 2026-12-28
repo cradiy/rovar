@@ -79,17 +79,6 @@ fn choices(property: &Property) -> Vec<(Property, &'static str)> {
     }
 }
 
-fn category(property: &Property) -> (u8, &'static str) {
-    use rovar_core::presentation::property::Property::*;
-    match property {
-        X(_) | Y(_) | Width(_) | Height(_) | Rotation(_) => (1, "prototype-geometry"),
-        Content(_) | FontFamily(_) | FontSize(_) | FontWeight(_) | LineHeight(_)
-        | LetterSpacing(_) | TextAlign(_) => (2, "typography"),
-        Gap(_) | LineGap(_) | Padding(_) | LayoutDirection(_) | LayoutWrap(_) => (3, "layout"),
-        _ => (0, "appearance"),
-    }
-}
-
 impl Workspace {
     pub(super) fn commit_action_input(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.commit_media_input(window, cx);
@@ -400,7 +389,7 @@ impl Workspace {
         };
         let current = current.clone();
         if index == 0 {
-            options.sort_by_key(|(property, _)| category(property).0);
+            options.sort_by_key(|(property, _)| property.category().0);
         }
         let mut previous_category = None;
         dropdown(&self.presentation.properties.menus[index])
@@ -450,7 +439,7 @@ impl Workspace {
                             .enumerate()
                             .map(|(i, (property, label))| {
                                 let selected = property == current;
-                                let (_, group) = category(&property);
+                                let (_, group) = property.category();
                                 let heading = index == 0 && previous_category != Some(group);
                                 previous_category = Some(group);
                                 let row = div()

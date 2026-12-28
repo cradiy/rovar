@@ -1,32 +1,54 @@
 use std::{
+    cell::RefCell,
     collections::BTreeSet,
     path::{Path, PathBuf},
+    rc::Rc,
 };
 
 use anyhow::{Context as _, Result};
 use rovar_core::{
     paint::{ColorStyle, Palette},
-    session::Session,
+    session::{FilePage, FileSort, Session},
 };
-use rovar_i18n::t;
-use solor_io::{
-    DirectoryEntryKind, FileHandle, FileSystem, IoExecutor, LocationHandle, SystemLocation,
-    WriteOptions,
-};
+use solor_io::{DirectoryEntryKind, FileHandle, WriteOptions};
+#[cfg(not(target_family = "wasm"))]
+use solor_io::{FileSystem, IoExecutor, LocationHandle, SystemLocation};
 use uuid::Uuid;
 
+#[cfg(target_family = "wasm")]
+mod browser;
+#[cfg(target_family = "wasm")]
+pub use browser::{file, location, work};
+#[cfg(not(target_family = "wasm"))]
+pub use solor_io::run_blocking as work;
+
+#[derive(Clone)]
 pub struct Library {
     pub directory: PathBuf,
-    pub session: Session,
-    pub config: serde_json::Value,
+    pub session: Rc<RefCell<Session>>,
+    pub servers: Rc<crate::servers::Registry>,
+    pub pending_tabs: Rc<RefCell<BTreeSet<PathBuf>>>,
+    pub config: Rc<RefCell<serde_json::Value>>,
     pub settings: PathBuf,
-    pub colors: Option<Palette>,
 }
 
+pub struct Startup {
+    pub library: Library,
+    pub unlisted: BTreeSet<PathBuf>,
+    pub warning: String,
+}
+
+#[cfg(not(target_family = "wasm"))]
+pub fn file(path: impl Into<PathBuf>) -> FileHandle {
+    FileHandle::from_path(path.into())
+}
+
+#[cfg(not(target_family = "wasm"))]
 pub fn location(path: PathBuf) -> LocationHandle {
     LocationHandle::from_path(path, IoExecutor::default())
 }
 
+#[cfg(not(target_family = "wasm"))]
 async fn path(system: &FileSystem, kind: SystemLocation) -> Result<PathBuf> {
     let location = system.location(kind).await?;
     let path = location.path().context("Rovar needs a local workspace")?;
@@ -51,14 +73,14 @@ pub async fn optional(file: FileHandle) -> Result<Option<Vec<u8>>> {
 }
 
 pub async fn replace(path: PathBuf, bytes: &[u8]) -> Result<()> {
-    let file = FileHandle::from_path(path);
+    let file = file(path);
     let mut out = file.open_write(WriteOptions::atomic_replace()).await?;
     out.write_all(bytes).await?;
     out.close().await
 }
 
 pub async fn delete_file(path: &Path) -> Result<()> {
-    match FileHandle::from_path(path).delete().await {
+    match file(path).delete().await {
         Err(error)
             if error
                 .downcast_ref::<std::io::Error>()
@@ -101,7 +123,7 @@ async fn locales(parent: &Path, config: &serde_json::Value) -> Vec<(PathBuf, Str
             let file = root.join(entry.name);
             if entry.kind == DirectoryEntryKind::File
                 && file.extension().is_some_and(|ext| ext == "ftl")
-                && let Ok(bytes) = FileHandle::from_path(file.clone()).read().await
+                && let Ok(bytes) = self::file(file.clone()).read().await
                 && let Ok(source) = String::from_utf8(bytes)
             {
                 files.push((file, source));
@@ -112,8 +134,45 @@ async fn locales(parent: &Path, config: &serde_json::Value) -> Vec<(PathBuf, Str
 }
 
 impl Library {
-    async fn read_colors(directory: &Path) -> Result<Palette> {
-        let file = FileHandle::from_path(directory.join("components/colors.json"));
+    pub fn files(
+        &self,
+        source: Option<&str>,
+        query: &str,
+        all: bool,
+        sort: FileSort,
+        page: usize,
+    ) -> FilePage {
+        let engine = self.servers.read();
+        self.session.borrow().files(query, all, sort, page, |path| {
+            let link = engine.link(path);
+            link.is_none_or(|l| !l.object.deleted) && link.map(|l| l.connection.as_str()) == source
+        })
+    }
+
+    // Preserve slots for workspaces that are still waiting for sign-in.
+    pub fn set_open_files(&self, paths: Vec<PathBuf>) {
+        let mut session = self.session.borrow_mut();
+        let mut pending = self.pending_tabs.borrow_mut();
+        for path in &paths {
+            pending.remove(path);
+        }
+        let mut open = paths.into_iter();
+        session.open.retain_mut(|path| {
+            if pending.contains(path) {
+                return true;
+            }
+            if let Some(next) = open.next() {
+                *path = next;
+                true
+            } else {
+                false
+            }
+        });
+        session.open.extend(open);
+    }
+
+    pub async fn read_colors(directory: &Path) -> Result<Palette> {
+        let file = file(directory.join("components/colors.json"));
         let Some(bytes) = optional(file).await? else {
             return Ok(Palette::new());
         };
@@ -141,7 +200,8 @@ impl Library {
         .await
     }
 
-    pub async fn open() -> Result<Self> {
+    #[cfg(not(target_family = "wasm"))]
+    async fn paths() -> Result<(PathBuf, PathBuf)> {
         let system = FileSystem::current("rovar")?;
         let directory = match std::env::var_os("ROVAR_DATA_DIR") {
             Some(path) => std::path::absolute(path)?,
@@ -153,7 +213,18 @@ impl Library {
                 .await?
                 .join("settings.json"),
         };
-        let mut config = match optional(FileHandle::from_path(settings.clone())).await? {
+        Ok((directory, settings))
+    }
+
+    pub async fn open() -> Result<Startup> {
+        #[cfg(not(target_family = "wasm"))]
+        let (directory, settings) = Self::paths().await?;
+        #[cfg(target_family = "wasm")]
+        let (directory, settings) = (
+            PathBuf::from("/workspace"),
+            PathBuf::from("/workspace/settings.json"),
+        );
+        let mut config = match optional(file(settings.clone())).await? {
             Some(bytes) => serde_json::from_slice(&bytes)?,
             None => serde_json::json!({}),
         };
@@ -179,7 +250,8 @@ impl Library {
         if let Err(error) = root.create_dir("previews").await {
             log::warn!("Could not create the preview cache: {error:#}");
         }
-        let documents: BTreeSet<_> = root
+        let servers = Rc::new(crate::servers::Registry::load(&directory).await?);
+        let mut documents: BTreeSet<_> = root
             .read_dir("documents")
             .await?
             .into_iter()
@@ -193,8 +265,16 @@ impl Library {
                         .is_some_and(|id| Uuid::parse_str(id).is_ok())
             })
             .collect();
+        let mut warning = String::new();
         let mut session = match optional(root.file("session.json")?).await? {
-            Some(bytes) => Session::decode(&bytes, |path| documents.contains(path))?,
+            Some(bytes) => Session::decode(&bytes, |path| {
+                documents.contains(path) || !servers.is_local(path)
+            })
+            .unwrap_or_else(|error| {
+                warning = format!("session.json — {error}");
+                log::warn!("Could not restore the previous session: {error}");
+                Session::default()
+            }),
             None => Session::default(),
         };
         if session.recent.iter().any(|f| f.preview.is_some()) {
@@ -206,7 +286,11 @@ impl Library {
                 .filter(|entry| entry.kind == DirectoryEntryKind::File)
                 .filter_map(|entry| entry.name.into_string().ok())
                 .collect();
-            for file in &mut session.recent {
+            for file in session
+                .recent
+                .iter_mut()
+                .filter(|f| servers.is_local(&f.path))
+            {
                 file.preview = file
                     .preview
                     .take()
@@ -226,30 +310,27 @@ impl Library {
             })
             .filter(|path| documents.contains(path))
             .collect();
-        for file in documents {
-            if !session.recent.iter().any(|recent| recent.path == file)
-                && let Some(id) = file.file_stem().and_then(|stem| stem.to_str())
-            {
-                session.remember(crate::document::recent(
-                    &directory,
-                    id,
-                    t("recovered-document").into(),
-                ));
-            }
+        documents.retain(|path| servers.is_local(path));
+        for file in &session.recent {
+            documents.remove(&file.path);
         }
-        let colors = match Self::read_colors(&directory).await {
-            Ok(colors) => Some(colors),
-            Err(error) => {
-                log::warn!("Could not open color library: {error:#}");
-                None
-            }
-        };
-        Ok(Self {
-            colors,
-            directory,
-            session,
-            config,
-            settings,
+        let pending_tabs = session
+            .open
+            .iter()
+            .filter(|p| !servers.is_local(p))
+            .cloned()
+            .collect();
+        Ok(Startup {
+            library: Self {
+                servers,
+                pending_tabs: Rc::new(RefCell::new(pending_tabs)),
+                directory,
+                session: Rc::new(RefCell::new(session)),
+                config: Rc::new(RefCell::new(config)),
+                settings,
+            },
+            unlisted: documents,
+            warning,
         })
     }
 

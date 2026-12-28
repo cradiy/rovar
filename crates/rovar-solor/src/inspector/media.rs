@@ -12,7 +12,7 @@ use rovar_core::{
     shape::ShapeKind,
 };
 use rovar_i18n::t;
-use solor::{Context, Div, SharedString, Signal, Styled, div, px, text};
+use solor::{Context, Div, SharedString, Signal, Styled, component, div, px, text};
 use solor_widgets::{Slider, SliderRange};
 use std::time::Duration;
 
@@ -105,7 +105,7 @@ pub(super) fn source(app: App, cx: &mut Context<'_>, id: usize, asset: &Asset) -
         .flex_shrink(0.)
         .rounded(px(6.))
         .overflow_hidden()
-        .bg(c.input)
+        .bg(solor::checkerboard(c.border, px(4.)).expect("media checkerboard"))
         .paint(move |cx| {
             let scale = 40. / asset.width.max(asset.height).max(1) as f32;
             let width = asset.width as f32 * scale;
@@ -145,7 +145,10 @@ pub(super) fn source(app: App, cx: &mut Context<'_>, id: usize, asset: &Asset) -
             let Some((key, status)) = r.read(app.state)?.playback.status(id) else {
                 return Ok(None);
             };
-            Ok(r.read(status)?.get(&key).copied())
+            Ok(Some(r.read(status)?.get(&key).copied().unwrap_or(Status {
+                loading: true,
+                ..Status::default()
+            })))
         })
         .expect("playback position");
     let play = current
@@ -166,27 +169,60 @@ pub(super) fn source(app: App, cx: &mut Context<'_>, id: usize, asset: &Asset) -
             }
         })
         .expect("mute action");
+    let loading = current
+        .derived(cx, |s| s.is_some_and(|v| v.loading))
+        .expect("loading track");
+    let ready = current
+        .derived(cx, |s| s.is_some_and(|v| !v.loading))
+        .expect("ready track");
     line = line
+        .child_match(loading, move |&busy| {
+            Some(component(move |cx| {
+                if busy {
+                    return ui::center()
+                        .size(px(30.))
+                        .child(ui::spinner(c, t("video-loading")));
+                }
+                let title = play.map(|name| {
+                    SharedString::from(t(if *name == "pause" {
+                        "prototype-media-pause"
+                    } else {
+                        "play"
+                    }))
+                });
+                ui::center().child(ui::hint(
+                    title,
+                    button(cx, c, play, 16.)
+                        .on_click(move |cx| command(app, cx, id, MediaCommand::Toggle)),
+                ))
+            }))
+        })
         .child(
-            button(cx, c, play, 16.).on_click(move |cx| command(app, cx, id, MediaCommand::Toggle)),
-        )
-        .child(
-            button(cx, c, mute, 16.)
-                .display(current.map(|s| ui::show(s.is_some())))
-                .on_click(move |cx| {
-                    let muted = cx.read(current)?.is_some_and(|s| s.muted);
-                    command(
-                        app,
-                        cx,
-                        id,
-                        if muted {
-                            MediaCommand::Unmute
+            ui::center()
+                .display(ready.map(|&v| ui::show(v)))
+                .child(ui::hint(
+                    mute.map(|name| {
+                        SharedString::from(t(if *name == "volume-x" {
+                            "prototype-media-unmute"
                         } else {
-                            MediaCommand::Mute
-                        },
-                    )
-                }),
+                            "prototype-media-mute"
+                        }))
+                    }),
+                    button(cx, c, mute, 16.).on_click(move |cx| {
+                        let muted = cx.read(current)?.is_some_and(|s| s.muted);
+                        command(
+                            app,
+                            cx,
+                            id,
+                            if muted {
+                                MediaCommand::Unmute
+                            } else {
+                                MediaCommand::Mute
+                            },
+                        )
+                    }),
+                )),
         );
     body.child(line)
-        .child(seek_bar(app, id, current).display(current.map(|s| ui::show(s.is_some()))))
+        .child(seek_bar(app, id, current).display(ready.map(|&v| ui::show(v))))
 }

@@ -49,7 +49,7 @@ fn queued_document_refreshes_resume_when_a_slot_opens_and_coalesce_duplicates(
         cx.update(|cx| confirmed_document(&remote, url.clone(), path.clone(), object.clone(), cx));
     }
     remote.update(cx, |r, cx| {
-        for i in 0..super::super::scheduler::CONNECTIONS {
+        for i in 0..test_support::CONNECTIONS {
             r.start_network(&format!("occupied-{i}"));
         }
         for path in &paths {
@@ -147,7 +147,7 @@ fn queued_refresh_is_discarded_after_sign_out_and_reauthentication(cx: &mut Test
             !r.is_busy(),
             "The old request must not run in the new session"
         );
-        assert!(r.scheduler.active.is_empty());
+        assert!(r.network_idle());
     });
 }
 
@@ -242,7 +242,7 @@ fn stalled_server_does_not_block_another_upload_and_publication_waits_for_local_
             Kind::Document,
             cx,
         );
-        r.catalog.links.get_mut(&fast_path).unwrap().object.id = object.id.clone();
+        r.catalog_mut().links.get_mut(&fast_path).unwrap().object.id = object.id.clone();
         r.track(
             later_path.clone(),
             slow.clone(),
@@ -262,9 +262,7 @@ fn stalled_server_does_not_block_another_upload_and_publication_waits_for_local_
         // Simulate a cache validation already holding the publication slot.
         r.busy = true;
     });
-    pump(cx, |cx| {
-        remote.read_with(cx, |r, _| !r.scheduler.completed.is_empty())
-    });
+    pump(cx, |cx| remote.read_with(cx, |r, _| r.has_completions()));
     remote.update(cx, |r, cx| {
         assert_eq!(r.link(&fast_path).unwrap().object.revision, 0);
         assert!(!rovar_storage::exists(

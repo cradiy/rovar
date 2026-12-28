@@ -156,7 +156,7 @@ impl Studio {
         drop(session);
         let libraries = self
             .remote
-            .update(cx, |remote, _| remote.take_library_updates());
+            .update(cx, |remote, _| remote.take_updates().libraries);
         for id in libraries {
             let library = self.source_library(Some(id), cx);
             library.update(cx, |library, cx| library.refresh(cx));

@@ -11,19 +11,7 @@ impl Workspace {
             return;
         }
         self.suspend(window, cx);
-        let mut changes = Vec::new();
-        for id in self.selection_ids() {
-            if !self.layer_editable(id) {
-                continue;
-            }
-            if let Some(layer) = self.layer_state_mut(id)
-                && layer.blend != blend
-            {
-                changes.push(Change::Layer { id, value: *layer });
-                layer.blend = blend;
-            }
-        }
-        self.history.borrow_mut().record(changes, None);
+        self.set_selection_blend(blend);
         cx.notify();
     }
 
@@ -50,6 +38,12 @@ impl Workspace {
                 layer.opacity = value / 100.;
             }
         }
+        if changes.is_empty() {
+            return true;
+        }
+        if changes.len() != ids.len() {
+            changes.push(Change::Selection(ids.clone()));
+        }
         self.history.borrow_mut().record(
             changes,
             Some(Group::SelectionProperty(
@@ -61,13 +55,7 @@ impl Workspace {
     }
 
     pub(super) fn appearance_controls(&self, cx: &mut Context<Self>) -> Div {
-        let mut modes = self
-            .selection_ids()
-            .into_iter()
-            .filter_map(|id| self.layer_info(id).map(|(l, _)| l.blend));
-        let selected = modes
-            .next()
-            .filter(|first| modes.all(|mode| mode == *first));
+        let selected = self.selection_blend();
         inspector::inspector_section(t("appearance"))
             .child(
                 div()

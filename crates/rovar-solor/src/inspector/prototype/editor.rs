@@ -8,6 +8,14 @@ pub(super) struct Step {
 }
 
 impl Step {
+    pub fn field(self) -> ActionField {
+        ActionField {
+            source: self.panel.source,
+            trigger: self.panel.trigger,
+            index: self.index,
+        }
+    }
+
     pub fn action(self, e: &Canvas) -> Option<&Action> {
         self.panel.steps(e).get(self.index)
     }
@@ -125,11 +133,16 @@ impl Step {
                     .on_click(move |cx| self.remove(cx)),
             )
             .child(div().flex_1());
-        for (glyph, next) in [
-            ("arrow-up", self.index.saturating_sub(1)),
-            ("arrow-down", self.index + 1),
+        for (glyph, label, next) in [
+            (
+                "arrow-up",
+                "prototype-move-up",
+                self.index.saturating_sub(1),
+            ),
+            ("arrow-down", "prototype-move-down", self.index + 1),
         ] {
-            footer = footer.child(
+            footer = footer.child(crate::ui::hint(
+                t(label),
                 button(cx, c, glyph, 14.)
                     .text_color(c.muted)
                     .opacity(p.app.state.map(move |s| {
@@ -141,7 +154,7 @@ impl Step {
                         }
                     }))
                     .on_click(move |cx| self.move_to(cx, next)),
-            );
+            ));
         }
         footer
     }

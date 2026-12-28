@@ -1,3 +1,4 @@
+mod mixed;
 use super::properties::{self, Field, selected};
 use crate::{
     app::{App, Studio},
@@ -5,6 +6,7 @@ use crate::{
     ui::{self, row},
 };
 use rovar_core::property::Property;
+use rovar_i18n::{message, t};
 use solor::{
     Context, Div, SharedString, Signal, Styled, div, keyboard::Key, px, rgba, text,
     text::TextInputState,
@@ -110,6 +112,32 @@ fn styled_select(
     let c = app.colors;
     Select::new(value, options)
         .full_width()
+        .popup_style_with(move |s| {
+            s.padding = solor::Edges::all(px(5.));
+            s.gap = px(0.);
+            s.radius = px(10.);
+            s.bg = c.input.into();
+            s.border_color = c.border;
+        })
+        .option_style_with(move |s, state| {
+            s.min_height = px(28.);
+            s.padding_x = px(8.);
+            s.padding_y = px(3.);
+            s.radius = px(5.);
+            s.check_size = px(14.);
+            s.check_fg = c.accent;
+            s.font_size = px(12.);
+            if state.disabled {
+                s.cursor = solor::style::Cursor::Default;
+                s.fg = c.muted;
+                s.font_size = px(10.);
+            } else if state.selected {
+                s.fg = c.accent;
+                s.bg = c.selected.into();
+            } else if state.hovered || state.highlighted {
+                s.bg = c.hover.into();
+            }
+        })
         .style_with(move |s, _| {
             s.height = px(32.);
             s.min_width = px(0.).into();
@@ -133,11 +161,24 @@ pub(super) enum Target {
     Canvas(crate::canvas::Inline),
     Layout(super::layout::Value),
     Effect(usize, usize),
-    Prototype {
-        source: usize,
-        trigger: rovar_core::presentation::Trigger,
-        step: Option<usize>,
-    },
+    Action(super::prototype::ActionField),
+    Duration(Signal<bool>),
+}
+
+impl Target {
+    fn needs_reflow(self) -> bool {
+        match self {
+            Self::Layout(_) => true,
+            Self::Layer(f) => match f.source {
+                super::Source::Layer => {
+                    f.property.is_geometry() || f.property.text_style().is_some()
+                }
+                super::Source::Batch => f.property.is_geometry(),
+                _ => false,
+            },
+            _ => false,
+        }
+    }
 }
 
 #[derive(Clone, Copy)]
@@ -168,10 +209,7 @@ impl Studio {
                 e.history.borrow_mut().begin_preview();
             }
             edit(e);
-            if matches!(field, Target::Layout(_))
-                || matches!(field, Target::Layer(f) if f.source == super::Source::Layer
-                    && (f.property.is_geometry() || f.property.text_style().is_some()))
-            {
+            if field.needs_reflow() {
                 self.reflow(true);
             }
         }
@@ -264,9 +302,71 @@ pub fn pair(app: App, left: Property, right: Property, labels: [&'static str; 2]
         .child(number(app, right, labels[1]))
 }
 
+pub(super) fn number_label(property: Property, prefix: &'static str) -> &'static str {
+    use Property::*;
+    match property {
+        Width => t("width"),
+        Height => t("height"),
+        LineHeight => t("line-height"),
+        LetterSpacing => t("letter-spacing"),
+        Opacity | LayerOpacity | TextBackgroundOpacity => t("opacity"),
+        GradientSeam => t("gradient-seam-width"),
+        GradientAngle => t("angle"),
+        GradientPosition => t("stop-position"),
+        PointRadius => t("point-influence"),
+        InnerRadius => t("inner-radius"),
+        Vertices => t("polygon-sides"),
+        _ => prefix,
+    }
+}
+
+fn number_hint(
+    app: App,
+    property: Property,
+    label: &'static str,
+    target: Div,
+    busy: Signal<bool>,
+) -> Div {
+    let scrub =
+        |title: &'static str| SharedString::from(message("scrub-hint", &[("label", title.into())]));
+    let default = scrub(label);
+    let title: solor::style::Property<SharedString> = if property == Property::Vertices {
+        let star = scrub(t("star-points"));
+        app.state.map(move |s| {
+            if s.editor()
+                .and_then(|e| e.selected_shape())
+                .is_some_and(|s| s.kind == rovar_core::shape::ShapeKind::Star)
+            {
+                star.clone()
+            } else {
+                default.clone()
+            }
+        })
+    } else {
+        default.into()
+    };
+    div()
+        .flex_1()
+        .min_w(px(0.))
+        .items_stretch()
+        .child(ui::hint(title, target.w_full()).disabled(busy))
+}
+
 pub fn inline_number(app: App, kind: impl Into<Field>, label: &'static str) -> Div {
-    let c = app.colors;
     let field = kind.into();
+    if field.source == super::Source::Batch
+        || (field.source == super::Source::Layer
+            && !field.stroke
+            && field.index == 0
+            && field.property.text_style().is_some())
+    {
+        return mixed::number(app, field, label);
+    }
+    scalar(app, field, label)
+}
+
+fn scalar(app: App, field: Field, label: &'static str) -> Div {
+    let c = app.colors;
     let glyph = match field.property {
         Property::Rotation => Some("rotate-cw"),
         Property::Radius => Some("radius"),
@@ -281,6 +381,7 @@ pub fn inline_number(app: App, kind: impl Into<Field>, label: &'static str) -> D
         Property::StrokeWidth => Some("minus"),
         _ => None,
     };
+    let title = number_label(field.property, label);
     let control = bind_number(
         app,
         Target::Layer(field),
@@ -290,11 +391,11 @@ pub fn inline_number(app: App, kind: impl Into<Field>, label: &'static str) -> D
             field.property,
             if glyph.is_some() { "" } else { label },
         )
-        .accessible_label(label),
+        .accessible_label(title),
         move |e| field.number(e),
         move |e, v| field.set_number(e, v),
     );
-    let mut input = div().relative().flex_1().min_w(px(0.)).child(control);
+    let mut input = div().relative().min_w(px(0.)).child(control);
     if let Some(glyph) = glyph {
         // The native prefix owns pointer capture and all scrub gestures.
         input = input.child(
@@ -306,7 +407,7 @@ pub fn inline_number(app: App, kind: impl Into<Field>, label: &'static str) -> D
                 .text_color(c.muted),
         );
     }
-    input
+    number_hint(app, field.property, title, input, app.typing)
 }
 
 pub(super) fn bind_number(
@@ -317,12 +418,19 @@ pub(super) fn bind_number(
     read: impl Fn(&Canvas) -> Option<f32> + Copy + 'static,
     write: impl Fn(&mut Canvas, f32) + Copy + 'static,
 ) -> NumberInput {
+    // Pointer moves and release can share a frame. Read the live document
+    // when NumberInput commits, before derived presentation state refreshes.
     let value = app
         .state
         .map(move |s| decimal(s.editor().and_then(read).unwrap_or_default()));
     control
         .value(value)
         .on_change(move |v, cx| {
+            if let Target::Layout(layout) = field
+                && !layout.accepts(app, v as f32, cx)?
+            {
+                return finish_target(app, cx, field, false);
+            }
             cx.update_in_place(app.state, |s| {
                 s.preview_number(field, property, v as f32, false, read, write)
             })?;
@@ -332,15 +440,37 @@ pub(super) fn bind_number(
             Ok(())
         })
         .on_commit(move |v, cx| {
+            if let Target::Duration(invalid) = field {
+                let valid = v.fract() == 0.
+                    && rovar_core::presentation::Transition::DURATION_MS.contains(&(v as u16));
+                cx.set(invalid, !valid)?;
+                if !valid {
+                    return finish_target(app, cx, field, false);
+                }
+            }
             if cx.read(app.state)?.scrub.is_some_and(|s| s.field == field) {
                 cx.update_in_place(app.state, |s| {
                     s.preview_number(field, property, v as f32, true, read, write)
                 })?;
                 finish_target(app, cx, field, true)?;
+            } else if let Target::Layout(layout @ super::layout::Value::Limit(_, invalid)) = field
+                && cx.read(invalid)?.is_none()
+                && cx
+                    .read(app.state)?
+                    .editor()
+                    .is_some_and(|e| layout.unset(e))
+            {
+                // Typing the current dimension still sets an explicit bound.
+                app.edit(cx, |e| write(e, v as f32))?;
             }
             cx.focus(app.focus)
         })
         .on_cancel(move |_, cx| {
+            if let Target::Layout(super::layout::Value::Limit(_, invalid)) = field {
+                cx.set(invalid, None)?;
+            } else if let Target::Duration(invalid) = field {
+                cx.set(invalid, false)?;
+            }
             finish_target(app, cx, field, false)?;
             cx.focus(app.focus)
         })
@@ -527,12 +657,21 @@ pub fn string(app: App, kind: impl Into<Field>) -> Div {
 
 fn input(app: App, cx: &mut Context<'_>, field: Field) -> Div {
     let c = app.colors;
-    let value = app
-        .state
-        .derived(cx, move |s| {
+    let value = if field.source == super::Source::Batch {
+        app.batch.derived(cx, |v| {
+            SharedString::from(
+                v.and_then(|b| b.fill)
+                    .filter(|f| !f.mixed_color)
+                    .map(|f| super::paint::hex(f.color))
+                    .unwrap_or_default(),
+            )
+        })
+    } else {
+        app.state.derived(cx, move |s| {
             SharedString::from(s.editor().map(|e| field.display(e)).unwrap_or_default())
         })
-        .expect("property text");
+    }
+    .expect("property text");
     let draft = cx.signal(TextInputState::new(""));
     let target = cx.signal(None::<usize>);
     let preview_hex = move |cx: &mut Context<'_>| -> anyhow::Result<bool> {
@@ -559,7 +698,18 @@ fn input(app: App, cx: &mut Context<'_>, field: Field) -> Div {
         Ok(true)
     };
     let control = ui::text_input(app, draft)
-        .placeholder(value)
+        .accessible_label(t(if field.property == Property::Name {
+            "name"
+        } else {
+            "color-hex"
+        }))
+        .placeholder(value.map(move |v| {
+            if v.is_empty() && field.property != Property::Name {
+                SharedString::from(t("mixed"))
+            } else {
+                v.clone()
+            }
+        }))
         .on_focus(move |cx| {
             let mut buffer = TextInputState::new(cx.read(value)?.as_str());
             buffer.select_all();

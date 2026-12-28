@@ -2,7 +2,7 @@ mod library;
 mod panel;
 mod prompt;
 
-pub use library::{Catalog, Task};
+pub use library::{Catalog, Origin, Task};
 pub use panel::{drag_preview, view};
 use prompt::Prompt;
 pub use prompt::dialog;
@@ -41,7 +41,7 @@ impl Scope {
     pub fn palette(self, s: &Studio) -> Option<&Palette> {
         match self {
             Self::Document => Some(&s.editor()?.pages.colors),
-            Self::Library => s.library.colors.as_ref(),
+            Self::Library => s.catalog.colors.as_ref(),
         }
     }
 }
@@ -63,6 +63,11 @@ pub struct Panel {
 }
 
 impl Panel {
+    #[cfg(any(unix, windows))]
+    pub(crate) fn busy(self, cx: &solor::ReadContext<'_>) -> Result<bool> {
+        Ok(*cx.read(self.open)? || *cx.read(self.styles.open)? || cx.read(self.drag)?.is_some())
+    }
+
     pub fn new(cx: &mut Context<'_>, state: Signal<Studio>) -> Self {
         Self {
             sidebar: cx.signal(true),
@@ -78,7 +83,8 @@ impl Panel {
                 .expect("create component"),
             can_save: state
                 .derived(cx, |s| {
-                    !s.catalog.busy
+                    s.catalog.origin.is_some()
+                        && !s.catalog.busy
                         && s.gesture.idle()
                         && s.editor().is_some_and(|e| {
                             let ids = e.selection_ids();
@@ -185,13 +191,14 @@ fn insert(app: App, cx: &mut Context<'_>, scope: Scope, id: &str, at: Option<Poi
     let Some(entry) = s
         .catalog
         .entry(id)
-        .filter(|e| !e.failed && !s.catalog.busy)
+        .filter(|e| e.error.is_none() && !s.catalog.busy)
         .cloned()
     else {
         return Ok(());
     };
     let owner = s.editing_page();
-    let path = library::file(&s.library.directory, id);
+    let source = s.catalog.origin.clone();
+    let path = entry.path;
     let origin = center - point(entry.size[0] * 0.5, entry.size[1] * 0.5);
     cx.focus(app.focus)?;
     cx.update_in_place(app.state, |s| {
@@ -203,15 +210,18 @@ fn insert(app: App, cx: &mut Context<'_>, scope: Scope, id: &str, at: Option<Poi
             Definition::from_library(entry.id.clone(), entry.name, doc.first_page().clone())
         });
         let result = cx.update_in_place(app.state, |s| -> Result<()> {
+            if s.catalog.origin != source {
+                return Ok(());
+            }
             s.catalog.busy = false;
-            let definition = loaded.inspect_err(|_| {
+            let definition = loaded.inspect_err(|error| {
                 if let Some(item) = s
                     .catalog
                     .entries
                     .iter_mut()
                     .find(|item| item.id == entry.id)
                 {
-                    item.failed = true;
+                    item.error = Some(format!("{error:#}"));
                 }
             })?;
             if s.editing_page() == owner

@@ -49,7 +49,7 @@ fn directories(store: &mut Store, path: &Path) {
     }
 }
 
-/// Restore once before starting GPUI. Temporary files are never persisted.
+/// Restore once before opening the editor. Temporary files are never persisted.
 pub fn restore(entries: Vec<(String, Vec<u8>)>) {
     let mut store = STORE.lock().unwrap();
     *store = Store::default();

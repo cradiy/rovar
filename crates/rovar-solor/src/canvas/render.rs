@@ -572,7 +572,8 @@ fn crop_guides(cx: &mut PaintContext<'_>, frame: &Frame<'_>, crop: &Crop<Asset>)
 
 pub fn paint(app: App, cx: &mut PaintContext<'_>) -> Result<()> {
     let studio = cx.read(app.state)?;
-    let Some(editor) = studio.editor() else {
+    let review = studio.review_editor();
+    let Some(editor) = review.or_else(|| studio.editor()) else {
         return Ok(());
     };
     let gesture = &studio.gesture;
@@ -614,6 +615,20 @@ pub fn paint(app: App, cx: &mut PaintContext<'_>) -> Result<()> {
         .chain(gesture.pen.as_ref().map(|p| &p.shape));
     let items = editor.render_canvas(scene, drafts, &mut frame);
     frame.draw_all(cx, items)?;
+    if review.is_some() {
+        for id in editor.selection_ids() {
+            if let Some(rect) = editor.world_rect(id) {
+                outline(
+                    cx,
+                    project(editor.view, rect),
+                    editor.object_rotation(id),
+                    app.colors.accent,
+                    false,
+                )?;
+            }
+        }
+        return Ok(());
+    }
     if let Some(crop) = frame.crop {
         return crop_guides(cx, &frame, crop);
     }

@@ -1,6 +1,8 @@
 //! Workspace storage. Desktop uses the filesystem; Web uses in-memory files
 //! restored from IndexedDB before opening the editor. Browser persistence is
 //! asynchronous and must acknowledge a batch only after its transaction commits.
+#[cfg(all(feature = "browser", target_family = "wasm"))]
+pub mod browser;
 #[cfg(all(feature = "logging", not(target_family = "wasm")))]
 pub mod logging;
 

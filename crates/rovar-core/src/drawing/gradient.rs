@@ -53,6 +53,7 @@ impl Track {
     }
 }
 
+#[derive(Clone, Copy, PartialEq)]
 pub struct Midpoint {
     pub id: usize,
     pub midpoint: f32,
@@ -62,15 +63,17 @@ pub struct Midpoint {
 
 impl LinearGradient {
     pub fn midpoints(&self) -> impl Iterator<Item = Midpoint> + '_ {
-        self.stops().windows(2).filter_map(|pair| {
-            let start = &pair[0];
-            let span = pair[1].position - start.position;
-            (span > 0.).then_some(Midpoint {
-                id: start.id,
-                midpoint: start.midpoint,
-                span,
-                position: start.position + start.midpoint * span,
-            })
+        (0..self.stops().len().saturating_sub(1)).filter_map(|index| self.midpoint_at(index))
+    }
+
+    pub fn midpoint_at(&self, index: usize) -> Option<Midpoint> {
+        let start = self.stops().get(index)?;
+        let span = self.stops().get(index + 1)?.position - start.position;
+        (span > 0.).then_some(Midpoint {
+            id: start.id,
+            midpoint: start.midpoint,
+            span,
+            position: start.position + start.midpoint * span,
         })
     }
 }

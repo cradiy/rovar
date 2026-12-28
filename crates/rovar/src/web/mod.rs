@@ -1,30 +1,17 @@
-use std::sync::atomic::{AtomicBool, Ordering};
+use rovar_storage::browser::{self, report_error};
+pub use rovar_storage::browser::{flush_for_navigation, set_unsaved};
 use std::{borrow::Cow, path::Path, sync::OnceLock};
 use wasm_bindgen::prelude::*;
 
 #[wasm_bindgen(module = "/src/web/storage.js")]
 extern "C" {
-    #[wasm_bindgen(catch)]
-    async fn initialize() -> Result<JsValue, JsValue>;
-    #[wasm_bindgen(catch)]
-    async fn persist(changes: js_sys::Array) -> Result<(), JsValue>;
-    #[wasm_bindgen(js_name = reportError)]
-    fn report_error(message: &str);
-    #[wasm_bindgen(js_name = clearStorageError)]
-    fn clear_storage_error();
-    fn watch(callback: &js_sys::Function);
+    #[wasm_bindgen(catch, js_name = loadFonts)]
+    async fn load_fonts_data() -> Result<js_sys::Array, JsValue>;
     fn downloadBytes(name: &str, bytes: &[u8]);
-    #[wasm_bindgen(js_name = editorReady)]
-    fn editor_ready();
     #[wasm_bindgen(js_name = loginMotionAllowed)]
     pub fn login_motion_allowed() -> bool;
 }
 static FONTS: OnceLock<Vec<Vec<u8>>> = OnceLock::new();
-static UNSAVED: AtomicBool = AtomicBool::new(false);
-static SAVE_FAILED: AtomicBool = AtomicBool::new(false);
-pub fn set_unsaved(unsaved: bool) {
-    UNSAVED.store(unsaved, Ordering::Relaxed);
-}
 pub fn fonts() -> &'static [Vec<u8>] {
     FONTS.get().map(Vec::as_slice).unwrap_or_default()
 }
@@ -33,30 +20,16 @@ pub fn load_fonts(cx: &mut gpui::App) {
         .text_system()
         .add_fonts(fonts().iter().cloned().map(Cow::Owned).collect());
 }
-fn error(value: JsValue) -> anyhow::Error {
-    anyhow::anyhow!("Browser storage: {value:?}")
-}
 pub fn start() {
     console_error_panic_hook::set_once();
     gpui_web::init_logging();
     wasm_bindgen_futures::spawn_local(async {
         let result = async {
-            let data = initialize().await.map_err(error)?;
-            let entries =
-                js_sys::Array::from(&js_sys::Reflect::get(&data, &"files".into()).map_err(error)?);
-            let files = entries
-                .iter()
-                .map(|entry| {
-                    let entry = js_sys::Array::from(&entry);
-                    (
-                        entry.get(0).as_string().unwrap(),
-                        js_sys::Uint8Array::new(&entry.get(1)).to_vec(),
-                    )
-                })
-                .collect();
-            rovar_storage::restore(files);
-            let fonts =
-                js_sys::Array::from(&js_sys::Reflect::get(&data, &"fonts".into()).map_err(error)?);
+            browser::open().await.map_err(anyhow::Error::msg)?;
+            let fonts = load_fonts_data()
+                .await
+                .map_err(browser::message)
+                .map_err(anyhow::Error::msg)?;
             let _ = FONTS.set(
                 fonts
                     .iter()
@@ -64,12 +37,7 @@ pub fn start() {
                     .collect(),
             );
             crate::app::start();
-            editor_ready();
-            let callback = Closure::<dyn FnMut() -> bool>::new(|| {
-                rovar_storage::has_pending() || UNSAVED.load(Ordering::Relaxed)
-            });
-            watch(callback.as_ref().unchecked_ref());
-            callback.forget();
+            browser::editor_ready();
             Ok::<_, anyhow::Error>(())
         }
         .await;
@@ -77,54 +45,6 @@ pub fn start() {
             report_error(&error.to_string());
         }
     });
-}
-
-#[wasm_bindgen]
-pub async fn flush_workspace() {
-    let (revision, changes) = rovar_storage::pending();
-    if changes.is_empty() {
-        return;
-    }
-    let entries = js_sys::Array::new();
-    for (name, bytes) in changes {
-        let entry = js_sys::Array::new();
-        entry.push(&name.into());
-        entry.push(
-            &bytes
-                .map(|b| JsValue::from(js_sys::Uint8Array::from(b.as_slice())))
-                .unwrap_or(JsValue::NULL),
-        );
-        entries.push(&entry);
-    }
-    match persist(entries).await {
-        Ok(()) => {
-            rovar_storage::acknowledge(revision);
-            if SAVE_FAILED.swap(false, Ordering::Relaxed) {
-                clear_storage_error();
-            }
-        }
-        Err(error) => {
-            SAVE_FAILED.store(true, Ordering::Relaxed);
-            report_error(&format!(
-                "Could not save locally: {error:?}. Export your document to keep a copy."
-            ));
-        }
-    }
-}
-
-pub async fn flush_for_navigation() -> bool {
-    // Closing tabs and acknowledging a server save can enqueue another write
-    // while IndexedDB is committing the previous snapshot.
-    for _ in 0..20 {
-        flush_workspace().await;
-        if !rovar_storage::has_pending() {
-            return true;
-        }
-        if SAVE_FAILED.load(Ordering::Relaxed) {
-            return false;
-        }
-    }
-    false
 }
 
 pub fn download(path: &Path) -> anyhow::Result<()> {

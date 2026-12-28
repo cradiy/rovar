@@ -1,5 +1,5 @@
 use anyhow::Context as _;
-pub(crate) use rovar_client::skill::{Status, bundled, fingerprint};
+pub(crate) use rovar_client::skill::{Status, bundled};
 use std::{
     io::{Read, Write},
     path::{Path, PathBuf},
@@ -52,7 +52,10 @@ mod tests {
         );
         let file = root.path().join("rovar-design/SKILL.md");
         let bytes = std::fs::read(&file).unwrap();
-        assert_eq!(hex::encode(Sha256::digest(&bytes)), fingerprint());
+        assert_eq!(
+            hex::encode(Sha256::digest(&bytes)),
+            rovar_client::skill::fingerprint()
+        );
         std::fs::write(root.path().join("rovar-design/notes.txt"), "keep").unwrap();
         std::fs::create_dir(root.path().join("other-skill")).unwrap();
         std::fs::write(root.path().join("other-skill/SKILL.md"), "other").unwrap();

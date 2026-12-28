@@ -2,13 +2,36 @@ mod icons;
 mod menu;
 use crate::app::App;
 pub use icons::Icons;
+#[cfg(any(target_os = "macos", target_os = "linux"))]
+pub use menu::native_menu;
 pub use menu::{Menu, bind_menu, context_menu, context_panel, menu_button, styled_menu};
 use rovar_i18n::t;
 use solor::{
     Context, Div, Rgba, Signal, Styled, Svg, component, div, px, rgb, rgba, style::BoxShadow, svg,
     text, text::TextInputState,
 };
-use std::rc::Rc;
+use std::{cell::Cell, rc::Rc, time::Duration};
+
+#[derive(Default)]
+pub struct DoubleClick(Cell<Option<(solor::Instant, usize, rovar_core::geometry::Point)>>);
+
+impl DoubleClick {
+    pub fn clear(&self) {
+        self.0.set(None);
+    }
+
+    pub fn press(&self, id: usize, at: rovar_core::geometry::Point) -> bool {
+        let now = solor::Instant::now();
+        let double = self.0.get().is_some_and(|(time, last, p)| {
+            let d = at - p;
+            last == id
+                && now.duration_since(time) < Duration::from_millis(400)
+                && d.x.hypot(d.y) < 5.
+        });
+        self.0.set((!double).then_some((now, id, at)));
+        double
+    }
+}
 
 #[derive(Clone, Copy)]
 pub struct Palette {
@@ -29,6 +52,8 @@ pub struct Palette {
     pub component: Rgba,
     pub guide: Rgba,
     pub danger: Rgba,
+    pub warning: Rgba,
+    pub success: Rgba,
     pub danger_surface: Rgba,
     pub overlay: Rgba,
 }
@@ -54,6 +79,8 @@ impl Palette {
             component: color(0xf28bd9, 0x9b3287),
             guide: color(0xff4466, 0xd21f4a),
             danger: color(0xff877b, 0xbb302d),
+            warning: color(0xf4b860, 0x986017),
+            success: color(0x66d2a0, 0x16835c),
             danger_surface: color(0x823f49, 0xf6dcdc),
             overlay: rgba(if dark { 0x00000066 } else { 0x15182840 }),
         }
@@ -122,6 +149,53 @@ pub fn center() -> Div {
 }
 pub fn icon(name: impl Into<solor::SvgSource>, size: f32) -> Svg {
     svg(name).size(px(size)).flex_shrink(0.)
+}
+
+pub fn hint(
+    label: impl Into<solor::style::Property<solor::SharedString>>,
+    target: impl solor::IntoElement,
+) -> solor_widgets::Tooltip {
+    // A hint above the next row must leave its controls clickable.
+    solor_widgets::Tooltip::new(label, target)
+        .hide_delay(Duration::ZERO)
+        .decorate(|bubble, _| bubble.inert(true))
+}
+
+pub fn wide_hint(
+    label: impl Into<solor::style::Property<solor::SharedString>>,
+    target: Div,
+) -> Div {
+    div()
+        .flex_1()
+        .min_w(px(0.))
+        .items_stretch()
+        .child(hint(label, target.w_full()))
+}
+
+pub fn expand_sidebar(
+    cx: &mut Context<'_>,
+    colors: Palette,
+    open: Signal<bool>,
+    left: bool,
+) -> Div {
+    let (icon, label) = if left {
+        ("chevrons-right", "expand-sidebar")
+    } else {
+        ("chevrons-left", "expand-properties")
+    };
+    let target = button(cx, colors, icon, 16.)
+        .size(px(38.))
+        .rounded(px(16.))
+        .on_click(move |cx| cx.set(open, true));
+    div()
+        .absolute()
+        .rounded(px(16.))
+        .bg(colors.panel)
+        .top(px(14.))
+        .when(left, |d| d.left(px(14.)))
+        .when(!left, |d| d.right(px(14.)))
+        .display(open.map(|v| show(!*v)))
+        .child(hint(t(label), target))
 }
 
 pub fn button(
@@ -231,6 +305,21 @@ pub fn dialog_actions(
     )
 }
 
+pub fn dialog_button(label: &'static str) -> Div {
+    dialog_button_text(t(label))
+}
+
+pub fn dialog_button_text(label: impl Into<solor::TextContent>) -> Div {
+    center()
+        .flex_shrink(0.)
+        .h(px(32.))
+        .px(px(14.))
+        .rounded(px(7.))
+        .cursor_pointer()
+        .text_size(px(12.))
+        .child(text(label).whitespace_nowrap())
+}
+
 pub fn dialog_choices(
     app: App,
     cx: &mut Context<'_>,
@@ -246,29 +335,19 @@ pub fn dialog_choices(
 ) -> Div {
     let c = app.colors;
     let cancel_hover = cx.signal(false);
-    let action = |label| {
-        center()
-            .flex_shrink(0.)
-            .h(px(32.))
-            .px(px(14.))
-            .rounded(px(7.))
-            .cursor_pointer()
-            .text_size(px(12.))
-            .child(text(t(label)).whitespace_nowrap())
-    };
     row()
         .flex_shrink(0.)
         .justify_end()
         .gap(px(8.))
         .child(
-            action(secondary)
+            dialog_button(secondary)
                 .text_color(c.text)
                 .bg(cancel_hover.map(move |hover| if *hover { c.hover } else { c.input }))
                 .on_hover(move |hover, cx| cx.set(cancel_hover, hover))
                 .on_click(cancel),
         )
         .child(
-            action(label)
+            dialog_button(label)
                 .bg(if delete { c.danger_surface } else { c.accent })
                 .text_color(if delete { c.text } else { c.on_accent })
                 .on_click(confirm),
@@ -379,26 +458,54 @@ pub fn loading(colors: Palette, cx: &mut Context<'_>) -> Div {
         )
 }
 
+pub fn error(key: &str, reason: impl std::fmt::Display) -> String {
+    log::warn!("{key}: {reason:#}");
+    rovar_i18n::message(key, &[("error", reason.to_string())])
+}
+
+pub fn spinner(c: Palette, label: &'static str) -> solor_widgets::Progress {
+    solor_widgets::Progress::new(None::<f32>)
+        .shape(solor_widgets::ProgressShape::Ring)
+        .show_value(false)
+        .accessible_label(label)
+        .style_with(move |style, _| {
+            style.graphic_width = px(16.).into();
+            style.graphic_height = px(16.).into();
+            style.thickness = px(2.);
+            style.track_color = alpha(c.accent, 42);
+            style.fill_color = c.accent;
+        })
+}
+
+pub fn notice(c: Palette) -> Div {
+    row()
+        .gap(px(10.))
+        .px(px(12.))
+        .py(px(8.))
+        .bg(c.panel)
+        .border(px(1.))
+        .border_color(alpha(c.accent, 40))
+        .rounded(px(8.))
+        .text_color(c.text)
+        .text_size(px(12.))
+}
+
 pub fn overlay(app: App) -> Div {
     let c = app.colors;
     floating_layer()
         .items_center()
         .justify_end()
+        .gap(px(8.))
         .px(px(16.))
         .pb(px(88.))
         .child(
-            row()
+            notice(c)
                 .display(app.state.map(|s| {
                     show(
                         s.tab()
                             .is_some_and(|tab| tab.exported.is_some() || tab.exporting),
                     )
                 }))
-                .p(px(12.))
-                .bg(c.panel)
-                .border(px(1.))
-                .border_color(c.border)
-                .rounded(px(10.))
                 .child(text(app.state.map(|s| {
                     solor::SharedString::from(s.tab().map_or_else(String::new, |tab| {
                         if tab.exporting {
@@ -411,29 +518,27 @@ pub fn overlay(app: App) -> Div {
                     }))
                 }))),
         )
+}
+
+pub fn error_banner(app: App) -> Div {
+    row()
+        .display(app.error.map(|s| show(!s.is_empty())))
+        .bg(app.colors.danger_surface)
+        .flex_shrink(0.)
+        .gap(px(12.))
+        .px(px(24.))
+        .py(px(8.))
+        .text_size(px(12.))
+        .child(div().flex_1().min_w(px(0.)).child(
+            text(app.error.map(|s| solor::SharedString::from(s.clone()))).line_height(px(18.)),
+        ))
         .child(
-            row()
-                .display(app.error.map(|s| show(!s.is_empty())))
-                .max_w(solor::percent(100.))
-                .gap(px(12.))
-                .p(px(12.))
-                .bg(c.panel)
-                .border(px(1.))
-                .border_color(c.border)
-                .rounded(px(10.))
-                .child(
-                    text(app.error.map(|s| solor::SharedString::from(s.clone())))
-                        .min_w(px(0.))
-                        .max_w(px(550.)),
-                )
-                .child(
-                    center()
-                        .size(px(24.))
-                        .flex_shrink(0.)
-                        .cursor_pointer()
-                        .child(icon("x", 16.))
-                        .on_click(move |cx| cx.set(app.error, String::new())),
-                ),
+            center()
+                .size(px(22.))
+                .flex_shrink(0.)
+                .cursor_pointer()
+                .child(icon("x", 14.))
+                .on_click(move |cx| cx.set(app.error, String::new())),
         )
 }
 

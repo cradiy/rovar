@@ -2,6 +2,7 @@
 resolver = "2"
 members = [
   "crates/rovar",
+  "crates/rovar-agent",
   "crates/rovar-core",
   "crates/rovar-export",
   "crates/rovar-client",
@@ -9,6 +10,7 @@ members = [
   "crates/rovar-solor",
   "crates/rovar-format",
   "crates/rovar-storage",
+  "crates/rovar-sync",
   "crates/rovar-api",
   "crates/rovar-server",
   "crates/rovar-render",
@@ -21,14 +23,15 @@ version = "0.5.1"
 authors = ["cradiy <cradiy.rs@gmail.com>"]
 
 [workspace.dependencies]
-solor = { git = "https://github.com/cradiy/solor.git", rev = "bb72b542b8a24fe5e8c29ad7fb2456c641fa0316" }
-solor-effects = { git = "https://github.com/cradiy/solor.git", rev = "bb72b542b8a24fe5e8c29ad7fb2456c641fa0316" }
-solor-io = { git = "https://github.com/cradiy/solor.git", rev = "bb72b542b8a24fe5e8c29ad7fb2456c641fa0316" }
-solor-media = { git = "https://github.com/cradiy/solor.git", rev = "bb72b542b8a24fe5e8c29ad7fb2456c641fa0316" }
-solor-media-backend = { git = "https://github.com/cradiy/solor.git", rev = "bb72b542b8a24fe5e8c29ad7fb2456c641fa0316" }
-solor-platform = { git = "https://github.com/cradiy/solor.git", rev = "bb72b542b8a24fe5e8c29ad7fb2456c641fa0316" }
-solor-render-cpu = { git = "https://github.com/cradiy/solor.git", rev = "bb72b542b8a24fe5e8c29ad7fb2456c641fa0316" }
-solor-widgets = { git = "https://github.com/cradiy/solor.git", rev = "bb72b542b8a24fe5e8c29ad7fb2456c641fa0316" }
+solor-base = { git = "https://github.com/cradiy/solor.git", rev = "85423c9f5170daab9c92f700ba5ca0a9104cdb5d" }
+solor = { git = "https://github.com/cradiy/solor.git", rev = "85423c9f5170daab9c92f700ba5ca0a9104cdb5d" }
+solor-effects = { git = "https://github.com/cradiy/solor.git", rev = "85423c9f5170daab9c92f700ba5ca0a9104cdb5d" }
+solor-io = { git = "https://github.com/cradiy/solor.git", rev = "85423c9f5170daab9c92f700ba5ca0a9104cdb5d" }
+solor-media = { git = "https://github.com/cradiy/solor.git", rev = "85423c9f5170daab9c92f700ba5ca0a9104cdb5d" }
+solor-media-backend = { git = "https://github.com/cradiy/solor.git", rev = "85423c9f5170daab9c92f700ba5ca0a9104cdb5d" }
+solor-platform = { git = "https://github.com/cradiy/solor.git", rev = "85423c9f5170daab9c92f700ba5ca0a9104cdb5d" }
+solor-render-cpu = { git = "https://github.com/cradiy/solor.git", rev = "85423c9f5170daab9c92f700ba5ca0a9104cdb5d" }
+solor-widgets = { git = "https://github.com/cradiy/solor.git", rev = "85423c9f5170daab9c92f700ba5ca0a9104cdb5d" }
 
 [profile.dev]
 debug = 0

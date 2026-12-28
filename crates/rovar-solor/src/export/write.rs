@@ -3,7 +3,7 @@ use anyhow::{Result, ensure};
 use rovar_core::asset;
 
 async fn render(job: Job) -> Result<Vec<u8>> {
-    solor_io::run_blocking(move || {
+    crate::storage::work(move || {
         job.render(
             job.preset.format,
             job.preset.scale,

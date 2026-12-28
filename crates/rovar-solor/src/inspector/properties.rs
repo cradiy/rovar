@@ -43,6 +43,7 @@ pub(crate) enum Source {
     Layer,
     Action(super::ActionField),
     Effect,
+    Batch,
     BatchStroke,
 }
 
@@ -68,6 +69,13 @@ impl From<Property> for Field {
 }
 
 impl Field {
+    pub(super) fn batch(property: Property) -> Self {
+        Self {
+            source: Source::Batch,
+            ..property.into()
+        }
+    }
+
     pub fn action(self) -> Option<super::ActionField> {
         match self.source {
             Source::Action(action) => Some(action),
@@ -76,11 +84,18 @@ impl Field {
     }
 
     pub(super) fn solid_only(self) -> bool {
-        self.background() || matches!(self.source, Source::Effect | Source::BatchStroke)
+        self.background()
+            || matches!(
+                self.source,
+                Source::Effect | Source::BatchStroke | Source::Batch
+            )
     }
 
     pub(super) fn input_target(self, e: &Canvas) -> Option<usize> {
-        if matches!(self.source, Source::Effect | Source::BatchStroke) {
+        if matches!(
+            self.source,
+            Source::Effect | Source::BatchStroke | Source::Batch
+        ) {
             e.multi_selection.first().copied().or_else(|| selected(e))
         } else {
             selected(e)
@@ -116,6 +131,9 @@ impl Field {
     }
 
     pub fn number(self, e: &Canvas) -> Option<f32> {
+        if self.source == Source::Batch {
+            return super::batch::representative(e, self.property);
+        }
         if self.source == Source::BatchStroke && self.property == StrokeWidth {
             return Some(super::effects::stroke(e)?.width);
         }
@@ -168,6 +186,9 @@ impl Field {
         })
     }
     pub fn display(self, e: &Canvas) -> String {
+        if self.mixed_text(e) {
+            return String::new();
+        }
         match self.property {
             Name => selected(e)
                 .map(|id| layers::label(e, id))
@@ -238,6 +259,10 @@ impl Field {
             return;
         }
         match self.source {
+            Source::Batch => {
+                super::batch::set_number(e, property, value);
+                return;
+            }
             Source::Effect => {
                 if property == Opacity {
                     super::effects::edit(e, self.index, |effect| effect.set_number(5, value));
@@ -295,13 +320,13 @@ impl Field {
             }
             Rotation => layer(e, id, |l| l.rotation = normalize(value)),
             LayerOpacity => layer(e, id, |l| l.opacity = value / 100.),
+            _ if self.source == Source::Layer && e.selected_text.is_some() => {
+                self.text_number(e, id, value)
+            }
             GradientAngle | GradientPosition | GradientSeam => self.gradient(e, |g| {
                 g.set_number(self.stop.unwrap_or_default(), property, value);
             }),
             Opacity if self.stop.is_some() => self.stop_alpha(e, value / 100.),
-            _ if self.source == Source::Layer && e.selected_text.is_some() => {
-                self.text_number(e, id, value)
-            }
             Opacity => self.edit(
                 e,
                 |s| {
@@ -366,16 +391,11 @@ impl Field {
                 e.history.borrow_mut().record(changes, None);
             }
         } else {
-            let change = match self.property {
-                FontSize => StyleChange::Size(value),
-                LineHeight => StyleChange::LineHeight(value),
-                LetterSpacing => StyleChange::Spacing(value),
-                FontWeight => StyleChange::Weight(value),
-                Opacity => StyleChange::Opacity(value / 100.),
-                TextBackgroundOpacity => StyleChange::BackgroundOpacity(value / 100.),
-                _ => return,
-            };
-            style(e, change);
+            super::batch::edit(e, self.property, |e| {
+                if let Some(text) = e.selected_text_mut() {
+                    self.edit_run_numbers(&mut text.editor, None, |_| value);
+                }
+            });
         }
     }
 }

@@ -134,6 +134,7 @@ impl Studio {
         .detach();
         window.set_window_title("Rovar");
         let directory = rovar_storage::fs::canonicalize(&directory).unwrap_or(directory);
+        use crate::remote::Shared;
         let remote = crate::remote::Remote::shared(&directory, cx);
         let remote_subscription = cx.observe_in(&remote, window, |this, _, window, cx| {
             this.update_remote_catalog(cx);

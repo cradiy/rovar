@@ -138,15 +138,16 @@ fn toolbar(app: App, cx: &mut Context<'_>) -> Div {
         .border(px(1.))
         .border_color(c.border)
         .text_color(c.muted)
-        .child(
+        .child(ui::hint(
+            t("image-crop-hint"),
             center()
                 .size(px(30.))
                 .rounded(px(8.))
                 .bg(c.selected)
                 .child(icon("crop", 16.).text_color(c.accent)),
-        )
+        ))
         .child(group)
-        .child(reset)
+        .child(ui::hint(t("image-crop-reset"), reset))
         .child(div().w(px(1.)).h(px(16.)).bg(c.border));
     for (label, commit) in [("cancel", false), ("done", true)] {
         let hover = cx.signal(false);

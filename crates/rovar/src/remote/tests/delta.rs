@@ -50,11 +50,11 @@ fn confirm(
         let key = r
             .store_snapshot_baseline(
                 &object,
-                &super::super::baseline::content(path, false).unwrap(),
+                &test_support::content(path, false).unwrap(),
                 &bytes,
             )
             .unwrap();
-        r.catalog.links.get_mut(path).unwrap().baseline = Some(key);
+        r.catalog_mut().links.get_mut(path).unwrap().baseline = Some(key);
         r.persist();
     });
 }
@@ -581,12 +581,12 @@ fn download_reconstruction_ignores_local_edits_and_fetches_only_missing_media(
         let connection = r.connection(&link.connection).unwrap();
         let client = connection.client();
         let space = connection.space.id.clone();
-        let downloads = r.root.join("downloads");
-        let executor = cx.background_executor().clone();
+        let downloads = root.path().join("downloads");
+        let executor = host::Worker(cx.background_executor().clone());
         r.busy = true;
         cx.spawn(async move |this, cx| {
             *output.lock().unwrap() = Some(
-                super::super::delta::receive(
+                test_support::receive(
                     &client, &space, &updated, baseline, &cache, &downloads, &executor,
                 )
                 .await,

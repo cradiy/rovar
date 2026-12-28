@@ -153,6 +153,30 @@ impl<A: Clone + PartialEq + ImageAsset> Editor<A> {
         self.live_checkpoint(self.capture_page(|text| text))
     }
 
+    pub fn pages_checkpoint(&self, ids: &[String]) -> crate::history::PageEdit<A> {
+        self.pages
+            .checkpoint(ids, || self.page_state(self.capture_page(|text| text)))
+    }
+
+    /// Apply a validated page list without resetting the live view when it remains active.
+    pub fn replace_pages(
+        &mut self,
+        pages: Vec<Page<A>>,
+        active: String,
+        changed: &[String],
+        measure: impl FnMut(&Text, f32) -> [f32; 2],
+    ) -> Result<()> {
+        let before = self.pages_checkpoint(changed);
+        self.park_page(measure)?;
+        let switch = self.pages.active != active;
+        self.pages.replace_pages(pages, active.clone());
+        if switch {
+            self.restore_buffers(&active);
+        }
+        self.record_page_edit(before);
+        Ok(())
+    }
+
     pub fn reset_instance(&mut self, root: usize) -> Result<()> {
         ensure!(
             self.descendants(&BTreeSet::from([root]))

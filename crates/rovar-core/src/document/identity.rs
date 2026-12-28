@@ -20,14 +20,17 @@ fn derived(domain: &[u8], namespace: &[u8], value: &[u8]) -> Uuid {
 }
 
 impl<A> Page<A> {
-    pub fn node_ids(&self) -> BTreeMap<usize, Uuid> {
+    pub fn identities(&self) -> impl Iterator<Item = (usize, Uuid)> + '_ {
         self.boards
             .iter()
             .map(|n| (n.id, n.uid))
             .chain(self.shapes.iter().map(|n| (n.id, n.uid)))
             .chain(self.texts.iter().map(|n| (n.id, n.uid)))
             .chain(self.hierarchy.groups.iter().map(|(id, n)| (*id, n.uid)))
-            .collect()
+    }
+
+    pub fn node_ids(&self) -> BTreeMap<usize, Uuid> {
+        self.identities().collect()
     }
 
     fn map_node_ids(&mut self, mut map: impl FnMut(usize, Uuid) -> Uuid) {

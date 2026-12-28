@@ -13,9 +13,11 @@ use crate::{
     canvas::render::{origin, size},
     document::Asset,
 };
-use anyhow::Result;
+use anyhow::{Context as _, Result};
+use futures_util::StreamExt;
 use rovar_core::{asset::FileAsset, geometry::Rect, image_fill::ImageFill, shape::ShapeKind};
 use rovar_format::BlockHandle;
+use rovar_i18n::t;
 use solor::{Context, ImageAsset, PaintContext, Signal, SvgAsset, style::ObjectFit};
 
 pub enum Source {
@@ -51,7 +53,11 @@ impl Source {
 
 pub enum Picture {
     Bitmap(ImageAsset),
-    Vector(Arc<[u8]>),
+    Vector {
+        source: String,
+        #[cfg(any(unix, windows))]
+        editable: Result<(), String>,
+    },
     Media {
         clip: Arc<Clip>,
         poster: Option<ImageAsset>,
@@ -73,55 +79,52 @@ pub fn unpremultiply(pixels: &mut [u8]) {
 type File = FileAsset<Source, Picture>;
 
 pub async fn choose_image(title: &'static str) -> Result<Option<Asset>> {
-    Ok(choose(title, ShapeKind::Image).await?.map(|i| i.asset))
+    let Some(file) = pick(title, ShapeKind::Image).await? else {
+        return Ok(None);
+    };
+    Ok(Some(import_image(file, false).await?.asset))
 }
 
-pub struct Import {
-    pub asset: Asset,
-    pub size: [f32; 2],
-    pub nodes: Vec<rovar_svg::Node>,
-}
+pub type Import = rovar_core::asset::Import<Asset>;
 
-impl Import {
-    fn material(asset: Asset) -> Self {
-        Self {
-            size: [asset.width as f32, asset.height as f32],
-            asset,
-            nodes: Vec::new(),
-        }
+impl Picture {
+    fn vector(svg: rovar_svg::Svg) -> (Self, Vec<rovar_svg::Node>) {
+        let picture = Self::Vector {
+            source: svg.source,
+            #[cfg(any(unix, windows))]
+            editable: svg.editable.as_ref().map(|_| ()).map_err(Clone::clone),
+        };
+        (picture, svg.editable.unwrap_or_default())
     }
 }
 
-pub async fn choose(title: &'static str, kind: ShapeKind) -> Result<Option<Import>> {
+pub async fn pick(title: &'static str, kind: ShapeKind) -> Result<Option<solor_io::FileHandle>> {
     let extensions = match kind {
         ShapeKind::Svg => &["svg"][..],
         ShapeKind::Video => rovar_core::asset::VIDEO_EXTENSIONS,
         ShapeKind::Audio => rovar_core::asset::AUDIO_EXTENSIONS,
-        _ => &["png", "jpeg", "jpg", "webp", "gif", "bmp", "svg"],
+        _ => &[
+            "png", "jpeg", "jpg", "webp", "gif", "bmp", "tif", "tiff", "svg",
+        ],
     };
     let options = solor_platform::FilePickerOptions::default()
         .title(title)
         .filter(title, extensions.iter().copied());
-    match solor_platform::pick_file(options).await? {
-        Some(file) if kind.is_playable() => {
-            let name = std::path::PathBuf::from(file.name());
-            let required = if kind == ShapeKind::Audio {
-                "audio-required"
-            } else {
-                "video-required"
-            };
-            anyhow::ensure!(
-                rovar_core::asset::kind(&name) == kind,
-                "{}",
-                rovar_i18n::t(required)
-            );
-            clip::import(file, name)
-                .await
-                .map(|a| Some(Import::material(a)))
-        }
-        Some(file) => import_image(file, kind == ShapeKind::Svg).await.map(Some),
-        None => Ok(None),
+    solor_platform::pick_file(options).await
+}
+
+pub async fn read(file: solor_io::FileHandle, kind: ShapeKind) -> Result<Import> {
+    if !kind.is_playable() {
+        return import_image(file, kind == ShapeKind::Svg).await;
     }
+    let name = std::path::PathBuf::from(file.name());
+    let required = if kind == ShapeKind::Audio {
+        "audio-required"
+    } else {
+        "video-required"
+    };
+    anyhow::ensure!(rovar_core::asset::kind(&name) == kind, "{}", t(required));
+    clip::import(file, name).await.map(Import::material)
 }
 
 async fn import_image(file: solor_io::FileHandle, svg_only: bool) -> Result<Import> {
@@ -138,25 +141,27 @@ async fn import_image(file: solor_io::FileHandle, svg_only: bool) -> Result<Impo
     } else {
         file.read().await?
     };
-    solor_io::run_blocking(move || {
+    from_bytes(name, bytes).await
+}
+
+async fn from_bytes(name: std::path::PathBuf, bytes: Vec<u8>) -> Result<Import> {
+    crate::storage::work(move || {
         let bytes: Arc<[u8]> = bytes.into();
         let hash = rovar_core::asset::content_hash(&bytes);
-        if kind == ShapeKind::Svg {
+        if rovar_core::asset::kind(&name) == ShapeKind::Svg {
             let svg = parse_svg(&bytes)?;
+            let (width, height, size) = (svg.width, svg.height, svg.size);
+            let (picture, nodes) = Picture::vector(svg);
             let asset = File::decoded(
                 name,
                 Arc::new(Source::Imported(bytes)),
                 hash,
-                (
-                    svg.width,
-                    svg.height,
-                    Picture::Vector(svg.source.into_bytes().into()),
-                ),
+                (width, height, picture),
             );
             Ok(Import {
                 asset,
-                size: svg.size,
-                nodes: svg.editable.unwrap_or_default(),
+                size,
+                nodes: nodes.into(),
             })
         } else {
             File::from_cached(name, Arc::new(Source::Imported(bytes)), hash).map(Import::material)
@@ -165,12 +170,42 @@ async fn import_image(file: solor_io::FileHandle, svg_only: bool) -> Result<Impo
     .await?
 }
 
+#[cfg(any(unix, windows))]
+pub async fn import(input: rovar_agent::imports::Input) -> Result<Import> {
+    use rovar_agent::imports::Input;
+    match input {
+        Input::Path(path) => {
+            let kind = rovar_core::asset::kind(&path);
+            let file = solor_io::FileHandle::from_path(path);
+            if kind.is_playable() {
+                let name = file.name().into();
+                clip::import(file, name).await.map(Import::material)
+            } else {
+                import_image(file, false).await
+            }
+        }
+        Input::Data { name, bytes } => from_bytes(name, bytes).await,
+    }
+}
+
+#[cfg(any(unix, windows))]
+impl rovar_agent::editor::Media for Picture {
+    fn svg_editability(&self) -> Option<Result<(), &str>> {
+        let Picture::Vector { editable, .. } = self else {
+            return None;
+        };
+        Some(editable.as_ref().copied().map_err(String::as_str))
+    }
+}
+
 pub fn parse_svg(bytes: &[u8]) -> Result<rovar_svg::Svg> {
     let mut options = resvg::usvg::Options::default();
     options.image_href_resolver.resolve_string = Box::new(|_, _| None);
-    #[cfg(not(target_family = "wasm"))]
     if bytes.windows(5).any(|w| w == b"<text") {
+        #[cfg(not(target_family = "wasm"))]
         options.fontdb_mut().load_system_fonts();
+        #[cfg(target_family = "wasm")]
+        crate::web::svg_fonts(&mut options);
     }
     rovar_svg::parse(bytes, &options).map_err(anyhow::Error::msg)
 }
@@ -192,10 +227,15 @@ impl rovar_core::asset::Decode<Source> for Picture {
         if kind == ShapeKind::Svg {
             let svg = parse_svg(&raw)?;
             let [w, h] = stored_size.unwrap_or([svg.width, svg.height]);
-            Ok((w, h, Picture::Vector(svg.source.into_bytes().into())))
+            Ok((w, h, Picture::vector(svg).0))
         } else {
-            let bitmap = ImageAsset::from_bytes(&raw)?;
+            let bitmap = ImageAsset::from_bytes(&raw).context(t("media-supported"))?;
             let pixels = bitmap.dimensions();
+            anyhow::ensure!(
+                pixels.width > 0 && pixels.height > 0,
+                "{}",
+                t("image-invalid-size")
+            );
             Ok((pixels.width, pixels.height, Picture::Bitmap(bitmap)))
         }
     }
@@ -258,6 +298,23 @@ impl Surface<'_> {
 }
 
 impl Images {
+    async fn decode(asset: Weak<File>) -> std::io::Result<Weak<File>> {
+        #[cfg(target_family = "wasm")]
+        use crate::storage::work;
+        #[cfg(not(target_family = "wasm"))]
+        use solor_io::run_blocking_when_ready as work;
+
+        work(move || {
+            if let Some(file) = asset.upgrade()
+                && let Err(error) = file.ensure_decoded()
+            {
+                log::warn!("Could not decode {}: {error:#}", file.name());
+            }
+            asset
+        })
+        .await
+    }
+
     pub fn attach(cx: &mut Context<'_>) -> Signal<Self> {
         let (tx, rx) = async_channel::unbounded::<Weak<File>>();
         let images = cx.signal(Self {
@@ -265,18 +322,13 @@ impl Images {
             ..Default::default()
         });
         cx.spawn(move |cx| async move {
-            while let Ok(asset) = rx.recv().await {
-                let id = asset.as_ptr() as usize;
-                if let Some(file) = asset.upgrade() {
-                    solor_io::run_blocking(move || {
-                        if let Err(error) = file.ensure_decoded() {
-                            log::warn!("Could not decode {}: {error:#}", file.name());
-                        }
-                    })
-                    .await?;
-                }
+            // Bound concurrent full-size decodes while keeping queued files weak.
+            let decoded = rx.map(Self::decode).buffer_unordered(3);
+            futures_util::pin_mut!(decoded);
+            while let Some(asset) = decoded.next().await {
+                let asset = asset?;
                 cx.update_in_place(images, |store| {
-                    store.pending.get_mut().remove(&id);
+                    store.pending.get_mut().remove(&(asset.as_ptr() as usize));
                 })?;
             }
             Ok(())
@@ -366,8 +418,8 @@ impl Images {
                 ..
             }) => cx.paint_image(offset, area, poster, ObjectFit::Fill),
             Some(Picture::Bitmap(bitmap)) => cx.paint_image(offset, area, bitmap, ObjectFit::Fill),
-            Some(Picture::Vector(bytes)) => {
-                if let Some(image) = self.vector(asset, bytes) {
+            Some(Picture::Vector { source, .. }) => {
+                if let Some(image) = self.vector(asset, source.as_bytes()) {
                     cx.paint_color_svg(offset, area, &image)?;
                 }
                 Ok(())

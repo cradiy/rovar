@@ -40,7 +40,7 @@ fn duplicate_and_reparent_preserve_geometry_links_identity_and_atomic_undo(
         let b=components::bounds(&page,root).unwrap();
         assert_eq!((b.x,b.y),(a.x+25.,a.y+15.));
         let right=model::lookup(&page,ids["$right"].as_str().unwrap(),&BTreeMap::new()).unwrap();
-        assert_eq!(components::parent(&page,root),Some(right));
+        assert_eq!(page.parent(root),Some(right));
         for shape in page.shapes.iter().filter(|s|copied.contains(&s.id)) {
             assert!(!before.node_ids().values().any(|uid|*uid==shape.uid));
             match page.hierarchy.interactions[&shape.id].click.as_ref().unwrap() {
@@ -124,7 +124,7 @@ fn component_edits_sync_other_pages_and_undo_with_overrides_and_bindings(cx: &mu
         let instance=model::lookup(&page,ids["$instance"].as_str().unwrap(),&BTreeMap::new()).unwrap();
         let component=result["created_components"]["$component"].as_str().unwrap().to_string();
         let mut second=crate::document::Page::empty("Instances".into());
-        let other=super::super::structure::instantiate(&mut second,&w.pages.components[&component],component.clone(),None,p::Point { x:50.,y:50. }).unwrap();
+        let other=model::instantiate(&mut second,&w.pages.components[&component],component.clone(),None,p::Point { x:50.,y:50. }).unwrap();
         let second_id=second.id.clone();
         w.pages.entries.push(crate::editor::pages::PageState::new(second.clone()));
         let override_request=apply(w,json!([{"op":"update","id":ids["$instance"],"properties":{"fill":"#FF0000FF"}}]));

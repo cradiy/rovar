@@ -100,10 +100,14 @@ impl Property {
         }
     }
 
+    pub fn scrub_delta(self, pixels: f32, shift: bool) -> f32 {
+        let (_, _, step, quantum) = self.numeric_limits();
+        (pixels * step * if shift { 10. } else { 1. } / quantum).round() * quantum
+    }
+
     pub fn scrub(self, original: f32, delta: f32, shift: bool) -> f32 {
-        let (min, max, step, quantum) = self.numeric_limits();
-        let delta = (delta * step * if shift { 10. } else { 1. } / quantum).round() * quantum;
-        (original + delta).clamp(min, max)
+        let (min, max, _, _) = self.numeric_limits();
+        (original + self.scrub_delta(delta, shift)).clamp(min, max)
     }
 
     pub fn accepts_number(self, value: f32) -> bool {

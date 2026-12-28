@@ -384,14 +384,15 @@ pub(super) fn panel(app: App, cx: &mut Context<'_>) -> Div {
                         .child(text(t("pages")))
                         .on_click(move |cx| cx.update(open, |v| *v = !*v)),
                 )
-                .child(
+                .child(ui::hint(
+                    t("page-new"),
                     button(cx, c, "plus", 16.)
                         .text_color(c.text)
                         .on_click(move |cx| {
                             cx.set(open, true)?;
                             add_page(app, cx, None)
                         }),
-                ),
+                )),
         )
         .child(
             uniform_list(panel.count, px(ROW), move |index| {

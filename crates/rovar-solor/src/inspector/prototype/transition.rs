@@ -1,5 +1,6 @@
 use super::*;
 use presentation::{Easing, Transition, TransitionEffect as Effect, WipeDirection};
+use solor_widgets::{DropdownMenu, MenuItem};
 
 impl Panel {
     fn transition(self, e: &Canvas) -> Transition {
@@ -48,7 +49,12 @@ pub(super) fn summary(p: Panel) -> Div {
         )
 }
 
-fn timing(p: Panel, cx: &mut Context<'_>, current: Signal<Transition>) -> Div {
+fn timing(
+    p: Panel,
+    cx: &mut Context<'_>,
+    current: Signal<Transition>,
+    invalid: Signal<bool>,
+) -> Div {
     let app = p.app;
     let choices = [
         (Easing::Linear, "prototype-easing-linear"),
@@ -74,28 +80,57 @@ fn timing(p: Panel, cx: &mut Context<'_>, current: Signal<Transition>) -> Div {
     });
     let input = field::bind_number(
         app,
-        field::Target::Prototype {
-            source: p.source,
-            trigger: p.trigger,
-            step: None,
-        },
+        field::Target::Duration(invalid),
         None,
-        field::number_input(app, t("prototype-duration"), 50., 2000., 1.).suffix("ms"),
+        // Preserve out-of-range typed values for validation. Drag previews
+        // are clamped and commit the displayed duration on release.
+        field::number_input(app, t("prototype-duration"), 0., u16::MAX as f32, 1.).suffix("ms"),
         move |e| p.transition(e).duration_ms().map(f32::from),
         move |e, v| {
+            let (min, max) = Transition::DURATION_MS.into_inner();
+            let ms = (v.round() as u16).clamp(min, max);
             p.change(e, |i| {
-                i.set_transition(
-                    p.trigger,
-                    i.transition(p.trigger).with_duration(v.round() as u16),
-                )
+                i.set_transition(p.trigger, i.transition(p.trigger).with_duration(ms))
             })
         },
     );
+    let items = [100u16, 200, 300, 500, 1000, 2000].map(|ms| {
+        MenuItem::radio(
+            format!("{ms} ms"),
+            current.map(move |t| t.duration_ms() == Some(ms)),
+            move |cx| {
+                cx.set(invalid, false)?;
+                p.set_transition(cx, |t| t.with_duration(ms))
+            },
+        )
+    });
+    let c = app.colors;
+    let trigger = button(cx, c, "chevron-down", 12.).text_color(c.muted);
+    let presets = DropdownMenu::custom(items.into(), move |menu| {
+        trigger.on_click(move |cx| menu.toggle(cx))
+    })
+    .accessible_label(t("prototype-duration"))
+    .alignment(solor::OverlayAlignment::End)
+    .style_with(move |s| {
+        s.min_width = px(140.).into();
+        s.bg = c.panel.into();
+        s.border_color = c.border;
+    });
     div()
         .gap(px(12.))
         .items_stretch()
         .display(current.map(|v| show(v.duration_ms().is_some())))
-        .child(field::frame(app, cx).child(input))
+        .child(
+            field::frame(app, cx)
+                .child(div().flex_1().min_w(px(0.)).child(input))
+                .child(presets),
+        )
+        .child(
+            text(t("prototype-duration-range"))
+                .text_size(px(10.))
+                .text_color(c.danger)
+                .display(invalid.map(|&v| show(v))),
+        )
         .child(
             row()
                 .justify_between()
@@ -107,6 +142,7 @@ fn timing(p: Panel, cx: &mut Context<'_>, current: Signal<Transition>) -> Div {
 pub(super) fn view(p: Panel, cx: &mut Context<'_>) -> Div {
     let app = p.app;
     let c = app.colors;
+    let invalid = cx.signal(false);
     let current = app
         .state
         .derived(cx, move |s| {
@@ -163,6 +199,7 @@ pub(super) fn view(p: Panel, cx: &mut Context<'_>) -> Div {
                     .derived(cx, move |v| v.label() == ty.label())
                     .expect("selected effect");
                 line = line.child(option(app, cx, active, ty.label()).on_click(move |cx| {
+                    cx.set(invalid, false)?;
                     p.set_transition(cx, |old| {
                         ty.with_duration(old.duration_ms().unwrap_or(200))
                             .with_direction(old.direction().unwrap_or_default())
@@ -194,7 +231,8 @@ pub(super) fn view(p: Panel, cx: &mut Context<'_>) -> Div {
                 .on_click(move |cx| p.set_transition(cx, |old| old.with_direction(dir))),
         );
     }
-    menu.child(directions).child(timing(p, cx, current))
+    menu.child(directions)
+        .child(timing(p, cx, current, invalid))
 }
 
 fn option(app: App, cx: &mut Context<'_>, active: Signal<bool>, label: &'static str) -> Div {

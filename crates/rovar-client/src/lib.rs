@@ -1,12 +1,23 @@
 use anyhow::{Result, ensure};
 use futures_util::StreamExt;
+use rovar_i18n::t;
 use serde::de::DeserializeOwned;
+pub mod account;
+pub mod catalog;
+mod device;
 mod download;
 mod media;
 #[cfg(any(unix, windows))]
 pub mod release;
 #[cfg(any(unix, windows))]
 pub mod skill;
+
+fn now() -> u64 {
+    web_time::SystemTime::now()
+        .duration_since(web_time::SystemTime::UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_secs()
+}
 
 #[derive(Debug)]
 pub struct HttpError {
@@ -23,7 +34,59 @@ impl std::fmt::Display for HttpError {
 
 impl std::error::Error for HttpError {}
 
+#[derive(Clone, PartialEq, Eq)]
+pub enum UserMessage {
+    Key(&'static str),
+    Text(String),
+}
+
+impl UserMessage {
+    pub fn as_str(&self) -> &str {
+        match self {
+            Self::Key(key) => t(key),
+            Self::Text(message) => message,
+        }
+    }
+
+    /// Keep status codes and transport diagnostics in the error chain for logs.
+    pub fn from_error(error: &anyhow::Error) -> Self {
+        if error.is::<reqwest::Error>() {
+            log::debug!("Server request failed: {error:#}");
+            return Self::Key("server-login-unavailable");
+        }
+        // Preserve any more specific explanation already supplied by a form.
+        let Some(http) = error
+            .chain()
+            .next()
+            .and_then(|e| e.downcast_ref::<HttpError>())
+        else {
+            return Self::Text(error.to_string());
+        };
+        log::debug!("Server returned {}: {http}", http.status);
+        match http.status {
+            401 if http.code == "unauthorized" => Self::Key("server-session-expired"),
+            429 => Self::Key("server-login-rate-limited"),
+            500.. => Self::Key("server-login-unavailable"),
+            _ => Self::Text(http.message.clone()),
+        }
+    }
+}
+
 impl HttpError {
+    pub fn user_message(error: &anyhow::Error) -> String {
+        match UserMessage::from_error(error) {
+            UserMessage::Key(key) => t(key).into(),
+            UserMessage::Text(text) => text,
+        }
+    }
+
+    pub fn retryable(error: &anyhow::Error) -> bool {
+        error.downcast_ref::<reqwest::Error>().is_some()
+            || error
+                .downcast_ref::<Self>()
+                .is_some_and(|e| e.status == 429 || e.status >= 500)
+    }
+
     pub fn account_changed() -> Self {
         Self {
             status: 401,
@@ -49,8 +112,11 @@ impl HttpError {
         self.status == 409 && self.code == "revision_conflict"
     }
 
-    pub fn is_delta_base_mismatch(&self) -> bool {
-        self.status == 409 && self.code == "delta_base_mismatch"
+    pub fn rejects_delta(&self) -> bool {
+        matches!(
+            (self.status, self.code.as_str()),
+            (409, "delta_base_mismatch") | (400, "invalid_request")
+        )
     }
 }
 
@@ -69,6 +135,53 @@ impl Client {
             "Unsupported server API version"
         );
         Ok(info)
+    }
+
+    #[cfg(target_family = "wasm")]
+    pub async fn browser_session(
+        &self,
+    ) -> Result<(rovar_api::ServerInfo, Option<rovar_api::Identity>)> {
+        let info = self.server_info().await?;
+        let identity = match self.json("GET", "session", None).await {
+            Ok(identity) => Some(identity),
+            Err(error)
+                if error
+                    .downcast_ref::<HttpError>()
+                    .is_some_and(|e| e.status == 401) =>
+            {
+                None
+            }
+            Err(error) => return Err(error),
+        };
+        Ok((info, identity))
+    }
+
+    pub async fn authenticate(
+        &self,
+        username: &str,
+        password: &str,
+        register: bool,
+        team_name: Option<&str>,
+    ) -> Result<rovar_api::Login> {
+        let credentials = serde_json::json!({
+            "device": device::session_device(),
+            "username": username.trim(),
+            "password": password,
+            "team_name": team_name.map(str::trim),
+        });
+        let endpoint = if register { "register" } else { "login" };
+        self.json("POST", endpoint, Some(credentials))
+            .await
+            .map_err(|error| {
+                if error
+                    .downcast_ref::<HttpError>()
+                    .is_some_and(|e| e.status == 401)
+                {
+                    error.context(t("server-login-invalid"))
+                } else {
+                    error
+                }
+            })
     }
 
     pub async fn logout(&self) -> Result<()> {

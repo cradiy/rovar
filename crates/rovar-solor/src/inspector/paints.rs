@@ -1,12 +1,14 @@
 use super::{App, Canvas, Field, field, picker, properties, section as card};
-use crate::ui::{Menu, alpha, button, row, show};
+use crate::ui::{Menu, alpha, button, hint, row, show};
 use rovar_core::{
     paint::{FillMode, rgb},
     property::Property::*,
     text::StyleChange,
 };
 use rovar_i18n::t;
-use solor::{Context, Div, Signal, Styled, checkerboard, component, div, px, rgba, text};
+use solor::{
+    Context, Div, SharedString, Signal, Styled, checkerboard, component, div, px, rgba, text,
+};
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 struct Stack {
@@ -206,7 +208,14 @@ fn paint(app: App, cx: &mut Context<'_>, field: Field, is_text: bool) -> Div {
             })
             .expect("paint visibility");
         entry = entry
-            .child(
+            .child(hint(
+                visibility.map(|v| {
+                    SharedString::from(t(if *v == "eye-off" {
+                        "paint-enable"
+                    } else {
+                        "paint-hide"
+                    }))
+                }),
                 button(cx, c, visibility, 15.)
                     .size(px(26.))
                     .ml(px(2.))
@@ -226,7 +235,7 @@ fn paint(app: App, cx: &mut Context<'_>, field: Field, is_text: bool) -> Div {
                             )
                         })
                     }),
-            )
+            ))
             .child(
                 button(cx, c, "minus", 15.)
                     .size(px(26.))
@@ -260,12 +269,13 @@ fn stroke_controls(app: App, cx: &mut Context<'_>, field: Field) -> Div {
         field.with(StrokeWidth),
         t("stroke-width"),
     ));
-    for (align, name) in [
-        (Inside, "arrow-down-to-line"),
-        (Center, "minus"),
-        (Outside, "arrow-up-from-line"),
+    for (align, name, label) in [
+        (Inside, "arrow-down-to-line", "stroke-inside"),
+        (Center, "minus", "stroke-center"),
+        (Outside, "arrow-up-from-line", "stroke-outside"),
     ] {
-        controls = controls.child(
+        controls = controls.child(hint(
+            t(label),
             field::choice(
                 app,
                 cx,
@@ -279,7 +289,7 @@ fn stroke_controls(app: App, cx: &mut Context<'_>, field: Field) -> Div {
             .on_click(move |cx| {
                 app.edit(cx, |e| field.edit(e, |s| s.stroke.align = align, |_| {}))
             }),
-        );
+        ));
     }
     controls
 }
@@ -305,14 +315,21 @@ pub fn highlight(app: App, cx: &mut Context<'_>) -> Div {
                 .justify_between()
                 .h(px(30.))
                 .child(text(t("text-background")).font_weight(600))
-                .child(
+                .child(hint(
+                    enabled.map(|v| {
+                        SharedString::from(t(if *v {
+                            "text-background-remove"
+                        } else {
+                            "text-background-add"
+                        }))
+                    }),
                     button(cx, app.colors, symbol, 16.)
                         .text_color(app.colors.muted)
                         .on_click(move |cx| {
                             let color = (!*cx.read(enabled)?).then(|| rgb(0xffe066));
                             app.edit(cx, |e| properties::style(e, StyleChange::Background(color)))
                         }),
-                ),
+                )),
         )
         .child(
             row()
@@ -390,16 +407,16 @@ fn value_row(app: App, cx: &mut Context<'_>, field: Field, kind: Row) -> Div {
     } else {
         row().h(px(30.))
     };
-    let mut preview = swatch(app, field, inspector);
-    if inspector {
-        preview = picker::trigger(app, Menu::Picker(field), preview);
-    }
-    let entry = entry
-        .flex_1()
-        .min_w(px(0.))
-        .px(px(7.))
-        .gap(px(9.))
-        .child(preview);
+    let preview = swatch(app, field, inspector);
+    let entry = entry.flex_1().min_w(px(0.)).px(px(7.)).gap(px(9.));
+    let entry = if inspector {
+        entry.child(hint(
+            t("edit-color"),
+            picker::trigger(app, Menu::Picker(field), preview),
+        ))
+    } else {
+        entry.child(preview)
+    };
     let (value, opacity) = if !inspector {
         (
             entry.child(field::string(app, field)),
@@ -449,6 +466,7 @@ fn value_row(app: App, cx: &mut Context<'_>, field: Field, kind: Row) -> Div {
         .flex_1()
         .h(px(if inspector { 32. } else { 30. }))
         .flex_shrink(0.)
+        .gap(px(4.))
         .child(value)
         .child(
             row()

@@ -1,5 +1,8 @@
 use super::*;
 use gpui::TestAppContext;
+use rovar_agent::editor::testing as model;
+use serde_json::json;
+use std::collections::BTreeMap;
 use std::collections::BTreeSet;
 mod appearance;
 mod colors;
@@ -10,10 +13,25 @@ mod structure;
 mod typography_layout;
 mod variants;
 
+impl Workspace {
+    fn agent_pages(&self, cx: &gpui::App) -> Vec<Page> {
+        self.pages.with_live_page(self.snapshot_page(cx))
+    }
+    fn agent_page(&self, id: &str, cx: &gpui::App) -> Page {
+        self.agent_pages(cx)
+            .into_iter()
+            .find(|page| page.id == id)
+            .unwrap()
+    }
+    fn agent_view(&self) -> Value {
+        editor::view(&self.model)
+    }
+}
+
 fn request(this: &Workspace, method: &str, params: Value) -> Request {
     Request {
         request_id: uuid::Uuid::new_v4().to_string(),
-        session_id: Some(this.agent.session.clone()),
+        session_id: Some(this.agent.id().into()),
         document_id: Some("adad2458-d362-4053-9bb9-074715156c47".into()),
         method: method.into(),
         params,

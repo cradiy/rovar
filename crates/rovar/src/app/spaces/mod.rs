@@ -1,6 +1,7 @@
 mod view;
 use super::*;
 use crate::remote::Connection;
+use rovar_client::account::SpaceAction as Action;
 
 #[derive(Clone, Copy, PartialEq)]
 enum View {
@@ -19,14 +20,6 @@ pub(super) struct Panel {
     busy: bool,
     error: Option<String>,
     _subscriptions: Vec<Subscription>,
-}
-
-enum Action {
-    Load,
-    Create(String),
-    Join(String),
-    Invite,
-    Remove(String),
 }
 
 impl Studio {
@@ -82,120 +75,39 @@ impl Studio {
         panel.busy = true;
         panel.error = None;
         let connection = panel.connection.clone();
-        let client = connection.client();
         cx.spawn_in(window, async move |this, cx| {
-            let result = async {
-                let mut selected = connection.space.id.clone();
-                let mut invitation = None;
-                match action {
-                    Action::Load => {}
-                    Action::Create(name) => {
-                        let space: rovar_api::Space = client
-                            .json("POST", "teams", Some(serde_json::json!({ "name": name })))
-                            .await?;
-                        selected = space.id;
-                    }
-                    Action::Join(code) => {
-                        let space: rovar_api::Space = client
-                            .json(
-                                "POST",
-                                "teams/join",
-                                Some(serde_json::json!({ "code": code })),
-                            )
-                            .await?;
-                        selected = space.id;
-                    }
-                    Action::Invite => {
-                        let value: rovar_api::Invitation = client
-                            .json("POST", &format!("teams/{selected}/invites"), None)
-                            .await?;
-                        invitation = Some(value.code);
-                    }
-                    Action::Remove(user) => {
-                        client
-                            .json::<serde_json::Value>(
-                                "DELETE",
-                                &format!("teams/{selected}/members/{user}"),
-                                None,
-                            )
-                            .await?;
-                    }
-                }
-                let identity: rovar_api::Identity = client.json("GET", "session", None).await?;
-                let space = identity
-                    .spaces
-                    .iter()
-                    .find(|s| s.id == selected)
-                    .or_else(|| identity.spaces.iter().find(|s| s.kind == "personal"))
-                    .ok_or_else(|| anyhow::anyhow!("Account has no workspace"))?;
-                selected = space.id.clone();
-                let members = if space.kind == "team" {
-                    client
-                        .json::<Vec<rovar_api::Member>>(
-                            "GET",
-                            &format!("teams/{selected}/members"),
-                            None,
-                        )
-                        .await?
-                } else {
-                    Vec::new()
-                };
-                Ok::<_, anyhow::Error>((identity, selected, members, invitation))
-            }
-            .await;
+            let result = connection.membership(action).await;
             let _ = this.update_in(cx, |this, window, cx| {
+                let result = this
+                    .remote
+                    .update(cx, |r, cx| r.update_spaces(&connection, result, cx));
+                let Some(panel) = this
+                    .spaces
+                    .as_mut()
+                    .filter(|p| p.connection.id == connection.id)
+                else {
+                    return;
+                };
+                panel.busy = false;
                 match result {
-                    Ok((identity, selected, members, invitation)) => {
-                        let connected = this.remote.update(cx, |remote, cx| {
-                            remote.connect(client.url.clone(), identity, client.token.clone(), cx)
-                        });
-                        match connected {
-                            Ok(_) => {
-                                let updated = this
-                                    .remote
-                                    .read(cx)
-                                    .connections()
-                                    .iter()
-                                    .find(|c| {
-                                        c.url == client.url
-                                            && c.identity.user_id == connection.identity.user_id
-                                            && c.space.id == selected
-                                    })
-                                    .cloned();
-                                if let Some(updated) = updated {
-                                    if this.source.as_ref() != Some(&updated.id) {
-                                        this.select_source(Some(updated.id.clone()), window, cx);
-                                    }
-                                    if let Some(panel) = &mut this.spaces {
-                                        if panel.connection.id != updated.id {
-                                            panel.invitation = None;
-                                            panel.view = View::Overview;
-                                        }
-                                        panel.connection = updated;
-                                        panel.members = members;
-                                        panel.busy = false;
-                                        if invitation.is_some() {
-                                            panel.invitation = invitation;
-                                        }
-                                        panel.code.update(cx, |input, cx| input.set_value("", cx));
-                                        panel.name.update(cx, |input, cx| input.set_value("", cx));
-                                    }
-                                }
-                            }
-                            Err(error) => {
-                                if let Some(panel) = &mut this.spaces {
-                                    panel.busy = false;
-                                    panel.error = Some(error.to_string());
-                                }
-                            }
+                    Ok(updated) => {
+                        let id = updated.connection.id.clone();
+                        if panel.connection.id != id {
+                            panel.invitation = None;
+                            panel.view = View::Overview;
+                        }
+                        panel.connection = updated.connection;
+                        panel.members = updated.members;
+                        if updated.invitation.is_some() {
+                            panel.invitation = updated.invitation;
+                        }
+                        panel.code.update(cx, |input, cx| input.set_value("", cx));
+                        panel.name.update(cx, |input, cx| input.set_value("", cx));
+                        if this.source.as_ref() != Some(&id) {
+                            this.select_source(Some(id), window, cx);
                         }
                     }
-                    Err(error) => {
-                        if let Some(panel) = &mut this.spaces {
-                            panel.busy = false;
-                            panel.error = Some(error.to_string());
-                        }
-                    }
+                    Err(error) => panel.error = Some(error.to_string()),
                 }
                 cx.notify();
             });

@@ -17,6 +17,7 @@ use uuid::Uuid;
 
 #[derive(Clone, Copy, Default, PartialEq)]
 pub struct Status {
+    pub loading: bool,
     pub playing: bool,
     pub position: Duration,
     pub duration: Option<Duration>,
@@ -85,9 +86,9 @@ impl Playback {
                     if let Ok(Err(error)) = result
                         && !job.rx.is_closed()
                     {
-                        log::warn!("Could not play {}: {error:#}", job.asset.name());
-                        let _ = cx.set(output.error, format!("{error:#}"));
+                        let _ = cx.set(output.error, crate::ui::error("media-play-error", error));
                     }
+                    job.rx.close();
                     let _ = cx.update_in_place(output.frames, |frames| frames.remove(&key));
                     let _ = cx.update_in_place(output.status, |states| states.remove(&key));
                 })
@@ -202,7 +203,7 @@ impl Playback {
     }
 
     pub fn status(&self, id: usize) -> Option<(Uuid, Signal<HashMap<Uuid, Status>>)> {
-        let track = self.tracks.get(&id)?;
+        let track = self.tracks.get(&id).filter(|t| !t.tx.is_closed())?;
         Some((track.key, self.output.status))
     }
 
@@ -218,7 +219,7 @@ impl Open {
     async fn run(&self, cx: &AsyncContext, window: &WindowHandle, out: Output) -> Result<()> {
         if self.asset.is_pending() {
             let asset = self.asset.clone();
-            solor_io::run_blocking(move || asset.ensure_decoded()).await??;
+            crate::storage::work(move || asset.ensure_decoded()).await??;
         }
         if self.rx.is_closed() {
             return Ok(());
@@ -251,6 +252,7 @@ impl Open {
             let ready = !matches!(snapshot.state, PlaybackState::Idle | PlaybackState::Loading);
             let playing = snapshot.state == PlaybackState::Playing;
             let status = Status {
+                loading: !ready,
                 playing,
                 muted: snapshot.muted,
                 position: device.position(&snapshot).await,

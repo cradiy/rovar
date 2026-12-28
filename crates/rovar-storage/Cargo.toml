@@ -6,15 +6,22 @@ edition = "2024"
 license = "MIT"
 
 [features]
+browser = ["dep:js-sys", "dep:log", "dep:rovar-i18n", "dep:wasm-bindgen", "dep:wasm-bindgen-futures"]
 logging = ["dep:anyhow", "dep:flexi_logger", "dep:log", "dep:pollster", "dep:solor-io"]
 
 [dependencies]
+log = { version = "0.4", optional = true }
 web-time = "1"
+
+[target.'cfg(target_family = "wasm")'.dependencies]
+js-sys = { version = "0.3", optional = true }
+rovar-i18n = { path = "../rovar-i18n", optional = true }
+wasm-bindgen = { version = "0.2", optional = true }
+wasm-bindgen-futures = { version = "0.4", optional = true }
 
 [target.'cfg(not(target_family = "wasm"))'.dependencies]
 anyhow = { version = "1", optional = true }
 flexi_logger = { version = "0.31", optional = true, default-features = false, features = ["async", "colors"] }
-log = { version = "0.4", optional = true }
 pollster = { version = "0.4", optional = true }
 solor-io = { workspace = true, optional = true }
 tempfile = "3"

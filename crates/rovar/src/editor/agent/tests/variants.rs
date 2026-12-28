@@ -178,7 +178,7 @@ fn background_variant_switches_preserve_view_and_locked_masters_block_metadata_e
             let defs = &result["created_components"];
             let mut other = crate::document::Page::empty("Other".into());
             let base = defs["$default"].as_str().unwrap().to_owned();
-            let root = super::super::structure::instantiate(
+            let root = model::instantiate(
                 &mut other,
                 &w.pages.components[&base],
                 base,

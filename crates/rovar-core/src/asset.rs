@@ -40,6 +40,23 @@ pub trait Decode<S>: Sized {
     fn decode(path: &Path, source: &S, stored_size: Option<[u32; 2]>) -> Result<(u32, u32, Self)>;
 }
 
+/// Path geometry is only needed until the importer chooses between artwork and an asset.
+pub struct Import<A> {
+    pub asset: A,
+    pub size: [f32; 2],
+    pub nodes: Arc<[rovar_svg::Node]>,
+}
+
+impl<S, C> Import<Arc<FileAsset<S, C>>> {
+    pub fn material(asset: Arc<FileAsset<S, C>>) -> Self {
+        Self {
+            size: [asset.width as f32, asset.height as f32],
+            asset,
+            nodes: Arc::default(),
+        }
+    }
+}
+
 pub struct AssetSource<S> {
     pub hash: String,
     pub name: String,

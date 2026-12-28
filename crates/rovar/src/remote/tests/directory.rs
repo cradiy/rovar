@@ -155,13 +155,13 @@ fn deferred_changes_survive_restart_and_missing_caches_are_repaired(cx: &mut Tes
     remote.update(cx, |r, cx| {
         assert!(r.error.is_none(), "{:?}", r.error);
         assert_eq!(std::fs::read(&path).unwrap(), b"local edit");
-        assert_eq!(r.catalog.directories[&connection].cursor, 8);
+        assert_eq!(r.catalog().directories[&connection].cursor, 8);
         assert_eq!(
-            r.catalog.directories[&connection].pending[&object.id].revision,
+            r.catalog().directories[&connection].pending[&object.id].revision,
             2
         );
         // Reload the persisted catalog, as a new process would, then reconnect.
-        r.catalog =
+        *r.catalog_mut() =
             serde_json::from_slice(&std::fs::read(root.path().join("servers.json")).unwrap())
                 .unwrap();
         r.connect(url, identity(), "token".into(), cx).unwrap();
@@ -172,7 +172,7 @@ fn deferred_changes_survive_restart_and_missing_caches_are_repaired(cx: &mut Tes
     remote.update(cx, |r, cx| {
         assert!(r.error.is_none(), "{:?}", r.error);
         assert_eq!(std::fs::read(&path).unwrap(), b"remote edit");
-        assert!(r.catalog.directories[&connection].pending.is_empty());
+        assert!(r.catalog().directories[&connection].pending.is_empty());
         assert!(!r.link(&path).unwrap().dirty);
         std::fs::remove_file(&path).unwrap();
         r.refresh(connection.clone(), BTreeSet::new(), cx);
@@ -188,7 +188,7 @@ fn deferred_changes_survive_restart_and_missing_caches_are_repaired(cx: &mut Tes
         assert!(r.error.is_none(), "{:?}", r.error);
         assert!(!path.exists());
         assert!(r.link(&path).unwrap().object.deleted);
-        assert_eq!(r.catalog.directories[&connection].cursor, 9);
+        assert_eq!(r.catalog().directories[&connection].cursor, 9);
     });
     thread.join().unwrap();
     let changes: Vec<_> = requests
@@ -244,7 +244,7 @@ fn failed_download_retains_pending_version_and_manual_retry_bypasses_backoff(
     wait_sync(&remote, cx);
     remote.update(cx, |r, cx| {
         assert!(r.error.is_some());
-        let directory = &r.catalog.directories[&connection];
+        let directory = &r.catalog().directories[&connection];
         assert_eq!(directory.cursor, 2);
         assert_eq!(directory.pending[&object.id].revision, 2);
         assert!(!directory.ready(&object.id));
@@ -257,7 +257,7 @@ fn failed_download_retains_pending_version_and_manual_retry_bypasses_backoff(
     wait_sync(&remote, cx);
     remote.update(cx, |r, _| {
         assert!(r.error.is_none(), "{:?}", r.error);
-        assert_eq!(r.catalog.directories[&connection].cursor, 2);
+        assert_eq!(r.catalog().directories[&connection].cursor, 2);
         assert_eq!(std::fs::read(&path).unwrap(), b"remote edit");
         assert!(!r.download_failed(r.link(&path).unwrap()));
         assert!(!r.download_pending(r.link(&path).unwrap()));
@@ -308,12 +308,12 @@ fn local_install_failure_does_not_block_an_unrelated_document(cx: &mut TestAppCo
     wait_sync(&remote, cx);
     thread.join().unwrap();
     remote.read_with(cx, |r, _| {
-        let directory = &r.catalog.directories[&connection];
+        let directory = &r.catalog().directories[&connection];
         assert_eq!(directory.cursor, 3);
         assert!(directory.pending.contains_key(&failed.id));
         assert!(!directory.ready(&failed.id));
         let (path, link) = r
-            .catalog
+            .catalog()
             .links
             .iter()
             .find(|(_, link)| link.object.id == healthy.id)
@@ -363,14 +363,14 @@ fn failed_object_does_not_discard_successes_and_backoff_survives_restart(cx: &mu
     });
     wait_sync(&remote, cx);
     remote.update(cx, |r, cx| {
-        let directory = &r.catalog.directories[&connection];
+        let directory = &r.catalog().directories[&connection];
         assert_eq!(directory.cursor, 3);
         assert_eq!(directory.pending.len(), 1);
         assert_eq!(directory.attempts(&broken.id), 1);
         assert!(!directory.ready(&broken.id));
         for (object, bytes) in [(&first, b"first".as_slice()), (&last, b"last".as_slice())] {
             let (path, link) = r
-                .catalog
+                .catalog()
                 .links
                 .iter()
                 .find(|(_, link)| link.object.id == object.id)
@@ -378,17 +378,17 @@ fn failed_object_does_not_discard_successes_and_backoff_survives_restart(cx: &mu
             assert!(!link.dirty && !link.conflict);
             assert_eq!(std::fs::read(path).unwrap(), bytes);
         }
-        r.catalog =
+        *r.catalog_mut() =
             serde_json::from_slice(&std::fs::read(root.path().join("servers.json")).unwrap())
                 .unwrap();
         r.connect(url, identity(), "token".into(), cx).unwrap();
-        assert!(!r.catalog.directories[&connection].ready(&broken.id));
+        assert!(!r.catalog().directories[&connection].ready(&broken.id));
         r.refresh(connection.clone(), BTreeSet::new(), cx);
     });
     wait_sync(&remote, cx);
     remote.update(cx, |r, cx| {
         assert_eq!(
-            r.catalog.directories[&connection].attempts(&broken.id),
+            r.catalog().directories[&connection].attempts(&broken.id),
             1,
             "Backoff must avoid fetching the same failed version again"
         );
@@ -397,13 +397,13 @@ fn failed_object_does_not_discard_successes_and_backoff_survives_restart(cx: &mu
     wait_sync(&remote, cx);
     thread.join().unwrap();
     remote.read_with(cx, |r, _| {
-        let directory = &r.catalog.directories[&connection];
+        let directory = &r.catalog().directories[&connection];
         assert_eq!(directory.cursor, 4);
         assert!(directory.pending.is_empty());
         assert!(directory.error().is_none());
         assert!(r.error.is_none(), "{:?}", r.error);
         let (path, _) = r
-            .catalog
+            .catalog()
             .links
             .iter()
             .find(|(_, link)| link.object.id == broken.id)
@@ -449,7 +449,7 @@ fn attempt_budget_and_retry_order_allow_later_objects_to_progress(cx: &mut TestA
     });
     wait_sync(&remote, cx);
     remote.update(cx, |r, cx| {
-        assert_eq!(r.catalog.directories[&connection].pending.len(), 17);
+        assert_eq!(r.catalog().directories[&connection].pending.len(), 17);
         // Even when all old failures become eligible, fresh work goes first.
         r.retry(cx);
         r.refresh(connection.clone(), BTreeSet::new(), cx);
@@ -458,13 +458,13 @@ fn attempt_budget_and_retry_order_allow_later_objects_to_progress(cx: &mut TestA
     thread.join().unwrap();
     remote.read_with(cx, |r, _| {
         assert!(
-            r.catalog
+            r.catalog()
                 .links
                 .values()
                 .any(|link| link.object.id == objects[16].id)
         );
         assert!(
-            r.catalog.directories[&connection]
+            r.catalog().directories[&connection]
                 .pending
                 .contains_key(&objects[0].id)
         );
@@ -496,11 +496,11 @@ fn authentication_failure_aborts_batch_without_becoming_an_object_retry(cx: &mut
     remote.read_with(cx, |r, _| {
         assert!(!r.connection(&connection).unwrap().authenticated);
         assert!(
-            r.catalog
+            r.catalog()
                 .directories
                 .get(&connection)
                 .is_none_or(|directory| directory.cursor == 0)
         );
-        assert!(r.catalog.links.is_empty());
+        assert!(r.links().is_empty());
     });
 }

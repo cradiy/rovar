@@ -115,7 +115,12 @@ impl Panel {
 
 pub fn panel(app: App, cx: &mut Context<'_>) -> Div {
     let c = app.colors;
-    let directory = cx.read(app.state).expect("workspace").library.config["agent_skill_directory"]
+    let directory = cx
+        .read(app.state)
+        .expect("workspace")
+        .library
+        .config
+        .borrow()["agent_skill_directory"]
         .as_str()
         .map(PathBuf::from)
         .or_else(|| std::env::home_dir().map(|p| p.join(".agents/skills")));

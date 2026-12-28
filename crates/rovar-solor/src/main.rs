@@ -1,6 +1,3 @@
-use solor::{Ui, px};
-use solor_platform::{Renderer, WindowOptions, run_window_with};
-
 mod app;
 mod assets;
 mod canvas;
@@ -16,20 +13,49 @@ mod servers;
 mod settings;
 mod storage;
 mod ui;
+#[cfg(target_family = "wasm")]
+mod web;
 
 #[solor_platform::main]
+#[cfg(not(target_family = "wasm"))]
 fn main() -> anyhow::Result<()> {
-    #[cfg(not(target_family = "wasm"))]
+    #[cfg(any(unix, windows))]
+    if std::env::args_os()
+        .nth(1)
+        .is_some_and(|arg| arg.as_encoded_bytes().starts_with(b"-"))
+        && rovar_agent::run_cli()?
+    {
+        return Ok(());
+    }
+    #[cfg(all(target_os = "linux", target_env = "gnu"))]
+    configure_allocator();
     let _logging = rovar_storage::logging::init();
-    let library = pollster::block_on(storage::Library::open())?;
-    let mode = chrome::Mode::from_config(&library.config);
-    let options = WindowOptions::new("Rovar")
-        .app_id("rovar")
-        .size(px(1280.), px(800.))
-        .min_size(px(840.), px(520.))
-        .decorations(mode == chrome::Mode::System)
-        .renderer(Renderer::Gpu);
-    run_window_with(options, Ui::new().with_assets(ui::Icons), |window| {
-        app::workspace(chrome::Frame { window, mode }, library)
-    })
+    let startup = pollster::block_on(storage::Library::open())?;
+    app::run(startup, solor::Ui::new())
+}
+
+#[cfg(all(target_os = "linux", target_env = "gnu"))]
+fn configure_allocator() {
+    if std::env::var_os("MALLOC_MMAP_THRESHOLD_").is_some()
+        || std::env::var("GLIBC_TUNABLES").is_ok_and(|v| {
+            v.split(':')
+                .any(|k| k.starts_with("glibc.malloc.mmap_threshold="))
+        })
+    {
+        return;
+    }
+    // Keep large image decode buffers out of long-lived worker arenas.
+    // SAFETY: the glibc allocator is configured before starting any workers.
+    unsafe { libc::mallopt(libc::M_MMAP_THRESHOLD, 4 * 1024 * 1024) };
+}
+
+#[cfg(target_family = "wasm")]
+#[solor_platform::main]
+fn main() {
+    console_error_panic_hook::set_once();
+    wasm_bindgen_futures::spawn_local(async {
+        if let Err(error) = web::start().await {
+            rovar_storage::browser::report_error(&format!("{error:#}"));
+        }
+    });
 }

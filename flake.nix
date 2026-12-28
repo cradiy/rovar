@@ -23,7 +23,7 @@
             in
             craneLib.filterCargoSources path type
             || lib.hasInfix "/assets" sourcePath
-            || lib.hasInfix "/crates/rovar/locales" sourcePath
+            || lib.hasInfix "/crates/rovar-i18n/locales" sourcePath
             || lib.hasInfix "/skills" sourcePath
             || lib.hasSuffix ".wgsl" sourcePath;
         };

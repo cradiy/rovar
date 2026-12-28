@@ -29,6 +29,7 @@ pub enum Edit {
     Cut,
     Copy,
     Paste,
+    SelectAll,
     PasteInPlace,
     Duplicate,
     Rename,
@@ -53,6 +54,12 @@ impl Edit {
             return false;
         };
         match self {
+            Self::SelectAll => {
+                !e.boards.is_empty()
+                    || !e.texts.is_empty()
+                    || !e.shapes.is_empty()
+                    || !e.hierarchy.groups.is_empty()
+            }
             Self::Undo | Self::Redo => {
                 let redo = matches!(self, Self::Redo);
                 studio.gesture.drag.is_none()
@@ -67,8 +74,8 @@ impl Edit {
                         |p| p.can_replay(redo),
                     )
             }
-            Self::Paste | Self::PasteInPlace => studio.clipboard.is_some(),
-            Self::Rename => e.selection_ids().len() == 1,
+            Self::Paste | Self::PasteInPlace => studio.window.clipboard().is_some(),
+            Self::Rename => e.single_selection().is_some(),
             Self::Boolean(_) => e.can_boolean(),
             Self::Mask => e.selected_mask().is_some() || e.can_mask(),
             Self::Front | Self::Raise | Self::Lower | Self::Back => {
@@ -82,7 +89,7 @@ impl Edit {
                 .any(|id| e.hierarchy.groups.contains_key(id)),
             Self::Align(action) => e.layout_selection().supports(action),
             Self::FlipHorizontal | Self::FlipVertical => e.can_flip(),
-            _ => !e.selection_ids().is_empty(),
+            _ => !e.multi_selection.is_empty() || e.single_selection().is_some(),
         }
     }
 
@@ -92,6 +99,10 @@ impl Edit {
         }
         match self {
             Self::Undo | Self::Redo => app.history(cx, matches!(self, Self::Redo)),
+            Self::SelectAll => app.edit(cx, |e| {
+                e.select_layers(e.layer_ids().into_iter().collect());
+                e.reveal_selected_layer();
+            }),
             Self::Copy | Self::Cut => clipboard::copy(app, cx, matches!(self, Self::Cut)),
             Self::Paste | Self::PasteInPlace => {
                 clipboard::paste(app, cx, matches!(self, Self::PasteInPlace))

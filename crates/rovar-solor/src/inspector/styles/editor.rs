@@ -250,13 +250,13 @@ impl StyleEditor {
         cx.focus(app.focus)
     }
 
-    fn number(
+    pub(in crate::inspector) fn gradient_input(
         self,
         app: App,
         cx: &mut Context<'_>,
         property: Property,
         prefix: &'static str,
-    ) -> Div {
+    ) -> solor_widgets::NumberInput {
         let value = cx
             .derived(move |r| {
                 let g = r.read(self.gradient)?;
@@ -278,30 +278,32 @@ impl StyleEditor {
             }
             Ok(())
         };
-        let label = match property {
-            GradientAngle => "angle",
-            GradientSeam => "gradient-seam-width",
-            _ => "stop-position",
-        };
+        field::numeric_input(app, property, prefix)
+            .accessible_label(field::number_label(property, prefix))
+            .value(value)
+            .on_change(set)
+            .on_cancel(set)
+            .on_commit(set)
+    }
+
+    fn number(
+        self,
+        app: App,
+        cx: &mut Context<'_>,
+        property: Property,
+        prefix: &'static str,
+    ) -> Div {
+        let label = field::number_label(property, prefix);
         div()
             .items_stretch()
             .flex_1()
             .min_w(px(0.))
             .gap(px(6.))
+            .child(text(label).text_size(px(11.)).text_color(app.colors.muted))
             .child(
-                text(t(label))
-                    .text_size(px(11.))
-                    .text_color(app.colors.muted),
-            )
-            .child(
-                ui::input_frame(app, cx).bg(app.colors.workspace).child(
-                    field::numeric_input(app, property, prefix)
-                        .accessible_label(t(label))
-                        .value(value)
-                        .on_change(set)
-                        .on_cancel(set)
-                        .on_commit(set),
-                ),
+                ui::input_frame(app, cx)
+                    .bg(app.colors.workspace)
+                    .child(self.gradient_input(app, cx, property, prefix)),
             )
     }
 
@@ -336,8 +338,13 @@ impl StyleEditor {
             .child(
                 row()
                     .gap(px(4.))
-                    .child(gradient::track(app, Target::Style).flex_1().min_w(px(0.)))
                     .child(
+                        gradient::track(app, cx, Target::Style)
+                            .flex_1()
+                            .min_w(px(0.)),
+                    )
+                    .child(ui::hint(
+                        t("stop-add"),
                         button(cx, c, "plus", 12.)
                             .size(px(26.))
                             .on_click(move |cx| {
@@ -348,7 +355,7 @@ impl StyleEditor {
                                 }
                                 Ok(())
                             }),
-                    )
+                    ))
                     .child(
                         button(cx, c, "minus", 12.)
                             .size(px(26.))
@@ -373,11 +380,7 @@ impl StyleEditor {
                     .child(self.number(app, cx, GradientAngle, "∠"))
                     .child(self.number(app, cx, GradientPosition, "%")),
             )
-            .child(
-                row()
-                    .display(self.gradient.map(|g| show(g.kind == GradientKind::Angular)))
-                    .child(self.number(app, cx, GradientSeam, "%")),
-            )
+            .child(gradient::seam(app, cx, Target::Style))
     }
 
     fn body(self, app: App, cx: &mut Context<'_>) -> Div {
@@ -426,6 +429,7 @@ impl StyleEditor {
                     .child(
                         ui::input_frame(app, cx).bg(c.workspace).px(px(10.)).child(
                             ui::text_input(app, self.name)
+                                .accessible_label(t("name"))
                                 .auto_focus(true)
                                 .placeholder(t("color-style-name"))
                                 .on_submit(move |_, cx| self.submit(app, cx, false)),
@@ -491,6 +495,7 @@ impl StyleEditor {
                             .min_w(px(0.))
                             .child(
                                 ui::text_input(app, self.hex)
+                                    .accessible_label(t("color-hex"))
                                     .placeholder(t("color-style-hex"))
                                     .on_change(move |_, cx| {
                                         if let Some(value) = parse(cx.read(self.hex)?.text()) {

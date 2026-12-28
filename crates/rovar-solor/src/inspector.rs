@@ -1,3 +1,4 @@
+mod batch;
 mod composition;
 mod effects;
 pub(crate) mod export;
@@ -12,6 +13,7 @@ mod prototype;
 mod styles;
 pub(crate) mod typography;
 mod variants;
+pub use batch::Batch;
 pub use composition::{Composition, boolean_button};
 pub use field::Scrub;
 pub(crate) use field::{canvas_input, decimal, number_input};
@@ -30,7 +32,7 @@ use field::number;
 pub(crate) use properties::{Field, Source};
 use properties::{layer, selected};
 use rovar_core::{arrangement::LayoutAction, blend::Mode, property::Property::*, shape::ShapeKind};
-use rovar_i18n::{count, t};
+use rovar_i18n::t;
 use solor::{Context, Div, SharedString, Styled, component, div, px, text};
 use solor_widgets::SelectOption;
 
@@ -63,22 +65,18 @@ fn title(app: App, cx: &mut Context<'_>) -> Div {
                 return ("layers", String::new(), false);
             };
             let Some(id) = selected(e) else {
-                return (
-                    "layers",
-                    count("selection-count", e.multi_selection.len()),
-                    false,
-                );
+                return ("layers", t("multi-selection").to_owned(), false);
             };
             let kind = if let Some(shape) = e.selected_shape() {
                 canvas::shape_label(shape.kind)
             } else if e.selected_text.is_some() {
                 t("text")
-            } else if e.selected_boolean().is_some() {
-                t("boolean-operations")
+            } else if let Some(op) = e.hierarchy.groups.get(&id).and_then(|g| g.boolean) {
+                t(op.key())
             } else if e.selected_mask().is_some() {
                 t("mask-group")
             } else if e.hierarchy.groups.contains_key(&id) {
-                t("group")
+                t("group-selection")
             } else {
                 t("artboard")
             };
@@ -172,13 +170,14 @@ fn layout(app: App, cx: &mut Context<'_>) -> Div {
             LayoutAction::ALL.map(|a| items.as_ref().is_some_and(|it| it.supports(a)))
         })
         .expect("alignments");
-    for (i, (_, name)) in ALIGNMENTS.into_iter().enumerate() {
-        align = align.child(
+    for (i, (hint, name)) in ALIGNMENTS.into_iter().enumerate() {
+        align = align.child(ui::hint(
+            t(hint),
             button(cx, c, name, 14.)
                 .size(px(28.))
                 .opacity(enabled.map(move |v| if v[i] { 1. } else { 0.28 }))
                 .on_click(move |cx| app.edit(cx, |e| arrange(e, LayoutAction::ALL[i]))),
-        );
+        ));
     }
     let link = app
         .state
@@ -245,7 +244,14 @@ fn layout(app: App, cx: &mut Context<'_>) -> Div {
                         .gap(px(8.))
                         .child(layout::dimension(app, cx, 0))
                         .child(layout::dimension(app, cx, 1))
-                        .child(
+                        .child(ui::hint(
+                            link.map(|icon| {
+                                SharedString::from(t(if *icon == "link" {
+                                    "unlock-aspect"
+                                } else {
+                                    "lock-aspect"
+                                }))
+                            }),
                             center()
                                 .size(px(24.))
                                 .cursor_pointer()
@@ -257,7 +263,7 @@ fn layout(app: App, cx: &mut Context<'_>) -> Div {
                                         }
                                     })
                                 }),
-                        ),
+                        )),
                 )
                 .child(layout::position(app, cx))
                 .child(
@@ -309,7 +315,12 @@ fn corners(app: App, cx: &mut Context<'_>) -> Div {
                         .rounded(px(6.))
                         .flex_shrink(0.);
                     for (value, glyph) in [(false, "link"), (true, "scan")] {
-                        options = options.child(
+                        options = options.child(ui::hint(
+                            t(if value {
+                                "corners-independent"
+                            } else {
+                                "corners-unified"
+                            }),
                             field::choice(app, cx, glyph, split == value)
                                 .size(px(26.))
                                 .rounded(px(4.))
@@ -318,7 +329,7 @@ fn corners(app: App, cx: &mut Context<'_>) -> Div {
                                         e.edit_shape(|s| s.set_independent_corners(value));
                                     })
                                 }),
-                        );
+                        ));
                     }
                     let radius = if split {
                         row().pl(px(10.)).flex_1().child(
@@ -366,7 +377,7 @@ fn corners(app: App, cx: &mut Context<'_>) -> Div {
                                         .flex_1()
                                         .pr(px(3.))
                                         .child(radius)
-                                        .child(max),
+                                        .child(ui::hint(t("corners-full-hint"), max)),
                                 )
                                 .child(options),
                         )
@@ -391,37 +402,44 @@ fn corners(app: App, cx: &mut Context<'_>) -> Div {
 
 fn appearance(app: App, cx: &mut Context<'_>) -> Div {
     let current = app.state.map(|s| {
-        s.editor().and_then(|e| {
-            Some(SharedString::from(
-                e.layer_info(selected(e)?)?.0.blend.css(),
-            ))
-        })
+        s.editor()?
+            .selection_blend()
+            .map(|mode| SharedString::from(mode.css()))
     });
     let blend = field::select(
         app,
         current,
         Mode::ALL.map(|m| SelectOption::new(m.css(), t(m.key()))),
     )
+    .placeholder(t("mixed"))
     .on_change(move |key, cx| {
         app.edit(cx, |e| {
-            if let Some(id) = selected(e)
-                && let Some(mode) = Mode::ALL.into_iter().find(|m| m.css() == key.as_str())
-            {
-                layer(e, id, |l| l.blend = mode);
+            if let Some(mode) = Mode::ALL.into_iter().find(|m| m.css() == key.as_str()) {
+                e.set_selection_blend(mode);
             }
         })
     });
+    let batch = app
+        .batch
+        .derived(cx, Option::is_some)
+        .expect("selection opacity");
     section(app)
-        .display(
-            app.state
-                .map(|s| show(s.editor().and_then(selected).is_some())),
-        )
         .child(heading("appearance"))
         .child(
             row()
                 .gap(px(8.))
                 .child(div().w(px(158.)).child(blend))
-                .child(number(app, LayerOpacity, "%")),
+                .child_match(batch, move |&multiple| {
+                    Some(number(
+                        app,
+                        if multiple {
+                            Field::batch(LayerOpacity)
+                        } else {
+                            LayerOpacity.into()
+                        },
+                        "%",
+                    ))
+                }),
         )
         .child(corners(app, cx))
         .child(
@@ -483,7 +501,12 @@ fn nodes(app: App, cx: &mut Context<'_>) -> Div {
         let button = control
             .opacity(enabled.map(|on| if on { 1. } else { 0.35 }))
             .on_click(move |cx| vector::perform(app, cx, action));
-        actions = actions.child(solor_widgets::Tooltip::new(
+        let key = match action {
+            NodeAction::Corner => "corner-node-hint",
+            NodeAction::Delete => "delete-node-hint",
+            _ => key,
+        };
+        actions = actions.child(ui::hint(
             app.nodes.map(move |&v| vector::label(action, key, v)),
             button,
         ));
@@ -513,6 +536,10 @@ fn design(app: App, cx: &mut Context<'_>) -> Div {
         .child_when(selection, move || {
             component(move |cx| {
                 let scroll = solor::ScrollHandle::new();
+                let batch = app
+                    .batch
+                    .derived(cx, Option::is_some)
+                    .expect("batch controls");
                 let properties =
                     div()
                         .items_stretch()
@@ -540,8 +567,12 @@ fn design(app: App, cx: &mut Context<'_>) -> Div {
                                         .child(field::string(app, Name)),
                                 ),
                         )
+                        .child(batch::actions(app, cx))
                         .child(composition::controls(app, cx))
                         .child(layout(app, cx))
+                        .child_match(batch, move |&enabled| {
+                            enabled.then(|| batch::dimensions(app))
+                        })
                         .child(variants::controls(app, cx))
                         .child(nodes(app, cx))
                         .child(appearance(app, cx))
@@ -555,6 +586,7 @@ fn design(app: App, cx: &mut Context<'_>) -> Div {
                             }),
                         ))
                         .child(paints::section(app, cx, false))
+                        .child_match(batch, move |&enabled| enabled.then(|| batch::color(app)))
                         .child(paints::highlight(app, cx))
                         .child(paints::section(app, cx, true))
                         .child(layout::controls(app, cx))
@@ -642,11 +674,12 @@ pub fn sidebar(app: App, cx: &mut Context<'_>) -> Div {
                                 .child(mode_tab(cx, false))
                                 .child(mode_tab(cx, true)),
                         )
-                        .child(
+                        .child(ui::hint(
+                            t("collapse-properties"),
                             button(cx, c, "chevrons-right", 16.)
                                 .text_color(c.muted)
                                 .on_click(move |cx| cx.set(open, false)),
-                        ),
+                        )),
                 )
                 .child(
                     row()
@@ -700,15 +733,5 @@ pub fn sidebar(app: App, cx: &mut Context<'_>) -> Div {
                     }))
                 })
         })
-        .child(
-            button(cx, c, "chevrons-left", 16.)
-                .absolute()
-                .display(open.map(|v| ui::show(!*v)))
-                .top(px(14.))
-                .right(px(14.))
-                .size(px(38.))
-                .rounded(px(16.))
-                .bg(c.panel)
-                .on_click(move |cx| cx.set(open, true)),
-        )
+        .child(ui::expand_sidebar(cx, c, open, false))
 }

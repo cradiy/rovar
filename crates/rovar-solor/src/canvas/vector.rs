@@ -15,7 +15,7 @@ use rovar_core::{
 };
 use rovar_i18n::t;
 use solor::{Context, Div, SharedString, Styled, div, px, rgba, text};
-use solor_widgets::{MenuItem, Tooltip};
+use solor_widgets::MenuItem;
 
 pub(super) fn midpoint(nodes: &[Node], i: usize) -> Option<Point> {
     let a = nodes.get(i)?;
@@ -57,6 +57,9 @@ pub(super) fn hit(e: &Canvas, world: Point) -> Option<Hit> {
         return Some(Hit::Midpoint(i));
     }
     let (i, t) = nearest_segment(&nodes, shape.editable_closed(), p, 8. / e.view.zoom)?;
+    if !e.vector_bend && midpoint(&nodes, i).is_some_and(near) {
+        return Some(Hit::Midpoint(i));
+    }
     Some(Hit::Segment(i, t))
 }
 
@@ -250,7 +253,7 @@ impl Controls {
 pub const ACTIONS: [(NodeAction, &str, &str); 5] = [
     (NodeAction::Insert, "insert-node", "plus"),
     (NodeAction::Delete, "delete-node", "trash-2"),
-    (NodeAction::Corner, "corner-node-hint", "diamond"),
+    (NodeAction::Corner, "corner-node", "diamond"),
     (NodeAction::Smooth, "smooth-node", "circle"),
     (NodeAction::ToggleClosed, "close-path", "unlink"),
 ];
@@ -339,7 +342,7 @@ pub fn toolbar(app: App, cx: &mut Context<'_>) -> Div {
                     }
                 })
             });
-        bar = bar.child(Tooltip::new(t(hint), button));
+        bar = bar.child(crate::ui::hint(t(hint), button));
     }
     div()
         .absolute()

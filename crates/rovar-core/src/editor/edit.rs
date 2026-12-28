@@ -224,6 +224,12 @@ impl<A: Clone + PartialEq, T> Editor<A, T> {
         for change in changes {
             match change {
                 Change::Hierarchy { value, .. } => self.hierarchy = value.clone(),
+                Change::Selection(_) => {}
+                Change::Layer { id, value } => {
+                    if let Some(layer) = self.layer_state_mut(*id) {
+                        *layer = *value;
+                    }
+                }
                 Change::Board {
                     id,
                     value: Some(before),
@@ -262,6 +268,9 @@ impl<A: Clone + PartialEq, T> Editor<A, T> {
     ) -> bool {
         changes.iter().any(|change| match change {
             Change::Hierarchy { value, .. } => self.hierarchy != *value,
+            Change::Layer { id, value } => self
+                .layer_info(*id)
+                .is_some_and(|(layer, _)| layer != *value),
             Change::Board {
                 id,
                 value: Some(before),

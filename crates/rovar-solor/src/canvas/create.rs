@@ -2,11 +2,11 @@ use super::{
     interaction::{commit_shape, shape, split},
     tool_icon,
 };
-use crate::{app::App, media};
+use crate::app::App;
 use anyhow::Result;
 use rovar_core::{
     drawing::Draft,
-    geometry::{Point, Rect, point},
+    geometry::{Rect, point},
     shape::ShapeKind,
     tools::{DrawTool, Tool},
 };
@@ -52,7 +52,7 @@ fn insert(app: App, cx: &mut Context<'_>, tool: Tool) -> Result<()> {
     cx.focus(app.focus)?;
     let origin = cx.read(app.state)?.gesture.context_origin;
     if let Some(kind) = media_kind(tool) {
-        return import(app, cx, kind, Some(origin));
+        return app.imports.start(app, cx, kind, Some(origin));
     }
     cx.update_in_place(app.state, |studio| {
         let Some((editor, gesture)) = split(studio) else {
@@ -87,67 +87,4 @@ fn insert(app: App, cx: &mut Context<'_>, tool: Tool) -> Result<()> {
         }
         studio.changed();
     })
-}
-
-pub(super) fn import(
-    app: App,
-    cx: &mut Context<'_>,
-    kind: ShapeKind,
-    origin: Option<Point>,
-) -> Result<()> {
-    let Some(target) = cx.read(app.state)?.editing_page() else {
-        return Ok(());
-    };
-    let (left, right) = super::insets(app, cx)?;
-    cx.spawn(move |cx| async move {
-        let label = if kind == ShapeKind::Svg {
-            t("svg-import")
-        } else {
-            super::shape_label(kind)
-        };
-        let imported = match media::choose(label, kind).await {
-            Ok(Some(asset)) => asset,
-            Ok(None) => return Ok(()),
-            Err(error) => return cx.set(app.error, format!("{error:#}")),
-        };
-        let rect = cx.update_in_place(app.state, |studio| {
-            if studio.editing_page().as_ref() != Some(&target) {
-                return None;
-            }
-            studio.cancel_gesture();
-            studio.gesture.pen = None;
-            let size = studio.gesture.size.get();
-            let e = studio.editor()?;
-            let (w, h) = (size.width.get(), size.height.get());
-            let [width, height] = rovar_core::asset::placement_size(
-                imported.size,
-                [w - left - right, h - 160.],
-                e.view.zoom,
-            );
-            let at = origin.unwrap_or_else(|| {
-                e.view.unproject(point((w + left - right) * 0.5, h * 0.5))
-                    - point(width, height) * 0.5
-            });
-            Some(Rect {
-                x: at.x,
-                y: at.y,
-                width,
-                height,
-            })
-        })?;
-        let Some(rect) = rect else { return Ok(()) };
-        let pending = super::svg::Pending {
-            target,
-            imported,
-            rect,
-        };
-        if pending.imported.nodes.is_empty() {
-            cx.update_in_place(app.state, |s| pending.insert(s, false))
-        } else {
-            cx.update_in_place(app.svg.pending, |v| *v = Some(pending))?;
-            cx.set(app.svg.open, true)
-        }
-    })
-    .detach();
-    Ok(())
 }

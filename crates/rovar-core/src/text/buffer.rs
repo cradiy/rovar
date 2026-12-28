@@ -175,27 +175,27 @@ impl TextBuffer {
         }
     }
 
-    pub fn color_change(&self, color: Rgba, stop: usize, alpha_only: bool) -> StyleChange {
-        if self.effective_style().fill_mode == FillMode::Linear {
-            let mut gradient = self.effective_style().gradient.clone();
-            let stop = if gradient.stop(stop).is_some() {
-                stop
-            } else {
-                gradient.stops()[0].id
-            };
-            let target = &mut gradient.stop_mut(stop).unwrap().color;
-            if alpha_only {
-                target.a = color.a;
-            } else {
-                target.r = color.r;
-                target.g = color.g;
-                target.b = color.b;
+    /// Apply a property to each run independently. Scrubs use the original
+    /// runs even if two adjacent styles merged during an earlier preview.
+    pub fn edit_runs(
+        &mut self,
+        original: Option<&StyledText>,
+        paragraph: bool,
+        edit: impl Fn(&TextStyle) -> Option<StyleChange>,
+    ) {
+        let mut next = original.unwrap_or(&self.styles).clone();
+        let mut range = self.style_range();
+        if paragraph && self.has_style_selection() {
+            range = paragraph_range(&self.content, range);
+        }
+        next.apply_with(range, !self.has_style_selection(), |style| {
+            if let Some(change) = edit(style) {
+                change.apply(style);
             }
-            StyleChange::Gradient(gradient)
-        } else if alpha_only {
-            StyleChange::Opacity(color.a)
-        } else {
-            StyleChange::Color(color)
+        });
+        if self.styles != next {
+            self.styles = next;
+            self.changed();
         }
     }
 

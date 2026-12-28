@@ -5,51 +5,96 @@ use crate::{
 use anyhow::Result;
 use rovar_core::{editor::LayerClipboard, text::TextBuffer};
 use solor::{Context, clipboard::ClipboardData};
-use std::path::PathBuf;
+use std::{cell::RefCell, path::PathBuf, rc::Rc};
 
 const LAYERS: &str = "application/x-rovar-objects";
 // Solor's text-only providers publish just the plain representation.
 const CUSTOM_FORMAT: bool = cfg!(any(target_os = "linux", target_os = "macos"));
-pub type Clipboard = LayerClipboard<Asset, PathBuf>;
 
-fn summary(clipboard: &Clipboard) -> String {
-    rovar_i18n::count("clipboard-summary", clipboard.root_count())
+pub struct Clipboard {
+    layers: RefCell<LayerClipboard<Asset, PathBuf>>,
+    expected: String,
+    #[cfg(target_os = "linux")]
+    source: std::sync::Weak<[u8]>,
+}
+
+impl Clipboard {
+    fn offer(layers: LayerClipboard<Asset, PathBuf>) -> (Self, [ClipboardData; 2]) {
+        let text = rovar_i18n::count("clipboard-summary", layers.root_count());
+        #[cfg(target_os = "linux")]
+        let (marker, source) = {
+            let data = std::sync::Arc::<[u8]>::from(layers.marker.as_bytes());
+            let source = std::sync::Arc::downgrade(&data);
+            (bytes::Bytes::from_owner(data), source)
+        };
+        #[cfg(not(target_os = "linux"))]
+        let marker = layers.marker.clone();
+        let formats = [
+            ClipboardData::text(text.clone()),
+            ClipboardData::new(LAYERS, marker),
+        ];
+        (
+            Self {
+                expected: if CUSTOM_FORMAT {
+                    layers.marker.clone()
+                } else {
+                    text
+                },
+                layers: RefCell::new(layers),
+                #[cfg(target_os = "linux")]
+                source,
+            },
+            formats,
+        )
+    }
+
+    fn matches(&self, item: Option<&ClipboardData>) -> bool {
+        // A Wayland compositor may keep the selection across two surfaces of
+        // one client without sending another offer. Only trust our live source.
+        #[cfg(target_os = "linux")]
+        if item.is_none() {
+            return self.source.upgrade().is_some();
+        }
+        item.is_some_and(|v| v.bytes.as_ref() == self.expected.as_bytes())
+    }
 }
 
 fn copy_name(name: String) -> String {
     rovar_i18n::message("copy-name", &[("name", name)])
 }
 
-pub(super) fn copy(app: App, cx: &mut Context<'_>, cut: bool) -> Result<()> {
-    let Some((source, clipboard, ids, revision)) = cx.update_in_place(app.state, |studio| {
-        let source = studio.editing_page()?;
-        let editor = studio.editor_mut()?;
+pub(crate) fn copy(app: App, cx: &mut Context<'_>, cut: bool) -> Result<()> {
+    let Some((source, layers, ids, revision)) = cx.update_in_place(app.state, |studio| {
+        let (source, editor) = if !cut && let Some(path) = studio.review_source() {
+            let editor = studio.review_editor_mut()?;
+            ((path, editor.pages.active.clone()), editor)
+        } else {
+            (studio.editing_page()?, studio.editor_mut()?)
+        };
         let ids = editor.selection_ids();
         if ids.is_empty() {
             return None;
         }
         editor.seal_text_edits();
         let revision = editor.history.borrow().revision();
-        let clipboard = Clipboard::new(
+        let layers = LayerClipboard::new(
             source.0.clone(),
             editor.selection_fragment(TextBuffer::snapshot),
         );
-        Some((source, clipboard, ids, revision))
+        Some((source, layers, ids, revision))
     })?
     else {
         return Ok(());
     };
-    let write = cx.clipboard().write_data([
-        ClipboardData::text(summary(&clipboard)),
-        ClipboardData::new(LAYERS, clipboard.marker.clone()),
-    ]);
+    let (clipboard, formats) = Clipboard::offer(layers);
+    let write = cx.clipboard().write_data(formats);
     cx.spawn(move |cx| async move {
         if let Err(error) = write.await {
             log::warn!("Copying layers failed: {error}");
             return Ok(());
         }
         cx.update_in_place(app.state, |studio| {
-            studio.clipboard = Some(clipboard);
+            studio.window.set_clipboard(Some(clipboard));
             // A delayed clipboard write must not cut a different selection.
             if cut
                 && studio.editing_page().as_ref() == Some(&source)
@@ -79,43 +124,39 @@ pub(super) fn paste(app: App, cx: &mut Context<'_>, in_place: bool) -> Result<()
 
 fn read_clipboard(app: App, cx: &mut Context<'_>, paste_in_place: Option<bool>) -> Result<()> {
     let studio = cx.read(app.state)?;
-    let Some(clipboard) = &studio.clipboard else {
+    let destination = studio.editing_page();
+    let Some(clipboard) = studio.window.clipboard() else {
         return Ok(());
     };
-    let marker = clipboard.marker.clone();
-    let destination = studio.editing_page();
-    let (format, expected) = if CUSTOM_FORMAT {
-        (LAYERS, marker.clone())
-    } else {
-        ("text/plain", summary(clipboard))
-    };
+    let format = if CUSTOM_FORMAT { LAYERS } else { "text/plain" };
     let read = cx.clipboard().read_data(&[format]);
     cx.spawn(move |cx| async move {
-        let matches = match read.await {
-            Ok(data) => data.is_some_and(|item| item.bytes.as_ref() == expected.as_bytes()),
+        let item = match read.await {
+            Ok(data) => data,
             Err(error) => {
                 log::warn!("Reading copied layers failed: {error}");
                 return Ok(());
             }
         };
-        if matches && paste_in_place.is_none() {
+        let current = cx.read(app.state, |s| s.window.clipboard())?;
+        if current.is_none_or(|c| !Rc::ptr_eq(&c, &clipboard)) {
             return Ok(());
         }
+        if !clipboard.matches(item.as_ref()) {
+            return cx.update_in_place(app.state, |s| s.window.set_clipboard(None));
+        }
+        let (Some(in_place), Some(destination)) = (paste_in_place, destination) else {
+            return Ok(());
+        };
         cx.update_in_place(app.state, |studio| {
-            if studio.clipboard.as_ref().is_none_or(|c| c.marker != marker) {
-                return;
-            }
-            if !matches {
-                studio.clipboard = None;
-                return;
-            }
-            if let (Some(in_place), Some(destination)) = (paste_in_place, destination)
-                && studio.editing_page().as_ref() == Some(&destination)
-                && let Some(clipboard) = &mut studio.clipboard
-                && let Some(index) = studio.active
-                && let Some(e) = studio.tabs[index].editor_mut()
+            if studio.editing_page().as_ref() == Some(&destination)
+                && let Some(e) = studio.editor_mut()
             {
-                let (fragment, paste) = clipboard.paste(&destination.0, in_place, copy_name);
+                let (fragment, paste) =
+                    clipboard
+                        .layers
+                        .borrow_mut()
+                        .paste(&destination.0, in_place, copy_name);
                 if e.paste_fragment(fragment, paste) {
                     studio.changed();
                 }

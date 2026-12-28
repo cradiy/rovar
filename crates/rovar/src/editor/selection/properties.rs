@@ -4,106 +4,36 @@ use crate::i18n::t;
 use crate::scene::artboard::{MAX_SIZE, MIN_SIZE};
 use crate::scene::property::Property::*;
 use crate::ui::theme::Color;
+use rovar_core::editor::FillEdit;
 
 impl Workspace {
-    fn multi_property_ids(&self, property: Property) -> BTreeSet<usize> {
-        if let Some(id) = self.selected_boolean() {
-            if property.is_geometry() {
-                return BTreeSet::from([id]);
-            }
-            return self
-                .boolean_geometry(id)
-                .map(|g| g.source)
-                .into_iter()
-                .collect();
-        }
-        self.operation_ids()
-    }
-
     pub(in crate::editor) fn batch_color_supported(&self, cx: &gpui::App) -> bool {
         let ids = self.multi_property_ids(Color);
         !ids.is_empty()
-            && ids.into_iter().all(|id| {
-                if let Some(t) = self.texts.iter().find(|t| t.id == id) {
-                    let e = t.editor.read(cx);
-                    e.effective_style().fill_mode == FillMode::Solid
-                        && !e.mixed(TextProperty::FillMode)
-                } else if let Some(s) = self.shapes.iter().find(|s| s.id == id) {
-                    !s.kind.is_asset()
-                        && s.paint_mode(!s.can_fill()) == FillMode::Solid
-                        && (if s.can_fill() {
-                            s.fill_enabled
-                        } else {
-                            s.stroke.enabled
-                        })
-                } else {
-                    self.boards
-                        .iter()
-                        .any(|b| b.id == id && b.fill_mode == FillMode::Solid)
-                }
-            })
+            && ids
+                .into_iter()
+                .all(|id| self.batch_fill(id, |t| t.read(cx)).is_some())
     }
 
     pub(in crate::editor) fn multi_picker_color(
         &self,
         cx: &gpui::App,
     ) -> Option<rovar_core::paint::Rgba> {
-        self.object_color(*self.multi_property_ids(Color).first()?, cx)
-    }
-
-    fn object_color(&self, id: usize, cx: &gpui::App) -> Option<rovar_core::paint::Rgba> {
-        self.boards
-            .iter()
-            .find(|b| b.id == id)
-            .map(|b| b.color)
-            .or_else(|| {
-                self.shapes.iter().find(|s| s.id == id).map(|s| {
-                    if s.can_fill() {
-                        s.color
-                    } else {
-                        s.stroke.color
-                    }
-                })
-            })
-            .or_else(|| {
-                self.texts
-                    .iter()
-                    .find(|t| t.id == id)
-                    .map(|t| t.editor.read(cx).effective_style().color)
-            })
+        self.batch_fill(*self.multi_property_ids(Color).first()?, |t| t.read(cx))
+            .map(|p| p.color)
     }
 
     fn object_value(&self, id: usize, property: Property, cx: &gpui::App) -> Option<String> {
         if property.is_geometry() {
-            let r = if crate::scene::boolean::is_boolean(&self.hierarchy, id) {
-                self.boolean_property_bounds(id)?
-            } else {
-                self.world_rect(id)?
-            };
-            return Some(number(match property {
-                X => r.x,
-                Y => r.y,
-                Width => r.width,
-                _ => r.height,
-            }));
+            return self.batch_geometry(id, property).map(number);
         }
-        if matches!(property, Color | Opacity) {
-            if self
-                .texts
-                .iter()
-                .find(|t| t.id == id)
-                .is_some_and(|t| t.editor.read(cx).mixed(property.text_style().unwrap()))
-            {
-                return Some(String::new());
-            }
-            let c = self.object_color(id, cx)?;
-            return Some(if property == Color {
-                hex(c)
-            } else {
-                number(c.a * 100.)
-            });
-        }
-        None
+        let fill = self.batch_fill(id, |t| t.read(cx))?;
+        Some(match property {
+            Color if !fill.mixed_color => hex(fill.color),
+            Opacity if !fill.mixed_opacity => number(fill.color.a * 100.),
+            Color | Opacity => String::new(),
+            _ => return None,
+        })
     }
 
     pub(in crate::editor) fn multi_field_value(
@@ -137,28 +67,6 @@ impl Workspace {
             })
     }
 
-    fn before_batch_property(&self, property: Property, cx: &gpui::App) -> Vec<Change> {
-        self.before_geometry()
-            .into_iter()
-            .map(|change| match change {
-                Change::TextRect { id, .. } if matches!(property, Color | Opacity) => {
-                    Change::Text {
-                        id,
-                        value: self
-                            .texts
-                            .iter()
-                            .find(|t| t.id == id)
-                            .unwrap()
-                            .editor
-                            .read(cx)
-                            .snapshot(),
-                    }
-                }
-                other => other,
-            })
-            .collect()
-    }
-
     fn set_batch_numeric(
         &mut self,
         id: usize,
@@ -167,84 +75,16 @@ impl Workspace {
         cx: &mut Context<Self>,
     ) {
         if property.is_geometry() {
-            if self.selected_boolean() == Some(id) {
-                self.set_boolean_numeric(id, property, value);
-                return;
-            }
-            if let Some((parent, mut rect)) = self.object_rect(id) {
-                let origin = self.parent_origin(parent);
-                match property {
-                    X => rect.x = value - origin.x,
-                    Y => rect.y = value - origin.y,
-                    _ => {
-                        editing::set_dimension(
-                            &mut rect,
-                            property,
-                            value,
-                            self.layer_info(id).is_some_and(|(s, _)| s.aspect_locked),
-                        );
-                    }
-                }
-                self.set_object_rect(id, parent, rect);
-                if self.hierarchy.layouts.contains_key(&id) && matches!(property, Width | Height) {
-                    let sizing = self.hierarchy.sizing.entry(id).or_default();
-                    if property == Width {
-                        sizing.width = crate::scene::auto_layout::Mode::Fixed;
-                    } else {
-                        sizing.height = crate::scene::auto_layout::Mode::Fixed;
-                    }
-                }
-            }
+            self.set_batch_geometry(id, property, value);
         } else if property == Opacity {
-            let mut color = self.object_color(id, cx).unwrap();
-            color.a = value / 100.;
-            self.set_batch_color(id, color, true, cx);
+            self.set_multi_fill(id, FillEdit::Opacity(value / 100.), cx);
         }
     }
 
-    fn set_batch_color(
-        &mut self,
-        id: usize,
-        color: rovar_core::paint::Rgba,
-        alpha_only: bool,
-        cx: &mut Context<Self>,
-    ) {
-        if let Some(t) = self.texts.iter().find(|t| t.id == id) {
-            t.editor.update(cx, |e, cx| {
-                e.apply_batch_style(
-                    if alpha_only {
-                        StyleChange::Opacity(color.a)
-                    } else {
-                        StyleChange::Color(color)
-                    },
-                    cx,
-                )
-            });
-        } else {
-            let target = if let Some(b) = self.boards.iter_mut().find(|b| b.id == id) {
-                b.color_style = None;
-                Some(&mut b.color)
-            } else {
-                self.shapes.iter_mut().find(|s| s.id == id).map(|s| {
-                    if s.can_fill() {
-                        s.color_style = None;
-                        &mut s.color
-                    } else {
-                        s.stroke.color_style = None;
-                        &mut s.stroke.color
-                    }
-                })
-            };
-            if let Some(target) = target {
-                if alpha_only {
-                    target.a = color.a;
-                } else {
-                    target.r = color.r;
-                    target.g = color.g;
-                    target.b = color.b;
-                }
-            }
-        }
+    fn set_multi_fill(&mut self, id: usize, change: FillEdit, cx: &mut Context<Self>) {
+        self.set_batch_fill(id, change, |text, change| {
+            text.update(cx, |e, cx| e.apply_batch_style(change, cx))
+        });
     }
 
     pub(in crate::editor) fn edit_multi_field(
@@ -259,7 +99,7 @@ impl Workspace {
         {
             return false;
         }
-        let before = self.before_batch_property(property, cx);
+        let before = self.before_batch_property(property, |t| t.read(cx).snapshot());
         if property == Color {
             let value = value.trim().trim_start_matches('#');
             if value.len() != 6 || !value.bytes().all(|c| c.is_ascii_hexdigit()) {
@@ -269,7 +109,7 @@ impl Workspace {
                 return false;
             };
             for id in self.multi_property_ids(property) {
-                self.set_batch_color(id, rovar_core::paint::rgb(color), false, cx);
+                self.set_multi_fill(id, FillEdit::Color(rovar_core::paint::rgb(color)), cx);
             }
         } else {
             let Ok(value) = value.trim().parse::<f32>() else {
@@ -319,7 +159,7 @@ impl Workspace {
                 )
             })
             .collect();
-        self.batch_before = self.before_batch_property(property, cx);
+        self.batch_before = self.before_batch_property(property, |t| t.read(cx).snapshot());
         self.begin(
             GestureKind::MultiProperty { property },
             event.position,

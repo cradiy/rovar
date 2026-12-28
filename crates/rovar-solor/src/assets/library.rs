@@ -9,13 +9,16 @@ use rovar_core::{
     document::Document,
 };
 use rovar_format::Writer;
-use solor::{AsyncContext, Signal};
-use solor_io::{DirectoryEntryKind, FileHandle};
+use rovar_sync::library::Entry;
+use solor_io::DirectoryEntryKind;
 use std::path::{Path, PathBuf};
 use uuid::Uuid;
 
 #[derive(Default)]
 pub struct Catalog {
+    pub origin: Option<Origin>,
+    pub colors: Option<rovar_core::paint::Palette>,
+    pub palette_revision: u64,
     pub entries: Vec<Entry>,
     pub ready: bool,
     pub busy: bool,
@@ -29,11 +32,38 @@ impl Catalog {
 }
 
 #[derive(Clone, PartialEq)]
-pub struct Entry {
-    pub id: String,
-    pub name: String,
-    pub size: [f32; 2],
-    pub failed: bool,
+pub struct Origin {
+    pub root: PathBuf,
+    pub session: Option<(String, u64)>,
+}
+
+impl Origin {
+    pub fn active(s: &Studio) -> Option<Self> {
+        let tab = s.tab()?;
+        let engine = s.library.servers.read();
+        if let Some(link) = engine.link(&tab.file.path) {
+            let c = engine
+                .connection(&link.connection)
+                .filter(|c| c.authenticated)?;
+            return Some(Self {
+                root: engine.library_root(&c.id),
+                session: Some((c.id.clone(), c.generation)),
+            });
+        }
+        Some(Self {
+            root: s.library.directory.clone(),
+            session: None,
+        })
+    }
+
+    pub fn available(&self, registry: &crate::servers::Registry) -> bool {
+        self.session.as_ref().is_none_or(|(id, generation)| {
+            registry
+                .read()
+                .connection(id)
+                .is_some_and(|c| c.authenticated && c.generation == *generation)
+        })
+    }
 }
 
 pub enum Task {
@@ -49,14 +79,16 @@ pub fn file(directory: &Path, id: &str) -> PathBuf {
 }
 
 impl Task {
-    async fn run(self, root: PathBuf) -> Result<Vec<Entry>> {
+    pub async fn run(self, source: &Origin) -> Result<Vec<Entry>> {
+        let root = source.root.clone();
+        let synchronize = source.session.is_some();
         location(root.clone()).create_dir("components").await?;
         let base = root.join("components");
         let directory = location(base.clone());
         match self {
             Self::Refresh => {}
             Self::Save(name, selection) => {
-                solor_io::run_blocking(move || -> Result<()> {
+                crate::storage::work(move || -> Result<()> {
                     let metadata = LibraryMetadata {
                         name,
                         size: selection.size,
@@ -74,7 +106,7 @@ impl Task {
                 .await??;
             }
             Self::Rename(id, name) => {
-                solor_io::run_blocking(move || -> Result<()> {
+                crate::storage::work(move || -> Result<()> {
                     Uuid::parse_str(&id)?;
                     let mut writer = Writer::open(file(&root, &id))?;
                     let mut metadata: LibraryMetadata =
@@ -98,7 +130,7 @@ impl Task {
                     path.parent() == Some(root.join("components").as_path()),
                     "Invalid component path"
                 );
-                FileHandle::from_path(path)
+                crate::storage::file(path)
                     .move_to(
                         &removed,
                         format!("{}.rovar", Uuid::new_v4()),
@@ -117,35 +149,15 @@ impl Task {
                 Some((name.strip_suffix(".rovar")?.to_owned(), base.join(name)))
             })
             .collect();
-        solor_io::run_blocking(move || {
+        crate::storage::work(move || {
             let mut entries = paths
                 .into_iter()
                 .map(|(id, path)| {
-                    let read = || -> Result<LibraryMetadata> {
-                        Uuid::parse_str(&id)?;
-                        let meta: LibraryMetadata = serde_json::from_slice(
-                            &document::reader(&path)?.read("component", 4096)?,
-                        )?;
-                        meta.validate()?;
-                        Ok(meta)
-                    };
-                    match read() {
-                        Ok(meta) => Entry {
-                            id,
-                            name: meta.name,
-                            size: meta.size,
-                            failed: false,
-                        },
-                        Err(error) => {
-                            log::warn!("Cannot open component {id}: {error:#}");
-                            Entry {
-                                id,
-                                name: String::new(),
-                                size: [0.; 2],
-                                failed: true,
-                            }
-                        }
+                    let entry = Entry::scan(id, path, synchronize, |_| Ok(None));
+                    if let Some(error) = &entry.error {
+                        log::warn!("Cannot open component {}: {error}", entry.id);
                     }
+                    entry
                 })
                 .collect::<Vec<_>>();
             entries.sort_by_cached_key(|e| (e.name.to_lowercase(), e.id.clone()));
@@ -153,24 +165,5 @@ impl Task {
         })
         .await
         .map_err(Into::into)
-    }
-
-    pub async fn execute(self, state: Signal<Studio>, cx: &AsyncContext) -> Result<()> {
-        let root = cx.read(state, |s| s.library.directory.clone())?;
-        let result = self.run(root).await;
-        cx.update_in_place(state, |s| {
-            s.catalog.busy = false;
-            match result {
-                Ok(entries) => {
-                    s.catalog.entries = entries;
-                    s.catalog.ready = true;
-                    s.catalog.error.clear();
-                }
-                Err(error) => {
-                    log::warn!("Could not update components: {error:#}");
-                    s.catalog.error = format!("{error:#}");
-                }
-            }
-        })
     }
 }

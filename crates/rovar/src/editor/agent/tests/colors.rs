@@ -112,7 +112,7 @@ fn shared_styles_refresh_component_baselines_and_preserve_overrides_across_pages
         let style=result["created_color_styles"]["$style"].clone();
         let component=result["created_components"]["$component"].as_str().unwrap().to_string();
         let mut other=crate::document::Page::empty("Other".into());
-        let id=super::super::structure::instantiate(&mut other,&w.pages.components[&component],component,None,p::Point{x:0.,y:0.}).unwrap();
+        let id=model::instantiate(&mut other,&w.pages.components[&component],component,None,p::Point{x:0.,y:0.}).unwrap();
         let page_id=other.id.clone();
         other.shapes.iter_mut().find(|s|s.id==id).unwrap().layer.locked=true;
         w.pages.entries.push(crate::editor::pages::PageState::new(other));

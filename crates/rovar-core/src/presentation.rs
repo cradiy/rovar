@@ -404,6 +404,8 @@ pub enum Transition {
 }
 
 impl Transition {
+    pub const DURATION_MS: std::ops::RangeInclusive<u16> = 50..=2000;
+
     pub fn effect(effect: TransitionEffect, duration_ms: u16) -> Self {
         Self::Effect {
             effect,
@@ -486,7 +488,7 @@ impl Transition {
 
     pub fn valid(self) -> bool {
         self.duration_ms()
-            .is_none_or(|duration| (50..=2000).contains(&duration))
+            .is_none_or(|duration| Self::DURATION_MS.contains(&duration))
     }
 
     pub fn duration_ms(self) -> Option<u16> {

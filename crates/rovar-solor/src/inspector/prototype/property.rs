@@ -52,11 +52,7 @@ impl Step {
     ) -> Div {
         let panel = self.panel;
         let app = panel.app;
-        let source = field::Target::Prototype {
-            source: panel.source,
-            trigger: panel.trigger,
-            step: Some(self.index),
-        };
+        let source = field::Target::Action(self.field());
         let prefix = if p == rovar_core::property::Property::LayerOpacity {
             t("prototype-property-opacity-value")
         } else {
@@ -195,11 +191,7 @@ impl Step {
     fn paint(self, cx: &mut Context<'_>, stroke: bool) -> Div {
         let app = self.panel.app;
         let field = Field {
-            source: crate::inspector::Source::Action(ActionField {
-                source: self.panel.source,
-                trigger: self.panel.trigger,
-                index: self.index,
-            }),
+            source: crate::inspector::Source::Action(self.field()),
             ..Field::layer(stroke, 0)
         };
         let label = app.state.map(move |s| {
@@ -290,11 +282,18 @@ impl Step {
         let Some(e) = cx.read(app.state).ok().and_then(|s| s.editor()) else {
             return div();
         };
-        let defaults = property::defaults(&e.capture_page(|t| t), target);
-        let options: Vec<_> = defaults
-            .iter()
-            .map(|p| SelectOption::new(p.key(), t(p.label())))
-            .collect();
+        let mut defaults = property::defaults(&e.capture_page(|t| t), target);
+        defaults.sort_by_key(|p| p.category().0);
+        let mut options = Vec::new();
+        for group in defaults.chunk_by(|a, b| a.category() == b.category()) {
+            let heading = group[0].category().1;
+            options.push(SelectOption::new(heading, t(heading)).disabled(true));
+            options.extend(
+                group
+                    .iter()
+                    .map(|p| SelectOption::new(p.key(), t(p.label()))),
+            );
+        }
         let kind = app
             .state
             .derived(cx, move |s| {

@@ -155,7 +155,7 @@ fn page_mutations_check_revision_busy_state_and_receipt_capacity_before_changes(
             w.history.borrow_mut().begin_preview();
             assert_eq!(execute(w, &activate, window, cx).unwrap_err().code, "BUSY");
             w.history.borrow_mut().end_preview(false);
-            w.agent.receipt_bytes = p::MAX_RECEIPT_BYTES;
+            *model::receipt_bytes(&mut w.agent) = p::MAX_RECEIPT_BYTES;
             assert_eq!(
                 execute(w, &activate, window, cx).unwrap_err().code,
                 "LIMIT_REACHED"

@@ -60,17 +60,10 @@ impl Studio {
             }
         };
         let request = panel.id;
-        let endpoint = if panel.mode == "login" {
-            "login"
-        } else {
-            "register"
-        };
-        let credentials = serde_json::json!({
-            "device": crate::platform::session_device(),
-            "username": panel.username.read(cx).value().trim(),
-            "password": panel.password.read(cx).value().to_string(),
-            "team_name": if panel.mode == "team" { Some(panel.team_name.read(cx).value().trim().to_owned()) } else { None }
-        });
+        let register = panel.mode != "login";
+        let username = panel.username.read(cx).value().to_string();
+        let password = panel.password.read(cx).value().to_string();
+        let team = (panel.mode == "team").then(|| panel.team_name.read(cx).value().to_string());
         panel.busy = true;
         panel.error = None;
         panel
@@ -78,7 +71,7 @@ impl Studio {
             .update(cx, |input, cx| input.set_value("", cx));
         cx.spawn_in(window, async move |this, cx| {
             let result = client
-                .json::<rovar_api::Login>("POST", endpoint, Some(credentials))
+                .authenticate(&username, &password, register, team.as_deref())
                 .await;
             let _ = this.update_in(cx, |this, window, cx| {
                 if !this.servers.as_ref().is_some_and(|p| p.id == request) {
@@ -145,16 +138,7 @@ impl Studio {
                     Err(error) => {
                         if let Some(panel) = &mut this.servers {
                             panel.busy = false;
-                            panel.error = Some(
-                                match error
-                                    .downcast_ref::<crate::remote::HttpError>()
-                                    .map(|error| error.status)
-                                {
-                                    Some(401) => t("server-login-invalid").into(),
-                                    Some(429) => t("server-login-rate-limited").into(),
-                                    _ => error.to_string(),
-                                },
-                            );
+                            panel.error = Some(crate::remote::HttpError::user_message(&error));
                             panel.password.focus_handle(cx).focus(window, cx);
                         }
                     }

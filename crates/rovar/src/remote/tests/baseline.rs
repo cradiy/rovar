@@ -32,9 +32,9 @@ fn edits_during_a_scan_keep_rejected_requests_until_a_fresh_scan(cx: &mut TestAp
         );
     });
     let pending = remote.update(cx, |r, cx| {
-        let link = r.catalog.links.get_mut(&path).unwrap();
+        let link = r.catalog_mut().links.get_mut(&path).unwrap();
         link.conflict = true;
-        let pending = r.pending_path(&r.catalog.links[&path]);
+        let pending = r.pending_path(&r.links()[&path]);
         write_atomic(&pending, b"rejected request").unwrap();
         r.reconcile_baselines(vec![path.clone()], cx, |_, _| {});
         // Even when catalog fields return to their original values, this scan
@@ -122,7 +122,7 @@ fn upgrading_confirmed_legacy_node_ids_is_clean_but_replacing_a_node_is_not(
         let baseline = r
             .store_baseline(&object, &serde_json::to_vec(&old).unwrap())
             .unwrap();
-        r.catalog.links.get_mut(&path).unwrap().baseline = Some(baseline);
+        r.catalog_mut().links.get_mut(&path).unwrap().baseline = Some(baseline);
         r.changed(&path, None, false, cx);
     });
     reconcile(&remote, &path, cx);
@@ -176,7 +176,7 @@ fn confirmed_content_ignores_container_rewrites_and_undo_clears_pending_changes(
             )
             .unwrap();
         r.track(path.clone(), id, "Design".into(), Kind::Document, cx);
-        let link = r.catalog.links.get_mut(&path).unwrap();
+        let link = r.catalog_mut().links.get_mut(&path).unwrap();
         link.object.revision = 1;
         link.digest = digest(&std::fs::read(&path).unwrap(), "Design", false);
         link.dirty = false;

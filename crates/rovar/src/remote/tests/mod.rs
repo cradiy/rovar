@@ -54,24 +54,7 @@ use std::{
     time::Duration,
 };
 
-pub(crate) fn identity() -> Identity {
-    Identity {
-        server_id: "server".into(),
-        user_id: "user".into(),
-        username: "Alice".into(),
-        api_version: rovar_api::VERSION,
-        spaces: vec![rovar_api::Space {
-            id: "personal".into(),
-            name: "Personal".into(),
-            kind: "personal".into(),
-            role: "owner".into(),
-        }],
-        registration: rovar_api::RegistrationPolicy {
-            personal: true,
-            teams: true,
-        },
-    }
-}
+pub(crate) use test_support::identity;
 
 pub(crate) fn confirmed_document(
     remote: &Entity<Remote>,
@@ -80,27 +63,7 @@ pub(crate) fn confirmed_document(
     object: Object,
     cx: &mut gpui::App,
 ) -> String {
-    remote.update(cx, |r, cx| {
-        let id = r.connect(url, identity(), "token".into(), cx).unwrap();
-        r.track(
-            path.clone(),
-            id.clone(),
-            object.title.clone(),
-            Kind::Document,
-            cx,
-        );
-        let bytes = rovar_storage::fs::read(&path).unwrap();
-        let key = r
-            .store_baseline(&object, &super::baseline::content(&path, false).unwrap())
-            .unwrap();
-        let link = r.catalog.links.get_mut(&path).unwrap();
-        link.digest = digest(&bytes, &object.title, false);
-        link.baseline = Some(key);
-        link.object = object;
-        link.dirty = false;
-        r.persist();
-        id
-    })
+    remote.update(cx, |r, cx| r.confirm(url, path, object, cx))
 }
 
 pub(crate) fn server(
@@ -338,22 +301,12 @@ fn failed_upload_survives_restart_and_replays_before_newer_edits(cx: &mut TestAp
         assert!(r.link(&path).unwrap().error.is_some());
     });
     // Recreate the worker from disk: auth is not persisted, pending request is.
-    let restarted = cx.new(|_| Remote {
-        cleanup_at: None,
-        baseline_cleanup: cleanup::Cleanup::default(),
-        merge_pending: BTreeSet::new(),
-        root: root.path().into(),
-        catalog: serde_json::from_slice(&std::fs::read(root.path().join("servers.json")).unwrap())
-            .unwrap(),
-        busy: false,
-        scheduler: Default::default(),
-        error: None,
-        libraries_changed: BTreeSet::new(),
-        retry_at: web_time::Instant::now(),
-        reconnect_at: BTreeMap::new(),
-        refresh_at: BTreeMap::new(),
-        auth_generation: 0,
-        local_changes: BTreeMap::new(),
+    let restarted = cx.new(|_| {
+        Remote::new(
+            root.path(),
+            serde_json::from_slice(&std::fs::read(root.path().join("servers.json")).unwrap())
+                .unwrap(),
+        )
     });
     restarted.update(cx, |r, cx| r.restore_credentials(&id, "token".into(), cx));
     sync(&restarted, cx);
@@ -511,7 +464,7 @@ fn resolving_with_server_snapshot_persists_clean_content_without_upload(cx: &mut
             Kind::Document,
             cx,
         );
-        let link = r.catalog.links.get_mut(&path).unwrap();
+        let link = r.catalog_mut().links.get_mut(&path).unwrap();
         link.conflict = true;
         let mut reviewed = link.object.clone();
         reviewed.revision = 4;

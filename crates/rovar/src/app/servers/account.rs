@@ -1,5 +1,6 @@
 use super::*;
 use crate::ui::theme::Color;
+use rovar_client::account::AccountAction;
 const CARD: Color = Color::Surface;
 
 enum Action {
@@ -72,8 +73,8 @@ impl Studio {
         };
         panel.error = None;
         panel.success = None;
-        let (method, path, body, message) = match action {
-            Action::Load => ("GET", "account/sessions".to_owned(), None, None),
+        let action = match action {
+            Action::Load => AccountAction::Load,
             Action::Password => {
                 let next = panel.new_password.read(cx).value().to_string();
                 let current = panel.password.read(cx).value().to_string();
@@ -91,42 +92,24 @@ impl Studio {
                     panel.password.focus_handle(cx).focus(window, cx);
                     return;
                 }
-                (
-                    "PUT",
-                    "account/password".into(),
-                    Some(serde_json::json!({"current_password":current,"new_password":next})),
-                    Some("account-password-updated"),
-                )
+                AccountAction::Password(rovar_api::ChangePassword {
+                    current_password: current,
+                    new_password: next,
+                })
             }
-            Action::Revoke(id) => (
-                "DELETE",
-                id.map(|id| format!("account/sessions/{id}"))
-                    .unwrap_or_else(|| "account/sessions".into()),
-                None,
-                Some("account-sessions-revoked"),
-            ),
+            Action::Revoke(id) => AccountAction::Revoke(id),
         };
         let request = panel.id;
         panel.busy = true;
         let client = connection.client();
         cx.spawn_in(window, async move |this, cx| {
-            // Preserve successful mutation feedback even if the following refresh fails.
-            let result = client.json::<serde_json::Value>(method, &path, body).await;
-            let changed = result.is_ok() && method != "GET";
-            let sessions = match result {
-                Ok(value) if method == "GET" => {
-                    serde_json::from_value::<Vec<rovar_api::AccountSession>>(value)
-                        .map_err(Into::into)
-                }
-                Ok(_) => client.json("GET", "account/sessions", None).await,
-                Err(error) => Err(error),
-            };
+            let (message, sessions) = client.account(action).await;
             let _ = this.update_in(cx, |this, _, cx| {
                 let Some(panel) = this.servers.as_mut().filter(|p| p.id == request) else {
                     return;
                 };
                 panel.busy = false;
-                if changed {
+                if message.is_some() {
                     panel.success = message.map(|key| t(key).into());
                     for field in [
                         &panel.password,
@@ -136,23 +119,11 @@ impl Studio {
                         field.update(cx, |input, cx| input.set_value("", cx));
                     }
                 }
-                match sessions {
+                match this.remote.update(cx, |remote, cx| {
+                    remote.session_result(&connection, sessions, cx)
+                }) {
                     Ok(items) => panel.sessions = items,
-                    Err(error) => {
-                        if this
-                            .remote
-                            .read(cx)
-                            .connection(&connection.id)
-                            .is_some_and(|c| c.generation == connection.generation)
-                            && error
-                                .downcast_ref::<crate::remote::HttpError>()
-                                .is_some_and(|e| e.status == 401)
-                        {
-                            this.remote
-                                .update(cx, |remote, cx| remote.sign_out(&connection.id, cx));
-                        }
-                        panel.error = Some(error.to_string());
-                    }
+                    Err(error) => panel.error = Some(error.to_string()),
                 }
                 cx.notify();
             });

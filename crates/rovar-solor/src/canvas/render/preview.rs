@@ -36,13 +36,12 @@ pub fn render(cover: &Page<Asset>, assets: &BTreeMap<String, Asset>) -> Result<V
         zoom,
         pan: point(w * 0.5, h * 0.5) - center(bounds) * zoom,
     };
-    let mut ui = Ui::new();
     let size = DeviceSize {
         width: WIDTH,
         height: HEIGHT,
     }
     .at_unit_scale();
-    let view = ui.mount(component(move |_| {
+    let content = component(move |_| {
         div().w_full().h_full().paint(move |cx| {
             let scroll = State::default();
             let mut frame = Frame {
@@ -70,10 +69,19 @@ pub fn render(cover: &Page<Asset>, assets: &BTreeMap<String, Asset>) -> Result<V
             let items = editor.render_canvas(scene, [], &mut frame);
             frame.draw_all(cx, items)
         })
-    }))?;
-    ui.layout(view, size)?;
+    });
+    let record = |ui: &mut Ui| -> Result<_> {
+        let view = ui.mount(content)?;
+        let frame = ui.layout(view, size).and_then(|_| ui.record_frame(view));
+        ui.unmount(view)?;
+        frame
+    };
+    #[cfg(target_family = "wasm")]
+    let frame = crate::web::with_preview_ui(record)?;
+    #[cfg(not(target_family = "wasm"))]
+    let frame = record(&mut Ui::new())?;
     let mut cpu = CpuRenderer::from(WindowBackground::Transparent);
-    let frame = cpu.render(ui.record_frame(view)?, size, RasterScale::ONE, false)?;
+    let frame = cpu.render(frame, size, RasterScale::ONE, false)?;
     let mut pixels = frame.rgba.to_vec();
     crate::media::unpremultiply(&mut pixels);
     let mut bytes = Vec::new();

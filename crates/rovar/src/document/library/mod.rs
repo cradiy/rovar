@@ -9,33 +9,7 @@ use std::{
 };
 pub(crate) mod colors;
 
-#[derive(Clone, Debug)]
-pub(crate) struct Entry {
-    pub id: String,
-    pub name: String,
-    pub path: PathBuf,
-    pub preview: Option<PathBuf>,
-    pub size: [f32; 2],
-    pub error: Option<String>,
-    pub fingerprint: Option<Fingerprint>,
-}
-
-#[derive(Clone, Debug)]
-pub(crate) struct Fingerprint {
-    pub hash: String,
-    stamp: (u64, web_time::SystemTime),
-}
-
-impl Fingerprint {
-    fn stamp(path: &Path) -> Result<(u64, web_time::SystemTime)> {
-        let metadata = rovar_storage::fs::metadata(path)?;
-        Ok((metadata.len(), metadata.modified()?))
-    }
-
-    pub fn is_current(&self, path: &Path) -> bool {
-        Self::stamp(path).is_ok_and(|stamp| stamp == self.stamp)
-    }
-}
+pub(crate) use rovar_sync::library::Entry;
 
 pub(crate) struct Library {
     pub colors: crate::scene::color_styles::Palette,
@@ -109,7 +83,7 @@ impl Library {
         self.busy = true;
         self.error = None;
         let directory = self.directory.clone();
-        let session = crate::remote::Remote::existing(cx)
+        let session = crate::remote::existing(cx)
             .and_then(|remote| remote.read(cx).library_session(&directory));
         let synchronize = session.is_some();
         cx.spawn(async move |this, cx| {
@@ -131,7 +105,7 @@ impl Library {
                 }
                 match result {
                     Ok(entries) => {
-                        if let Some(remote) = crate::remote::Remote::existing(cx)
+                        if let Some(remote) = crate::remote::existing(cx)
                             && (remote.read(cx).library_session(&this.directory) != session
                                 || session.as_ref().is_some_and(|session| {
                                     !remote.update(cx, |remote, cx| {
@@ -305,45 +279,10 @@ fn catalog(directory: &Path, synchronize: bool) -> Result<Vec<Entry>> {
             .and_then(|s| s.to_str())
             .context("Invalid component filename")?
             .to_owned();
-        let mut entry = Entry {
-            name: String::new(),
-            id,
-            path: path.clone(),
-            preview: None,
-            size: [0., 0.],
-            error: None,
-            fingerprint: None,
-        };
-        let result = (|| -> Result<()> {
-            component_path(directory, &entry.id)?;
-            if synchronize {
-                entry.fingerprint = Some(Fingerprint {
-                    hash: String::new(),
-                    stamp: Fingerprint::stamp(&path)?,
-                });
-            }
-            let reader = document::open_reader(&path)?;
-            let metadata: Metadata = serde_json::from_slice(&reader.read("component", 4096)?)?;
-            metadata.validate()?;
-            entry.name = metadata.name;
-            entry.size = metadata.size;
+        entries.push(Entry::scan(id, path, synchronize, |reader| {
             let previews = directory.join("previews");
-            entry.preview =
-                document::cache_preview(&reader, &previews)?.map(|(name, _)| previews.join(name));
-            if let Some(fingerprint) = &mut entry.fingerprint {
-                let bytes = rovar_storage::fs::read(&path)?;
-                fingerprint.hash = crate::remote::digest(&bytes, &entry.name, false);
-                ensure!(
-                    fingerprint.is_current(&path),
-                    "Component changed during scan"
-                );
-            }
-            Ok(())
-        })();
-        if let Err(error) = result {
-            entry.error = Some(format!("{error:#}"));
-        }
-        entries.push(entry);
+            Ok(document::cache_preview(reader, &previews)?.map(|(name, _)| previews.join(name)))
+        }));
     }
     entries.sort_by(|a, b| {
         a.name

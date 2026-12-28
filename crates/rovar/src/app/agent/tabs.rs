@@ -1,11 +1,6 @@
 use super::*;
-use protocol::{CreateTab, OpenTab, TabTarget};
+use rovar_agent::Operation;
 use serde_json::Value;
-use std::collections::HashMap;
-
-#[derive(Default)]
-pub(super) struct Receipts(HashMap<String, (Request, Value)>);
-impl gpui::Global for Receipts {}
 
 pub(super) fn blocked(studio: &Studio) -> bool {
     studio.closing
@@ -44,7 +39,7 @@ fn describe_tab(
     })
 }
 
-fn list(cx: &mut gpui::App) -> Value {
+pub(super) fn list(remaining: usize, cx: &mut gpui::App) -> Value {
     let mut windows = Vec::new();
     for handle in cx
         .windows()
@@ -64,93 +59,15 @@ fn list(cx: &mut gpui::App) -> Value {
         });
     }
     windows.sort_by(|a, b| a["window_id"].as_str().cmp(&b["window_id"].as_str()));
-    json!({"windows": windows, "remaining_tab_receipts": protocol::MAX_RECEIPTS - cx.global::<Receipts>().0.len()})
+    json!({"windows": windows, "remaining_tab_receipts": remaining})
 }
 
-pub(super) fn dispatch(request: &Request, cx: &mut gpui::App) -> protocol::Result<Value> {
-    if request.session_id.is_some() || request.document_id.is_some() {
-        return Err(Error::invalid(
-            "Tab methods use window_id/tab_id in params, without document/session scope",
-        ));
-    }
-    if request.method == "tabs.list" {
-        let _: protocol::Empty = protocol::parse(request.params.clone())?;
-        return Ok(list(cx));
-    }
-    // Retried lifecycle requests must not create a second document or affect a new active tab.
-    if let Some((previous, value)) = cx.global::<Receipts>().0.get(&request.request_id) {
-        return if previous == request {
-            Ok(value.clone())
-        } else {
-            Err(Error::new(
-                "REQUEST_ID_REUSED",
-                "Use a new request_id for a different tab operation",
-            ))
-        };
-    }
-    if cx.global::<Receipts>().0.len() >= protocol::MAX_RECEIPTS {
-        return Err(Error::new(
-            "RECEIPT_LIMIT",
-            "Tab operation receipt limit reached for this process",
-        ));
-    }
-    if serde_json::to_vec(request)
-        .map_err(|e| Error::invalid(e.to_string()))?
-        .len()
-        > 16 * 1024
-    {
-        return Err(Error::invalid("Tab requests must not exceed 16 KiB"));
-    }
-    let value = execute(request, cx)?;
-    cx.global_mut::<Receipts>()
-        .0
-        .insert(request.request_id.clone(), (request.clone(), value.clone()));
-    Ok(value)
-}
-
-fn execute(request: &Request, cx: &mut gpui::App) -> protocol::Result<Value> {
-    enum Operation {
-        Create(Option<String>),
-        Open(PathBuf),
-        Target(String),
-    }
-    let (mut window_id, operation) = match request.method.as_str() {
-        "tabs.create" => {
-            let params: CreateTab = protocol::parse(request.params.clone())?;
-            if params
-                .title
-                .as_ref()
-                .is_some_and(|t| t.trim().is_empty() || t.len() > 256)
-            {
-                return Err(Error::invalid(
-                    "title must contain 1 to 256 bytes and not be blank",
-                ));
-            }
-            (params.window_id, Operation::Create(params.title))
-        }
-        "tabs.open" => {
-            let params: OpenTab = protocol::parse(request.params.clone())?;
-            if !params.path.is_absolute()
-                || !params
-                    .path
-                    .extension()
-                    .is_some_and(|e| e.eq_ignore_ascii_case("rovar"))
-            {
-                return Err(Error::invalid("path must be an absolute .rovar file path"));
-            }
-            let path = std::fs::canonicalize(params.path)
-                .map_err(|e| Error::new("OPEN_FAILED", e.to_string()))?;
-            if !path.is_file() {
-                return Err(Error::invalid("path must name a file"));
-            }
-            (params.window_id, Operation::Open(path))
-        }
-        "tabs.activate" | "tabs.close" | "tabs.save" => {
-            let params: TabTarget = protocol::parse(request.params.clone())?;
-            (params.window_id, Operation::Target(params.tab_id))
-        }
-        _ => return Err(Error::new("UNSUPPORTED", "Unknown tab method")),
-    };
+pub(super) fn execute(
+    request: &Request,
+    mut window_id: String,
+    operation: Operation,
+    cx: &mut gpui::App,
+) -> protocol::Result<Value> {
     let handles = cx
         .windows()
         .into_iter()

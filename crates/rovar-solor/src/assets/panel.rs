@@ -1,5 +1,5 @@
 use super::{
-    Scope, Task, create, edit_main, insert, library,
+    Scope, Task, create, edit_main, insert,
     prompt::{self, Prompt},
     save_selection,
 };
@@ -223,9 +223,11 @@ fn thumbnail(app: App, cx: &mut Context<'_>, card: &Card) -> Div {
     match card.scope {
         Scope::Library => {
             let s = cx.read(app.state).expect("library");
-            let path = library::file(&s.library.directory, &id);
+            let Some(path) = s.catalog.entry(&id).map(|entry| entry.path.clone()) else {
+                return surface;
+            };
             cx.spawn(move |cx| async move {
-                let result = solor_io::run_blocking(move || {
+                let result = crate::storage::work(move || {
                     let png = document::reader(&path)?.read("preview", METADATA_LIMIT)?;
                     ImageAsset::from_bytes(&png)
                 })
@@ -265,7 +267,7 @@ fn thumbnail(app: App, cx: &mut Context<'_>, card: &Card) -> Div {
                     }
                     let page = page.clone();
                     cx.spawn(move |cx| async move {
-                        let (page, result) = solor_io::run_blocking(move || {
+                        let (page, result) = crate::storage::work(move || {
                             let assets =
                                 page.media().map(|a| (a.hash.clone(), a.clone())).collect();
                             let result = canvas::render::preview(&page, &assets)
@@ -384,7 +386,7 @@ fn card_at(s: &Studio, scope: Scope, query: &str, index: usize) -> Option<Card> 
                     .filter(|e| e.name.to_lowercase().contains(query))
                     .nth(index)?
             };
-            (&entry.id, entry.name.clone(), entry.failed)
+            (&entry.id, entry.name.clone(), entry.error.is_some())
         }
         Scope::Document if query.is_empty() => {
             let pages = &s.editor()?.pages;

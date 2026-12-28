@@ -187,7 +187,7 @@ fn control(app: App, cx: &mut Context<'_>, model: Signal<Layer>, visibility: boo
             )
         })
         .expect("layer control visibility");
-    Tooltip::new(
+    ui::hint(
         state.map(|s| SharedString::from(t(s.label))),
         center()
             .size(px(22.))
@@ -458,21 +458,22 @@ fn list(app: App, cx: &mut Context<'_>) -> Div {
         .p(px(3.))
         .rounded(px(10.))
         .bg(alpha(c.text, 6));
-    for (name, command) in [
-        ("group", Edit::Group),
-        ("ungroup", Edit::Ungroup),
-        ("arrow-up", Edit::Raise),
-        ("arrow-down", Edit::Lower),
-        ("pencil", Edit::Rename),
+    for (name, label, command) in [
+        ("group", "group-hint", Edit::Group),
+        ("ungroup", "ungroup-hint", Edit::Ungroup),
+        ("arrow-up", "raise-hint", Edit::Raise),
+        ("arrow-down", "lower-hint", Edit::Lower),
+        ("pencil", "rename-hint", Edit::Rename),
     ] {
-        actions = actions.child(
+        actions = actions.child(ui::hint(
+            t(label),
             button(cx, c, name, 14.)
                 .opacity(
                     app.state
                         .map(move |s| if command.enabled(s) { 1. } else { 0.32 }),
                 )
                 .on_click(move |cx| command.run(app, cx)),
-        );
+        ));
     }
     div()
         .items_stretch()
@@ -498,7 +499,16 @@ fn list(app: App, cx: &mut Context<'_>) -> Div {
                     .text_color(c.muted)
                     .flex_1(),
                 )
-                .child(
+                .child(ui::hint(
+                    app.state.map(|s| {
+                        solor::SharedString::from(t(
+                            if s.editor().is_some_and(|e| !e.layer_tree.folded.is_empty()) {
+                                "expand-all-layers"
+                            } else {
+                                "collapse-all-layers"
+                            },
+                        ))
+                    }),
                     button(cx, c, "list-collapse", 16.)
                         .text_color(c.muted)
                         .on_click(move |cx| {
@@ -517,7 +527,7 @@ fn list(app: App, cx: &mut Context<'_>) -> Div {
                                 }
                             })
                         }),
-                ),
+                )),
         )
         .child(empty(c, "layers", t("layers-empty")).display(rows.map(|n| ui::show(*n == 0))))
         .child(
@@ -570,11 +580,12 @@ pub fn sidebar(app: App, cx: &mut Context<'_>) -> Div {
                                 .on_click(move |cx| cx.set(assets, true)),
                         ),
                 )
-                .child(
+                .child(ui::hint(
+                    t("collapse-sidebar"),
                     button(cx, c, "chevrons-left", 16.)
                         .text_color(c.muted)
                         .on_click(move |cx| cx.set(open, false)),
-                );
+                ));
             ui::sidebar(app, 280.)
                 .display(open.map(|v| ui::show(*v)))
                 .left(px(14.))
@@ -583,15 +594,5 @@ pub fn sidebar(app: App, cx: &mut Context<'_>) -> Div {
                 .child(crate::assets::view(app, cx).display(assets.map(|v| ui::show(*v))))
                 .child(list(app, cx).display(layers.map(|v| ui::show(*v))))
         })
-        .child(
-            button(cx, c, "chevrons-right", 16.)
-                .absolute()
-                .display(open.map(|v| ui::show(!*v)))
-                .top(px(14.))
-                .left(px(14.))
-                .size(px(38.))
-                .rounded(px(16.))
-                .bg(c.panel)
-                .on_click(move |cx| cx.set(open, true)),
-        )
+        .child(ui::expand_sidebar(cx, c, open, true))
 }

@@ -437,7 +437,7 @@ fn endpoint_discovers_instances_and_manages_scoped_document_tabs(cx: &mut TestAp
     );
     assert!(listed["result"]["windows"][0]["open_errors"][0]["message"].is_string());
     cx.update(|cx| {
-        cx.remove_global::<transport::Server>();
+        cx.remove_global::<Endpoint>();
     });
     #[cfg(unix)]
     {

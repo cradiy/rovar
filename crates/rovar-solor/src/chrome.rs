@@ -4,8 +4,9 @@ use crate::{
     ui::{Menu, Palette, alpha, button, center, icon, menu_button, row},
 };
 use solor::{
-    Context, Div, Instant, ScrollHandle, Styled, div,
+    Context, Div, Instant, ScrollHandle, SharedString, Signal, Styled, div,
     layout::{Origin, Size},
+    pointer::ScrollDelta,
     px, rgba, svg, text,
 };
 use solor_platform::WindowHandle;
@@ -26,6 +27,9 @@ pub enum Mode {
 
 impl Mode {
     pub fn from_config(config: &serde_json::Value) -> Self {
+        if cfg!(target_family = "wasm") {
+            return Self::Hidden;
+        }
         if !cfg!(target_os = "linux") {
             return Self::Compact;
         }
@@ -111,6 +115,36 @@ impl Frame {
     }
 }
 
+pub fn language_button(app: App) -> Div {
+    menu_button(
+        app,
+        Menu::Language,
+        row()
+            .h(px(30.))
+            .px(px(8.))
+            .gap(px(8.))
+            .child(icon("languages", 16.))
+            .child(icon("chevron-down", 12.)),
+    )
+}
+
+fn tab_marker(app: App, index: Signal<usize>, cx: &mut Context<'_>) -> solor::Label {
+    let c = app.colors;
+    let mark = cx
+        .derived(move |r| {
+            let tab = r.read(app.state)?.tabs.get(*r.read(index)?);
+            Ok(match tab {
+                Some(t) if t.error.is_some() => ("!", c.danger),
+                Some(t) if t.saving || t.dirty() => ("·", c.accent),
+                _ => ("", c.accent),
+            })
+        })
+        .expect("document save status");
+    text(mark.map(|(label, _)| SharedString::from(*label)))
+        .text_color(mark.map(|(_, color)| *color))
+        .display(mark.map(|(label, _)| crate::ui::show(!label.is_empty())))
+}
+
 pub fn titlebar(app: App, cx: &mut Context<'_>) -> Div {
     let c = app.colors;
     let tabs = app.headers;
@@ -186,11 +220,7 @@ pub fn titlebar(app: App, cx: &mut Context<'_>) -> Div {
                             .truncate(),
                     ),
                 )
-                .child(
-                    text("·")
-                        .text_color(c.accent)
-                        .display(header.map(|h| crate::ui::show(h.dirty))),
-                )
+                .child(tab_marker(app, state.index, cx))
                 .child(
                     button(cx, c, "x", 12.)
                         .size(px(20.))
@@ -201,28 +231,7 @@ pub fn titlebar(app: App, cx: &mut Context<'_>) -> Div {
             records::menu(app, body, path, records::Source::Tab)
         })
         .hover_preview_delay(Duration::from_millis(420))
-        .render_preview(move |tab, cx| {
-            div()
-                .w_full()
-                .items_stretch()
-                .p(px(10.))
-                .gap(px(10.))
-                .child(
-                    div()
-                        .px(px(2.))
-                        .min_w(px(0.))
-                        .max_h(px(56.))
-                        .overflow_hidden()
-                        .text_size(px(13.))
-                        .text_color(c.text)
-                        .child(text(tab.title.clone())),
-                )
-                .child(
-                    home::tab_preview(app, cx, tab.id.as_str())
-                        .w_full()
-                        .h(px(168.)),
-                )
-        })
+        .render_preview(move |tab, cx| home::tab_preview(app, cx, tab.id.as_str()))
         .middle_click_close(true)
         .reorderable(true)
         .min_tab_width(px(TAB_MIN))
@@ -255,6 +264,11 @@ pub fn titlebar(app: App, cx: &mut Context<'_>) -> Div {
             s.preview_bg = c.surface.into();
             s.preview_border_color = c.border;
         });
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    let strip = {
+        let window = cx.read(app.state).expect("workspace").window.clone();
+        window.bind_tabs(app, cx, strip)
+    };
     let (track, metrics) = ScrollHandle::with_metrics_signal(cx);
     let reveal = cx
         .derived(move |r| {
@@ -314,8 +328,10 @@ pub fn titlebar(app: App, cx: &mut Context<'_>) -> Div {
             cx.focus(app.focus)?;
             cx.update_in_place(app.state, |s| s.activate(None))
         });
-    row()
-        .pl(px(10.))
+    let bar = row();
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    let bar = app.tab_drop(bar);
+    bar.pl(px(10.))
         .pr(px(10.))
         .gap(px(6.))
         .child(menu_button(
@@ -339,6 +355,16 @@ pub fn titlebar(app: App, cx: &mut Context<'_>) -> Div {
                 .overflow_x_auto()
                 .scrollbar_width(px(0.))
                 .track_scroll(&track)
+                .on_scroll(move |event, cx| {
+                    if event.delta.x == px(0.) {
+                        track.scroll_by(ScrollDelta {
+                            x: event.delta.y,
+                            y: px(0.),
+                        })?;
+                        cx.stop_propagation();
+                    }
+                    Ok(())
+                })
                 .window_drag_region()
                 .child(strip),
         )
@@ -364,18 +390,10 @@ pub fn titlebar(app: App, cx: &mut Context<'_>) -> Div {
                     row()
                         .display(active.map(|a| crate::ui::show(a.is_some())))
                         .gap(px(4.))
+                        .child(crate::servers::badge(app, cx))
                         .child(action(cx, false))
                         .child(action(cx, true)),
                 )
-                .child(menu_button(
-                    app,
-                    Menu::Language,
-                    row()
-                        .h(px(30.))
-                        .px(px(8.))
-                        .gap(px(8.))
-                        .child(icon("languages", 16.))
-                        .child(icon("chevron-down", 12.)),
-                ))
+                .child(language_button(app))
         })
 }

@@ -4,20 +4,22 @@ pub(crate) mod corners;
 mod create;
 pub(crate) mod crop;
 pub(crate) mod gradient;
+pub(crate) mod import;
 mod interaction;
 mod picking;
 pub mod render;
 mod spacing;
-pub(crate) mod svg;
 pub(crate) mod typography;
 pub(crate) mod vector;
 
 pub use clipboard::Clipboard;
+pub(crate) use clipboard::copy;
 pub use commands::{Edit, MenuTarget, menu as context_menu};
 pub use create::SHAPES;
+pub(crate) use interaction::review;
 pub use interaction::{Gesture, ResizeFrame, key, modifiers, select, shape_label};
 pub use picking::LayerPicker;
-pub use typography::{Cache, measure};
+pub use typography::{Cache, font_families, measure};
 
 use crate::{
     app::App,
@@ -32,7 +34,7 @@ pub fn choose(app: App, cx: &mut Context<'_>, tool: Tool) -> Result<()> {
     cx.set(app.menu, None)?;
     cx.focus(app.focus)?;
     if let Some(kind) = create::media_kind(tool) {
-        return create::import(app, cx, kind, None);
+        return app.imports.start(app, cx, kind, None);
     }
     cx.update_in_place(app.state, |studio| {
         studio.gesture.pen = None;
@@ -44,18 +46,14 @@ pub fn choose(app: App, cx: &mut Context<'_>, tool: Tool) -> Result<()> {
 }
 
 pub fn insets(app: App, cx: &Context<'_>) -> Result<(f32, f32)> {
-    Ok((
-        if *cx.read(app.assets.sidebar)? {
-            294.
-        } else {
-            0.
-        },
-        if *cx.read(app.assets.inspector)? {
-            302.
-        } else {
-            0.
-        },
+    Ok(panel_insets(
+        *cx.read(app.assets.sidebar)?,
+        *cx.read(app.assets.inspector)?,
     ))
+}
+
+pub fn panel_insets(left: bool, right: bool) -> (f32, f32) {
+    (if left { 294. } else { 0. }, if right { 302. } else { 0. })
 }
 
 #[derive(Clone, Copy)]

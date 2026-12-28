@@ -3,13 +3,6 @@ use std::collections::BTreeSet;
 
 const RETENTION: u64 = 7 * 24 * 60 * 60;
 
-pub(super) fn now() -> u64 {
-    web_time::SystemTime::now()
-        .duration_since(web_time::SystemTime::UNIX_EPOCH)
-        .unwrap_or_default()
-        .as_secs()
-}
-
 pub(super) fn namespace(root: &Path) -> Result<fs::File> {
     let file = fs::OpenOptions::new()
         .read(true)

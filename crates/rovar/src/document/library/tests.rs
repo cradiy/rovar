@@ -128,7 +128,7 @@ fn catalog_recovers_editable_components_and_failed_overwrite_keeps_original(
 fn sync_catalog_rejects_stale_files_and_detects_deletion_and_restoration(
     cx: &mut gpui::TestAppContext,
 ) {
-    use crate::remote::{Remote, tests::identity};
+    use crate::remote::{Remote, Shared, tests::identity};
     let root = tempfile::tempdir().unwrap();
     let remote = cx.update(|cx| Remote::shared(root.path(), cx));
     let (connection, directory) = remote.update(cx, |remote, cx| {
@@ -236,7 +236,7 @@ fn sync_catalog_rejects_stale_files_and_detects_deletion_and_restoration(
 fn library_refresh_retries_a_changed_session_and_keeps_corrupt_entries(
     cx: &mut gpui::TestAppContext,
 ) {
-    use crate::remote::{Remote, tests::identity};
+    use crate::remote::{Remote, Shared, tests::identity};
     let root = tempfile::tempdir().unwrap();
     let remote = cx.update(|cx| Remote::shared(root.path(), cx));
     let (connection, library_root) = remote.update(cx, |remote, cx| {

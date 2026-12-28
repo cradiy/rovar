@@ -27,12 +27,12 @@ fn history_requests_are_revision_guarded_and_retries_never_replay_again(cx: &mut
         let before = w.snapshot_page(cx);
         let undo = history_request(w, false);
         let revision = w.document_revision();
-        let bytes = w.agent.receipt_bytes;
-        w.agent.receipt_bytes = p::MAX_RECEIPT_BYTES;
+        let bytes = *model::receipt_bytes(&mut w.agent);
+        *model::receipt_bytes(&mut w.agent) = p::MAX_RECEIPT_BYTES;
         assert_eq!(execute(w, &undo, window, cx).unwrap_err().code, "LIMIT_REACHED");
         assert_eq!(w.document_revision(), revision);
         assert!(w.snapshot_page(cx) == before);
-        w.agent.receipt_bytes = bytes;
+        *model::receipt_bytes(&mut w.agent) = bytes;
         w.history.borrow_mut().begin_preview();
         assert_eq!(execute(w, &undo, window, cx).unwrap_err().code, "BUSY");
         w.history.borrow_mut().end_preview(false);

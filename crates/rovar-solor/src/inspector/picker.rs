@@ -253,7 +253,21 @@ pub(super) fn trigger(app: App, menu: Menu, el: Div) -> Div {
             let Some(e) = cx.read(app.state)?.editor() else {
                 return Ok(());
             };
-            if !selected(e).is_some_and(|id| e.layer_editable(id)) {
+            let editable = match menu {
+                Menu::Picker(field) if field.source == super::Source::Batch => {
+                    cx.read(app.batch)?.is_some_and(|b| b.fill.is_some())
+                }
+                Menu::Picker(field)
+                    if matches!(
+                        field.source,
+                        super::Source::Effect | super::Source::BatchStroke
+                    ) =>
+                {
+                    field.paint(e).is_some()
+                }
+                _ => selected(e).is_some_and(|id| e.layer_editable(id)),
+            };
+            if !editable {
                 return Ok(());
             }
             cx.set(app.menu, Some(menu))?;

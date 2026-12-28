@@ -1,11 +1,11 @@
 use crate::{
     app::{App, Studio, records},
-    ui::{Menu, Palette, alpha, center, icon, menu_button, row, show},
+    ui::{self, Menu, Palette, alpha, center, icon, menu_button, row, show},
 };
 use rovar_core::session::{FileSort, PAGE_SIZE, Recent};
 use rovar_i18n::{count, message, t};
 use solor::{
-    Context, Div, ScrollHandle, SharedString, Styled, color_stop, component, div, image,
+    Context, Div, ScrollHandle, SharedString, Styled, color_stop, component, div,
     layout::{Origin, Size},
     linear_gradient, px,
     style::{BoxShadow, ObjectFit},
@@ -14,10 +14,8 @@ use solor::{
 };
 use solor::{Signal, SignalVec};
 use solor_widgets::{Pagination, PaginationItemKind};
-use std::{
-    rc::Rc,
-    time::{SystemTime, UNIX_EPOCH},
-};
+use std::rc::Rc;
+use web_time::{SystemTime, UNIX_EPOCH};
 
 fn art(primary: bool, c: Palette) -> Div {
     let mut art = div()
@@ -170,6 +168,32 @@ fn start(app: App, cx: &mut Context<'_>, primary: bool) -> Div {
         })
 }
 
+#[cfg(not(target_family = "wasm"))]
+fn cover_image(path: std::path::PathBuf) -> impl solor::IntoElement {
+    solor::image(path)
+        .w_full()
+        .h_full()
+        .object_fit(ObjectFit::Contain)
+}
+
+#[cfg(target_family = "wasm")]
+fn cover_image(path: std::path::PathBuf) -> impl solor::IntoElement {
+    component(move |cx| {
+        let image = cx.signal(None::<solor::ImageAsset>);
+        cx.spawn(move |cx| async move {
+            let bytes = crate::storage::file(path).read().await?;
+            let asset = solor::ImageAsset::from_bytes(&bytes)?;
+            cx.update_in_place(image, |slot| *slot = Some(asset))
+        });
+        div().w_full().h_full().paint(move |cx| {
+            if let Some(asset) = cx.read(image)? {
+                cx.paint_image(Default::default(), cx.size, asset, ObjectFit::Contain)?;
+            }
+            Ok(())
+        })
+    })
+}
+
 fn preview(app: App, cx: &mut Context<'_>, key: Signal<Recent>, container: Div, card: bool) -> Div {
     let c = app.colors;
     let file = cx.read(key).expect("preview file");
@@ -195,12 +219,7 @@ fn preview(app: App, cx: &mut Context<'_>, key: Signal<Recent>, container: Div, 
                     .border(px(1.))
                     .border_color(alpha(c.text, 21))
             })
-            .child(
-                image(previews.join(name))
-                    .w_full()
-                    .h_full()
-                    .object_fit(ObjectFit::Contain),
-            )
+            .child(cover_image(previews.join(name)))
     };
     if file.preview.is_some()
         || studio
@@ -225,13 +244,13 @@ fn preview(app: App, cx: &mut Context<'_>, key: Signal<Recent>, container: Div, 
             }
         };
         let preview = cx.update_in_place(app.state, |studio| {
-            let file = studio
-                .library
-                .session
+            let mut session = studio.library.session.borrow_mut();
+            let file = session
                 .recent
                 .iter_mut()
                 .find(|f| f.path == path && f.modified == modified)?;
             let name = file.preview.get_or_insert(name).clone();
+            drop(session);
             if let Some(tab) = studio.tab_at_mut(&path)
                 && tab.file.modified == modified
                 && !tab.dirty()
@@ -251,22 +270,73 @@ fn preview(app: App, cx: &mut Context<'_>, key: Signal<Recent>, container: Div, 
 }
 
 pub fn tab_preview(app: App, cx: &mut Context<'_>, id: &str) -> Div {
-    let container = center()
-        .overflow_hidden()
-        .rounded(px(7.))
-        .bg(app.colors.workspace);
-    let Some(file) = cx
-        .read(app.state)
-        .expect("workspace")
+    let c = app.colors;
+    let studio = cx.read(app.state).expect("workspace");
+    let Some(file) = studio
         .tabs
         .iter()
         .find(|t| t.file.path.to_string_lossy() == id)
         .map(|tab| tab.file.clone())
     else {
-        return container;
+        return div();
     };
+    let mut card = div()
+        .w_full()
+        .items_stretch()
+        .p(px(10.))
+        .gap(px(10.))
+        .child(
+            div()
+                .px(px(2.))
+                .min_w(px(0.))
+                .max_h(px(56.))
+                .overflow_hidden()
+                .text_size(px(13.))
+                .text_color(c.text)
+                .child(text(file.title.clone())),
+        );
+    {
+        let remote = studio.library.servers.read();
+        if let Some(link) = remote.link(&file.path)
+            && let Some(account) = remote.connection(&link.connection)
+        {
+            let space = if account.space.kind == "team" {
+                "users"
+            } else {
+                "house"
+            };
+            card = card.child(
+                row()
+                    .px(px(2.))
+                    .gap(px(7.))
+                    .text_size(px(11.))
+                    .text_color(c.muted)
+                    .child(icon("user", 12.))
+                    .child(
+                        div()
+                            .max_w(px(90.))
+                            .min_w(px(0.))
+                            .child(text(account.identity.username.clone()).truncate()),
+                    )
+                    .child(text("·").flex_shrink(0.))
+                    .child(icon(space, 12.))
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w(px(0.))
+                            .child(text(account.space_label()).truncate()),
+                    ),
+            );
+        }
+    }
+    let container = center()
+        .w_full()
+        .h(px(168.))
+        .overflow_hidden()
+        .rounded(px(7.))
+        .bg(c.workspace);
     let key = cx.signal(file);
-    preview(app, cx, key, container, false)
+    card.child(preview(app, cx, key, container, false))
 }
 
 fn blank_canvas(c: Palette) -> Div {
@@ -323,7 +393,7 @@ fn artwork(app: App, key: Signal<Recent>, width: Signal<f32>, cx: &mut Context<'
     preview(app, cx, key, grid, true)
 }
 
-fn elapsed(modified: u64) -> String {
+pub(crate) fn elapsed(modified: u64) -> String {
     let seconds = SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .unwrap_or_default()
@@ -359,17 +429,6 @@ impl Files {
         }
     }
 
-    pub fn refresh_saved(self, cx: &solor::AsyncContext, file: Recent) -> anyhow::Result<()> {
-        let cards = cx.items(self.cards, |items| items.to_vec())?;
-        for (i, key) in cards.into_iter().enumerate() {
-            if cx.read(key, |f| f.path == file.path)? {
-                cx.splice(self.cards, i..i + 1, [file])?;
-                break;
-            }
-        }
-        Ok(())
-    }
-
     pub fn sort(self, app: App, cx: &mut Context<'_>, sort: FileSort) -> anyhow::Result<()> {
         cx.set(self.sort, sort)?;
         self.refresh(app, cx, 0)
@@ -377,6 +436,25 @@ impl Files {
 
     pub fn refresh_current(self, app: App, cx: &mut Context<'_>) -> anyhow::Result<()> {
         self.refresh(app, cx, *cx.read(self.page)?)
+    }
+
+    #[cfg(target_family = "wasm")]
+    pub fn signed_out(self, cx: &solor::AsyncContext) -> anyhow::Result<()> {
+        cx.set(self.page, 0)?;
+        cx.set(self.total, 0)?;
+        cx.update_in_place(self.query, |q| *q = TextInputState::new(""))?;
+        cx.set(self.all, false)?;
+        let n = cx.items(self.cards, |cards| cards.len())?;
+        cx.splice(self.cards, 0..n, [])
+    }
+
+    pub fn switch_workspace(
+        self,
+        state: Signal<Studio>,
+        cx: &solor::AsyncContext,
+    ) -> anyhow::Result<()> {
+        cx.set(self.page, 0)?;
+        self.refresh_catalog(state, cx)
     }
 
     pub fn refresh_catalog(
@@ -392,7 +470,7 @@ impl Files {
         let sort = cx.read(self.sort, |v| *v)?;
         let page = cx.read(self.page, |v| *v)?;
         let result = cx.read(state, |s| {
-            s.library.session.files(&query, all, sort, page, |_| true)
+            s.library.files(s.source_id(), &query, all, sort, page)
         })?;
         cx.set(self.total, result.total)?;
         cx.set(self.page, result.page)?;
@@ -401,12 +479,13 @@ impl Files {
     }
 
     fn refresh(self, app: App, cx: &mut Context<'_>, page: usize) -> anyhow::Result<()> {
-        let files = cx.read(app.state)?.library.session.files(
+        let studio = cx.read(app.state)?;
+        let files = studio.library.files(
+            studio.source_id(),
             cx.read(self.query)?.text(),
             *cx.read(self.all)?,
             *cx.read(self.sort)?,
             page,
-            |_| true,
         );
         cx.set(self.total, files.total)?;
         cx.set(self.page, files.page)?;
@@ -659,23 +738,39 @@ pub fn view(app: App, cx: &mut Context<'_>) -> Div {
                 .h(px(45.))
                 .justify_between()
                 .child(text(t("home-title")).font_weight(700).text_size(px(28.)))
-                .child(menu_button(
-                    app,
-                    Menu::Source,
+                .child(
                     row()
-                        .h(px(36.))
-                        .max_w(px(260.))
-                        .px(px(12.))
-                        .gap(px(9.))
-                        .rounded(px(9.))
-                        .bg(source_bg)
-                        .on_hover(move |over, cx| cx.set(source_hover, over))
-                        .border(px(1.))
-                        .border_color(c.border)
-                        .child(icon("house", 16.).text_color(c.accent))
-                        .child(text(t("server-local")).text_size(px(13.)).truncate())
-                        .child(icon("chevron-down", 13.).text_color(c.muted)),
-                )),
+                        .child(menu_button(
+                            app,
+                            Menu::Source,
+                            row()
+                                .h(px(36.))
+                                .max_w(px(260.))
+                                .px(px(12.))
+                                .gap(px(9.))
+                                .rounded(px(9.))
+                                .bg(source_bg)
+                                .on_hover(move |over, cx| cx.set(source_hover, over))
+                                .border(px(1.))
+                                .border_color(c.border)
+                                .child_match(
+                                    app.state.map(|s| s.source.as_ref().is_some_and(|w| w.team)),
+                                    move |&team| {
+                                        Some(
+                                            icon(if team { "users" } else { "house" }, 16.)
+                                                .text_color(c.accent),
+                                        )
+                                    },
+                                )
+                                .child(
+                                    text(app.state.map(|s| SharedString::from(s.source_label())))
+                                        .text_size(px(13.))
+                                        .truncate(),
+                                )
+                                .child(icon("chevron-down", 13.).text_color(c.muted)),
+                        ))
+                        .child(refresh_button(app, cx)),
+                ),
         )
         .child(
             row()
@@ -767,4 +862,39 @@ pub fn view(app: App, cx: &mut Context<'_>) -> Div {
         .items_stretch()
         .child(files)
         .child(pagination(app, cx, width))
+}
+
+fn refresh_button(app: App, cx: &mut Context<'_>) -> Div {
+    let c = app.colors;
+    let active = cx
+        .derived(move |r| {
+            r.read(app.server_rows.epoch)?;
+            let s = r.read(app.state)?;
+            Ok(s.source_id()
+                .map(|id| s.library.servers.read().connection_busy(id)))
+        })
+        .expect("remote workspace activity");
+    let button = ui::button(cx, c, "refresh-cw", 16.)
+        .size(px(36.))
+        .rounded(px(9.))
+        .border(px(1.))
+        .border_color(c.border)
+        .text_color(active.map(move |busy| {
+            if *busy == Some(true) {
+                c.accent
+            } else {
+                c.muted
+            }
+        }))
+        .on_click(move |cx| {
+            let studio = cx.read(app.state)?;
+            if let Some(id) = studio.source_id() {
+                studio.library.servers.refresh(id.to_owned());
+            }
+            Ok(())
+        });
+    div()
+        .ml(px(8.))
+        .display(active.map(|remote| show(remote.is_some())))
+        .child(ui::hint(t("server-refresh"), button))
 }

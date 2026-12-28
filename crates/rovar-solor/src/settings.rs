@@ -1,5 +1,5 @@
 use crate::{
-    app::{App, Studio},
+    app::App,
     chrome::{Frame, Mode},
     inspector::{field, typography},
     ui::{self, Menu, Palette, alpha, center, icon, row},
@@ -49,9 +49,9 @@ impl Section {
     }
 }
 
-pub fn font(s: &Studio) -> &str {
+pub fn font(config: &serde_json::Value) -> &str {
     if cfg!(target_os = "linux") {
-        s.library.config["ui_font"]
+        config["ui_font"]
             .as_str()
             .filter(|s| !s.is_empty())
             .unwrap_or(SYSTEM_FONT)
@@ -159,8 +159,13 @@ fn general(app: App) -> Div {
 
 fn appearance(app: App, cx: &mut Context<'_>, frame: &Frame) -> Div {
     let c = app.colors;
-    let s = cx.read(app.state).expect("preferences");
-    let config = &s.library.config;
+    let shared = cx
+        .read(app.state)
+        .expect("preferences")
+        .library
+        .config
+        .clone();
+    let config = &shared.borrow();
     let mut content = div().items_stretch().gap(px(28.)).child(
         card(c).child(choice(
             app,
@@ -176,7 +181,7 @@ fn appearance(app: App, cx: &mut Context<'_>, frame: &Frame) -> Div {
         )),
     );
     if cfg!(target_os = "linux") {
-        let family = typography::family_name(font(s)).to_owned();
+        let family = typography::family_name(font(config)).to_owned();
         let mode = Mode::from_config(config);
         let pending = mode != frame.mode;
         let field = ui::input_frame(app, cx)
@@ -365,6 +370,7 @@ pub fn view(app: App, cx: &mut Context<'_>, frame: &Frame, active: Section) -> D
             Ok(())
         })
         .child(frame.bar(c, row().pl(px(16.)).child(back)))
+        .child(ui::error_banner(app))
         .child(
             div()
                 .flex_1()

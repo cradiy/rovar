@@ -126,8 +126,8 @@ impl Images {
                             };
                             output.draw_pixmap(0, 0, source, &paint, transform, None);
                         }
-                        Picture::Vector(bytes) => {
-                            let Some(svg) = self.vector(asset, bytes) else {
+                        Picture::Vector { source, .. } => {
+                            let Some(svg) = self.vector(asset, source.as_bytes()) else {
                                 return Ok(());
                             };
                             let size = svg.size();

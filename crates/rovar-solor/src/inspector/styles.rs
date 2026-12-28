@@ -140,7 +140,7 @@ impl Browser {
         match scope {
             Scope::Document => self.app.edit(cx, |e| self.field.save_style(e, id, style))?,
             Scope::Library => {
-                if cx.read(self.app.state)?.library.colors.is_none() {
+                if cx.read(self.app.state)?.catalog.colors.is_none() {
                     return cx.set(self.error, t("color-style-library-unavailable").into());
                 }
                 cx.update_in_place(self.app.state, |s| s.save_library_color(id, Some(style)))?;

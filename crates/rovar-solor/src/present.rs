@@ -16,6 +16,7 @@ use rovar_core::{
     },
     viewport::{self, Viewport},
 };
+use rovar_i18n::t;
 use solor::{
     Context, Div, SharedString, SnapshotTransition, Styled, div,
     layout::{Origin, Size},
@@ -446,10 +447,13 @@ fn toolbar(app: App, cx: &mut Context<'_>, motion: &SnapshotTransition) -> Div {
                         }),
                 )
                 .child(div().w(px(1.)).h(px(14.)).bg(c.border))
-                .child(button(cx, c, "rotate-ccw", 16.).on_click(move |cx| {
-                    restart.cancel(cx)?;
-                    start(app, cx)
-                })),
+                .child(crate::ui::hint(
+                    t("prototype-restart"),
+                    button(cx, c, "rotate-ccw", 16.).on_click(move |cx| {
+                        restart.cancel(cx)?;
+                        start(app, cx)
+                    }),
+                )),
         )
         .child(
             center()

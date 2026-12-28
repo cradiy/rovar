@@ -90,8 +90,11 @@ impl StyledText {
             .chain(runs.is_empty().then_some(&self.default))
     }
     pub fn apply(&mut self, range: Range<usize>, change: &StyleChange, whole: bool) {
+        self.apply_with(range, whole, |style| change.apply(style));
+    }
+    fn apply_with(&mut self, range: Range<usize>, whole: bool, edit: impl Fn(&mut TextStyle)) {
         if whole {
-            change.apply(&mut self.default);
+            edit(&mut self.default);
         }
         let mut result = Vec::new();
         for run in self.runs.drain(..) {
@@ -106,7 +109,7 @@ impl StyledText {
                 });
             }
             let mut changed = run.style.clone();
-            change.apply(&mut changed);
+            edit(&mut changed);
             result.push(StyleRun {
                 range: run.range.start.max(range.start)..run.range.end.min(range.end),
                 style: changed,

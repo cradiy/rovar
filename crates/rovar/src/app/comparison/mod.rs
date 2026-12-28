@@ -3,6 +3,7 @@
 use super::*;
 use base64::{Engine, engine::general_purpose::STANDARD};
 use gpui::App;
+use rovar_sync::SnapshotFile;
 use std::{collections::BTreeSet, path::Path};
 
 mod resolution;
@@ -36,13 +37,6 @@ pub(super) struct Panel {
     failed: bool,
     // Embedded media reads lazily from this file, so keep it until preview closes.
     _snapshot: Option<SnapshotFile>,
-}
-
-struct SnapshotFile(PathBuf);
-impl Drop for SnapshotFile {
-    fn drop(&mut self) {
-        let _ = rovar_storage::fs::remove_file(&self.0);
-    }
 }
 
 impl Panel {
@@ -201,26 +195,7 @@ impl Studio {
             .join(format!("{request}.rovar"));
         cx.spawn_in(window, async move |this, cx| {
             let result = async {
-                let client = connection.client();
-                let identity: rovar_api::Identity = client.json("GET", "session", None).await?;
-                anyhow::ensure!(
-                    identity.server_id == connection.identity.server_id
-                        && identity.user_id == connection.identity.user_id,
-                    crate::i18n::t("comparison-account-changed")
-                );
-                let snapshot: rovar_api::Snapshot = client
-                    .json(
-                        "GET",
-                        &format!("spaces/{}/objects/{}", connection.space.id, link.object.id),
-                        None,
-                    )
-                    .await?;
-                anyhow::ensure!(
-                    !snapshot.object.deleted
-                        && snapshot.object.id == link.object.id
-                        && snapshot.object.kind == rovar_api::Kind::Document,
-                    "Document is unavailable"
-                );
+                let snapshot = rovar_sync::review(&connection, &link.object.id).await?;
                 cx.background_executor()
                     .spawn(async move {
                         let file = SnapshotFile(temporary);

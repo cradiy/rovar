@@ -128,7 +128,10 @@ impl TextEditor {
         alpha_only: bool,
         cx: &mut Context<Self>,
     ) {
-        self.apply_style(self.color_change(color, stop, alpha_only), cx);
+        self.apply_style(
+            self.effective_style().color_change(color, stop, alpha_only),
+            cx,
+        );
     }
     pub fn apply_style(&mut self, change: StyleChange, cx: &mut Context<Self>) {
         if self

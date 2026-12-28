@@ -84,12 +84,14 @@ jobs:
           web: 'true'
           cache-key: ci-web
       - name: WASM Clippy
-        run: cargo clippy -p rovar -p rovar-render --target wasm32-unknown-unknown --lib --bins --locked -- -D warnings
+        run: cargo clippy -p rovar -p rovar-render -p rovar-solor --target wasm32-unknown-unknown --lib --bins --locked -- -D warnings
       - uses: cargo-bins/cargo-binstall@307bd5ffcec9b16554d0e7dfc0f1a364b2ceb695
         with:
           version: '1.25.0'
       - name: Install Web build tools
         run: cargo binstall --no-confirm --locked nu@0.99.1 trunk@0.21.14
+      - name: Build Solor Web editor
+        run: nu scripts/web.nu --solor
       - name: Build Web editor and renderer
         run: nu scripts/web.nu
       - name: Check embedded Web server

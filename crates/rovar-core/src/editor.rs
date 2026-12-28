@@ -2,6 +2,8 @@
 //! handler to each text box or use the shared text buffer directly.
 mod appearance;
 mod arrange;
+mod batch;
+pub use batch::{BatchFill, FillEdit};
 mod buffers;
 mod clipboard;
 pub use clipboard::{Duplicate, LayerClipboard, LayerFragment, Paste};
@@ -112,18 +114,19 @@ impl<A: Clone, T> Editor<A, T> {
     }
 
     pub fn selected_shape(&self) -> Option<&Shape<A>> {
-        let id = self.selected_shape?;
+        self.shapes.get(self.shape_index(self.selected_shape?)?)
+    }
+
+    fn shape_index(&self, id: usize) -> Option<usize> {
         self.scene_index
             .borrow()
             .current()
-            .and_then(|index| index.shapes.get(&id))
-            .and_then(|&i| self.shapes.get(i))
-            .filter(|s| s.id == id)
-            .or_else(|| self.shapes.iter().find(|s| s.id == id))
+            .and_then(|index| index.shapes.get(&id).copied())
+            .filter(|&i| self.shapes.get(i).is_some_and(|s| s.id == id))
+            .or_else(|| self.shapes.iter().position(|s| s.id == id))
     }
 
-    fn selected_text_index(&self) -> Option<usize> {
-        let id = self.selected_text?;
+    fn text_index(&self, id: usize) -> Option<usize> {
         self.scene_index
             .borrow()
             .current()
@@ -132,13 +135,21 @@ impl<A: Clone, T> Editor<A, T> {
             .or_else(|| self.texts.iter().position(|t| t.id == id))
     }
 
+    pub fn text_by_id(&self, id: usize) -> Option<&TextBox<T>> {
+        self.texts.get(self.text_index(id)?)
+    }
+
+    pub fn text_by_id_mut(&mut self, id: usize) -> Option<&mut TextBox<T>> {
+        let index = self.text_index(id)?;
+        self.texts.get_mut(index)
+    }
+
     pub fn selected_text(&self) -> Option<&TextBox<T>> {
-        self.texts.get(self.selected_text_index()?)
+        self.text_by_id(self.selected_text?)
     }
 
     pub fn selected_text_mut(&mut self) -> Option<&mut TextBox<T>> {
-        let index = self.selected_text_index()?;
-        self.texts.get_mut(index)
+        self.text_by_id_mut(self.selected_text?)
     }
 
     pub fn single_selection(&self) -> Option<usize> {

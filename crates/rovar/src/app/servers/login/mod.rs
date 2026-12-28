@@ -14,30 +14,7 @@ impl Studio {
         let request = panel.id;
         panel.username.focus_handle(cx).focus(window, cx);
         cx.spawn_in(window, async move |this, cx| {
-            let result = async {
-                let client = Client::new(&url)?;
-                let info: rovar_api::ServerInfo = client.json("GET", "info", None).await?;
-                anyhow::ensure!(
-                    info.api_version == rovar_api::VERSION,
-                    "Unsupported server API version"
-                );
-                let identity = match client
-                    .json::<rovar_api::Identity>("GET", "session", None)
-                    .await
-                {
-                    Ok(identity) => Some(identity),
-                    Err(error)
-                        if error
-                            .downcast_ref::<crate::remote::HttpError>()
-                            .is_some_and(|e| e.status == 401) =>
-                    {
-                        None
-                    }
-                    Err(error) => return Err(error),
-                };
-                Ok::<_, anyhow::Error>((info, identity))
-            }
-            .await;
+            let result = async { Client::new(&url)?.browser_session().await }.await;
             let _ = this.update_in(cx, |this, window, cx| {
                 let Some(panel) = this.servers.as_mut().filter(|p| p.id == request) else {
                     return;
@@ -60,7 +37,9 @@ impl Studio {
                             }
                         }
                     }
-                    Err(error) => panel.error = Some(error.to_string()),
+                    Err(error) => {
+                        panel.error = Some(crate::remote::HttpError::user_message(&error))
+                    }
                 }
                 cx.notify();
             });

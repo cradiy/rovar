@@ -129,6 +129,17 @@ impl<A: Clone> Property<A> {
         }
     }
 
+    pub fn category(&self) -> (u8, &'static str) {
+        use Property::*;
+        match self {
+            X(_) | Y(_) | Width(_) | Height(_) | Rotation(_) => (1, "prototype-geometry"),
+            Content(_) | FontFamily(_) | FontSize(_) | FontWeight(_) | LineHeight(_)
+            | LetterSpacing(_) | TextAlign(_) => (2, "typography"),
+            Gap(_) | LineGap(_) | Padding(_) | LayoutDirection(_) | LayoutWrap(_) => (3, "layout"),
+            _ => (0, "appearance"),
+        }
+    }
+
     pub fn label(&self) -> &'static str {
         use Property::*;
         match self {

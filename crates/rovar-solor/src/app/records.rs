@@ -13,23 +13,43 @@ use std::path::{Path, PathBuf};
 
 impl Studio {
     fn document_busy(&self, path: &Path) -> bool {
-        self.tabs.iter().enumerate().any(|(i, tab)| {
-            tab.file.path == path
-                && (tab.exporting || (Some(i) == self.active && tab.editor().is_none()))
-        })
+        !self.library.servers.accessible(path)
+            || self.window.other_owner(path).is_some()
+            || self.tabs.iter().enumerate().any(|(i, tab)| {
+                tab.file.path == path
+                    && (tab.exporting || (Some(i) == self.active && tab.editor().is_none()))
+            })
     }
 
-    fn document_title(&self, path: &Path) -> Option<&str> {
+    fn document_title(&self, path: &Path) -> Option<String> {
+        if !self.library.servers.accessible(path) {
+            return None;
+        }
         self.library
             .session
+            .borrow()
             .recent
             .iter()
             .find(|file| file.path == path)
-            .map(|f| f.title.as_str())
+            .map(|f| f.title.clone())
     }
 }
 
 impl Documents {
+    pub(super) fn renamed(&self, cx: &AsyncContext, path: &Path) -> Result<()> {
+        let change = cx.update_in_place(self.state, |s| {
+            let i = s.tabs.iter().position(|t| t.file.path == path)?;
+            let title = s.document_title(path)?;
+            s.tabs[i].file.title.clone_from(&title);
+            Some((i, title))
+        })?;
+        if let Some((i, title)) = change {
+            let item = cx.items(self.headers, |items| items[i])?;
+            cx.update_in_place(item, |header| header.title = title.into())?;
+        }
+        self.home.refresh_catalog(self.state, cx)
+    }
+
     pub(super) async fn set_recent(
         &self,
         cx: &AsyncContext,
@@ -38,7 +58,13 @@ impl Documents {
     ) -> Result<()> {
         let Some(directory) = cx.read(self.state, |studio| {
             (studio.document_title(path).is_some()
-                && studio.library.session.removed_recent.contains(path) == visible)
+                && studio
+                    .library
+                    .session
+                    .borrow()
+                    .removed_recent
+                    .contains(path)
+                    == visible)
                 .then(|| studio.library.directory.clone())
         })?
         else {
@@ -46,13 +72,14 @@ impl Documents {
         };
         storage::set_recent(&directory, path, visible).await?;
         cx.update_in_place(self.state, |studio| {
-            let removed = &mut studio.library.session.removed_recent;
+            let removed = &mut studio.library.session.borrow_mut().removed_recent;
             if visible {
                 removed.remove(path);
             } else {
                 removed.insert(path.into());
             }
         })?;
+        self.window.refresh_others();
         self.home.refresh_catalog(self.state, cx)
     }
 
@@ -63,7 +90,7 @@ impl Documents {
             (path.parent() == Some(library.directory.join("documents").as_path())).then(|| {
                 (
                     library.directory.clone(),
-                    library.session.removed_recent.contains(path),
+                    library.session.borrow().removed_recent.contains(path),
                     studio.document_busy(path),
                 )
             })
@@ -73,14 +100,16 @@ impl Documents {
         };
         ensure!(!busy, "{}", t("document-busy"));
         storage::delete_file(path).await?;
+        cx.read(self.state, |s| s.library.servers.changed(path, None, true))?;
         self.remove_tab(cx, path, true)?;
         cx.update_in_place(self.state, |studio| {
-            let session = &mut studio.library.session;
+            let mut session = studio.library.session.borrow_mut();
             session.recent.retain(|f| f.path != path);
             session.removed_recent.remove(path);
         })?;
         self.home.refresh_catalog(self.state, cx)?;
-        self.persist_session(cx).await?;
+        self.window.refresh_others();
+        self.persist_session(cx, false).await?;
         if hidden {
             storage::set_recent(&directory, path, true).await?;
         }
@@ -98,8 +127,8 @@ enum Target {
 pub struct Prompts {
     target: Signal<Target>,
     name: Signal<TextInputState>,
-    rename: Signal<bool>,
-    delete: Signal<bool>,
+    pub(super) rename: Signal<bool>,
+    pub(super) delete: Signal<bool>,
 }
 
 impl Prompts {
@@ -120,7 +149,7 @@ impl Prompts {
         let Some(title) = cx.read(app.state)?.document_title(path) else {
             return Ok(());
         };
-        let mut draft = TextInputState::new(title);
+        let mut draft = TextInputState::new(title.as_str());
         draft.select_all();
         cx.update_in_place(self.name, |name| *name = draft)?;
         cx.update_in_place(app.state, Studio::cancel_gesture)?;
@@ -135,18 +164,19 @@ impl Prompts {
         let title = cx.read(self.name)?.text().trim().to_owned();
         cx.set(self.rename, false)?;
         cx.focus(app.focus)?;
-        if title.is_empty() || cx.read(app.state)?.document_title(&path) == Some(&title) {
+        if title.is_empty() || cx.read(app.state)?.document_title(&path).as_ref() == Some(&title) {
             return Ok(());
         }
         let tab = cx.update_in_place(app.state, |studio| {
-            let file = studio
-                .library
-                .session
-                .recent
-                .iter_mut()
-                .find(|f| f.path == path)?;
+            let mut session = studio.library.session.borrow_mut();
+            let file = session.recent.iter_mut().find(|f| f.path == path)?;
             file.title.clone_from(&title);
-            studio.request(Request::Save);
+            studio
+                .library
+                .servers
+                .changed(&path, Some(title.clone()), false);
+            studio.window.broadcast(|| Request::Renamed(path.clone()));
+            studio.request(Request::Save(path.clone()));
             let index = studio.tabs.iter().position(|tab| tab.file.path == path)?;
             studio.tabs[index].file.title.clone_from(&title);
             Some(index)
@@ -208,18 +238,22 @@ impl Prompts {
                     let (title, hint, name) = match target {
                         Target::Document(path) => (
                             "delete-document-title",
-                            "delete-document-hint",
+                            if studio.library.servers.is_local(path) {
+                                "delete-document-hint"
+                            } else {
+                                "delete-server-document-hint"
+                            },
                             studio.document_title(path),
                         ),
                         Target::Page(id) => (
                             "page-delete",
                             "page-delete-hint",
                             studio.editor().and_then(|e| {
-                                Some(e.pages.entries[e.pages.index(id)?].page.name.as_str())
+                                Some(e.pages.entries[e.pages.index(id)?].page.name.clone())
                             }),
                         ),
                     };
-                    let name = name.unwrap_or_default().to_owned();
+                    let name = name.unwrap_or_default();
                     div()
                         .items_stretch()
                         .gap(px(16.))

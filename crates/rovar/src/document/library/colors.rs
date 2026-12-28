@@ -1,49 +1,9 @@
 use super::*;
-use crate::scene::color_styles::{ColorStyle, Palette};
+use crate::scene::color_styles::ColorStyle;
 
-#[derive(Clone)]
-pub(crate) struct Change {
-    pub value: Option<ColorStyle>,
-    pub name: Option<String>,
-}
-
-pub(crate) type Changes = std::collections::BTreeMap<String, Change>;
-
-pub(crate) fn update(directory: &Path, changes: Changes) -> Result<Palette> {
-    let mut palette = read(directory)?;
-    if changes.is_empty() {
-        return Ok(palette);
-    }
-    for (id, change) in changes {
-        ensure!(uuid::Uuid::parse_str(&id).is_ok(), "Invalid color style ID");
-        if let Some(value) = change.value {
-            value.validate()?;
-            palette.insert(id, value);
-        } else {
-            palette.remove(&id);
-        }
-    }
-    crate::remote::write_atomic(
-        &directory.join("colors.json"),
-        &serde_json::to_vec(&palette)?,
-    )?;
-    Ok(palette)
-}
-
-pub(crate) fn read(directory: &Path) -> Result<Palette> {
-    match rovar_storage::fs::read(directory.join("colors.json")) {
-        Ok(bytes) => {
-            let palette: Palette = serde_json::from_slice(&bytes)?;
-            for (id, style) in &palette {
-                ensure!(uuid::Uuid::parse_str(id).is_ok(), "Invalid color style ID");
-                style.validate()?;
-            }
-            Ok(palette)
-        }
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(Palette::new()),
-        Err(error) => Err(error.into()),
-    }
-}
+#[cfg(test)]
+pub(crate) use rovar_sync::library::read;
+pub(crate) use rovar_sync::library::{Change, Changes, update};
 
 impl Library {
     pub fn set_color(
@@ -83,7 +43,7 @@ impl Library {
         self.error = None;
         let changes = std::mem::take(&mut self.color_changes);
         let directory = self.directory.clone();
-        let remote = crate::remote::Remote::existing(cx)
+        let remote = crate::remote::existing(cx)
             .filter(|remote| remote.read(cx).library_session(&directory).is_some());
         let task = if let Some(remote) = remote {
             remote.update(cx, |remote, cx| {

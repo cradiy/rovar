@@ -76,6 +76,11 @@ pub struct Tree {
 }
 
 impl Tree {
+    #[cfg(any(unix, windows))]
+    pub(crate) fn busy(self, cx: &solor::ReadContext<'_>) -> Result<bool> {
+        Ok(cx.read(self.drag)?.is_some() || cx.read(self.renaming)?.is_some())
+    }
+
     pub fn new(cx: &mut Context<'_>) -> Self {
         Self {
             drag: cx.signal(None),

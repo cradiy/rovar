@@ -63,6 +63,27 @@ impl Default for TextStyle {
     }
 }
 impl TextStyle {
+    pub fn color_change(&self, color: Rgba, stop: usize, alpha_only: bool) -> StyleChange {
+        if self.fill_mode == FillMode::Linear {
+            let mut gradient = self.gradient.clone();
+            let id = gradient.stop(stop).map_or(gradient.stops()[0].id, |s| s.id);
+            let target = &mut gradient.stop_mut(id).unwrap().color;
+            if alpha_only {
+                target.a = color.a;
+            } else {
+                *target = Rgba {
+                    a: target.a,
+                    ..color
+                };
+            }
+            StyleChange::Gradient(gradient)
+        } else if alpha_only {
+            StyleChange::Opacity(color.a)
+        } else {
+            StyleChange::Color(color)
+        }
+    }
+
     pub fn editable_color(&self, stop: usize) -> Rgba {
         if self.fill_mode == FillMode::Linear {
             self.gradient

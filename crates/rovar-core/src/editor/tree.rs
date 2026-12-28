@@ -102,7 +102,7 @@ impl<A: Clone + PartialEq, T> Editor<A, T> {
         rows
     }
 
-    fn identities(&self) -> impl Iterator<Item = (usize, uuid::Uuid)> + '_ {
+    pub fn identities(&self) -> impl Iterator<Item = (usize, uuid::Uuid)> + '_ {
         self.boards
             .iter()
             .map(|n| (n.id, n.uid))

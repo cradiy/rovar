@@ -110,7 +110,7 @@ impl Cache {
         file.write_all(&serde_json::to_vec(&Checkpoint {
             offset: self.offset,
             checksum: hex::encode(self.hash.clone().finalize()),
-            updated: cleanup::now(),
+            updated: now(),
         })?)?;
         file.sync_all()?;
         drop(file);
@@ -145,7 +145,7 @@ impl Cache {
 
 impl Client {
     pub fn cleanup_downloads(root: &Path) -> Result<()> {
-        cleanup::sweep(root, cleanup::now(), 512 * 1024 * 1024)
+        cleanup::sweep(root, now(), 512 * 1024 * 1024)
     }
     /// Returns a locked, verified file positioned at its start. Incomplete files
     /// and integrity checkpoints stay in the app cache across retries/restarts.

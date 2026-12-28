@@ -84,10 +84,17 @@ impl Studio {
             )
             .child(div().text_size(px(13.)).truncate().child(title))
             .child(
-                div()
-                    .text_size(px(12.))
-                    .text_color(MUTED.color())
-                    .child(t("delete-document-hint")),
+                div().text_size(px(12.)).text_color(MUTED.color()).child(t(
+                    if self
+                        .deleting_document
+                        .as_ref()
+                        .is_some_and(|path| self.remote.read(cx).link(path).is_some())
+                    {
+                        "delete-server-document-hint"
+                    } else {
+                        "delete-document-hint"
+                    },
+                )),
             )
             .child(
                 div()

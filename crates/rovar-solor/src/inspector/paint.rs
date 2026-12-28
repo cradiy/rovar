@@ -22,6 +22,11 @@ pub(super) struct Paint<'a> {
     pub linked: Option<&'a str>,
 }
 
+pub(super) fn hex(color: Rgba) -> String {
+    let c = color::rgba(color);
+    format!("{:02X}{:02X}{:02X}", c.red, c.green, c.blue)
+}
+
 impl Paint<'_> {
     pub fn stop(&self, id: Option<usize>) -> Option<usize> {
         match self.mode {
@@ -43,8 +48,7 @@ impl Paint<'_> {
     }
 
     pub fn hex(&self, stop: Option<usize>) -> String {
-        let c = color::rgba(self.sample(stop));
-        format!("{:02X}{:02X}{:02X}", c.red, c.green, c.blue)
+        hex(self.sample(stop))
     }
 
     pub fn fill(&self) -> solor::Fill {
@@ -141,17 +145,22 @@ impl Field {
     }
 
     pub(super) fn paint(self, e: &Canvas) -> Option<Paint<'_>> {
-        if self.source == Source::Effect {
+        if matches!(self.source, Source::Effect | Source::Batch) {
             static GRADIENT: std::sync::LazyLock<LinearGradient> =
                 std::sync::LazyLock::new(LinearGradient::default);
-            let effect = effects::get(e, self.index)?;
+            let (color, hidden) = if self.source == Source::Batch {
+                (super::Batch::read(e)?.fill?.color, false)
+            } else {
+                let effect = effects::get(e, self.index)?;
+                (effect.color()?, !effect.enabled())
+            };
             return Some(Paint {
                 mode: FillMode::Solid,
-                color: effect.color()?,
+                color,
                 gradient: &GRADIENT,
                 image: None,
                 opacity: 1.,
-                hidden: !effect.enabled(),
+                hidden,
                 linked: None,
             });
         }
@@ -177,7 +186,16 @@ impl Field {
             let bg = self.background();
             return Some(Paint {
                 mode: if bg { FillMode::Solid } else { style.fill_mode },
-                color: if bg { style.background? } else { style.color },
+                color: if bg {
+                    style.background.or_else(|| {
+                        t.editor
+                            .styles
+                            .in_range(t.editor.style_range())
+                            .find_map(|s| s.background)
+                    })?
+                } else {
+                    style.color
+                },
                 gradient: &style.gradient,
                 image: None,
                 opacity: 1.,
@@ -248,6 +266,10 @@ impl Field {
     }
 
     pub fn set_color(self, e: &mut Canvas, color: Rgba) {
+        if self.source == Source::Batch {
+            super::batch::set_color(e, color);
+            return;
+        }
         let Some(paint) = self.paint(e) else { return };
         let stop = paint.stop(self.stop).unwrap_or_default();
         let current = paint.sample(self.stop);
@@ -255,7 +277,7 @@ impl Field {
             a: current.a,
             ..color
         };
-        if current == next {
+        if current == next && !self.mixed_text(e) {
             return;
         }
         if self.source == Source::Effect {
@@ -269,15 +291,8 @@ impl Field {
                 stroke.color = next;
                 stroke.color_style = None;
             });
-        } else if self.source == Source::Layer
-            && let Some(text) = e.selected_text()
-        {
-            let change = if self.background() {
-                StyleChange::BackgroundColor(next)
-            } else {
-                text.editor.color_change(next, stop, false)
-            };
-            style(e, change);
+        } else if self.source == Source::Layer && e.selected_text.is_some() {
+            self.set_run_color(e, next);
         } else {
             self.edit(
                 e,
@@ -297,33 +312,19 @@ impl Field {
 
     pub(super) fn stop_alpha(self, e: &mut Canvas, alpha: f32) {
         let Some(id) = self.stop else { return };
-        if self.source == Source::Layer
-            && let Some(text) = e.selected_text()
-        {
-            let change = text.editor.color_change(
-                Rgba {
-                    a: alpha,
-                    ..Default::default()
-                },
-                id,
-                true,
-            );
-            style(e, change);
-        } else {
-            self.edit(
-                e,
-                |s| {
-                    if let Some(c) = s.paint_color_mut(id, self.stroke) {
-                        c.a = alpha
-                    }
-                },
-                |b| {
-                    if let Some(c) = b.editable_color_mut(id) {
-                        c.a = alpha
-                    }
-                },
-            )
-        }
+        self.edit(
+            e,
+            |s| {
+                if let Some(c) = s.paint_color_mut(id, self.stroke) {
+                    c.a = alpha
+                }
+            },
+            |b| {
+                if let Some(c) = b.editable_color_mut(id) {
+                    c.a = alpha
+                }
+            },
+        )
     }
 
     pub fn set_mode(self, e: &mut Canvas, mode: FillMode) {

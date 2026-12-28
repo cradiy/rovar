@@ -223,7 +223,7 @@ impl LayerPicker {
                 .cursor_pointer()
                 .on_click(move |cx| self.select(app, cx, id));
         }
-        Tooltip::new(details, body)
+        crate::ui::hint(details, body)
             .side(TooltipSide::Right)
             .show_delay(Duration::from_millis(900))
     }

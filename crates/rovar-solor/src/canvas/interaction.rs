@@ -18,13 +18,16 @@ use rovar_core::{
 };
 use rovar_i18n::{message, t};
 use solor::{
-    Context, Div, Instant, Styled,
+    AnchorOptions, Context, Div, Overlay, OverlayAlignment, OverlayPlacement, ParentElement,
+    Styled, component, div,
     keyboard::{Key, KeyDownContext, KeyEvent, Shortcut},
     layout::{Origin, Size},
     pointer::{Modifiers, PointerButton, PointerEvent, PointerId},
+    px,
     style::Cursor,
+    text,
 };
-use std::{cell::Cell, time::Duration};
+use std::cell::Cell;
 use uuid::Uuid;
 
 use crate::{
@@ -49,7 +52,7 @@ pub struct Gesture {
     pub space: bool,
     pub(super) inactive_layer: Option<usize>,
     pub(super) context_origin: Point,
-    last: Option<(Instant, usize, Point)>,
+    clicks: crate::ui::DoubleClick,
 }
 
 pub struct Motion {
@@ -291,7 +294,7 @@ impl Gesture {
             Action::Pan(editor.view.pan)
         } else if let Some(action) = handle {
             if matches!(action, Action::Gradient(_)) {
-                self.last = None;
+                self.clicks.clear();
                 editor.history.borrow_mut().begin_preview();
             }
             action
@@ -341,18 +344,6 @@ impl Gesture {
         });
     }
 
-    fn double_click(&mut self, id: usize, screen: Point) -> bool {
-        let now = Instant::now();
-        let double = self.last.is_some_and(|(time, last, p)| {
-            let d = screen - p;
-            last == id
-                && now.duration_since(time) < Duration::from_millis(400)
-                && d.x.hypot(d.y) < 5.
-        });
-        self.last = (!double).then_some((now, id, screen));
-        double
-    }
-
     fn pick(
         &mut self,
         editor: &mut Canvas,
@@ -362,24 +353,24 @@ impl Gesture {
     ) -> Option<Action> {
         if let Some(id) = editor.vector_edit {
             if let Some(hit) = vector::hit(editor, p) {
-                let double = self.double_click(id, screen);
+                let double = self.clicks.press(id, screen);
                 return vector::Drag::begin(editor, hit, double).map(Action::Path);
             }
             editor.selected_node = None;
             editor.vector_hover = None;
             if Self::hit_layer(editor, p, screen) == Some(id) {
-                self.last = None;
+                self.clicks.clear();
                 return None;
             }
             editor.end_vector_edit();
-            self.last = None;
+            self.clicks.clear();
         }
         if let Some(drag) = spacing::Drag::begin(editor, screen) {
-            self.last = None;
+            self.clicks.clear();
             return Some(Action::Spacing(drag));
         }
         if let Some((target, true)) = corners::near(editor, screen, self.corner_hover) {
-            if self.double_click(target.id, screen) {
+            if self.clicks.press(target.id, screen) {
                 editor.start_vector_edit(target.id);
                 return None;
             }
@@ -387,14 +378,14 @@ impl Gesture {
             return Some(Action::Corner(Box::new(edit)));
         }
         if let Some(end) = vector::Drag::endpoint(editor, screen) {
-            self.last = None;
+            self.clicks.clear();
             return Some(Action::Path(vector::Drag::line(
                 editor.selected_shape()?,
                 end,
             )));
         }
         if let Some((id, pivot, before)) = rotation_handle(editor, p) {
-            self.last = None;
+            self.clicks.clear();
             return Some(Action::Rotate { id, pivot, before });
         }
         let selected = editor.selection_ids();
@@ -423,10 +414,10 @@ impl Gesture {
             });
         }
         if let Some(id) = Self::hit_layer(editor, p, screen) {
-            let double = !mods.shift && self.double_click(id, screen);
+            let double = !mods.shift && self.clicks.press(id, screen);
             if double && let Some(crop) = editor.layer_crop(id, 0) {
                 select(editor, id, false);
-                self.last = None;
+                self.clicks.clear();
                 self.crop = Some(Box::new(crop));
                 return None;
             }
@@ -458,7 +449,7 @@ impl Gesture {
             }
             Some(Action::Move(editor.before_geometry()))
         } else {
-            self.last = None;
+            self.clicks.clear();
             if !mods.shift {
                 editor.select_layer(None);
             }
@@ -545,7 +536,7 @@ impl Gesture {
         }
         motion.moved = true;
         self.snapping.bypass = mods.alt;
-        self.last = None;
+        self.clicks.clear();
         let shift = mods.shift;
         let start = motion.start;
         let d = world - start;
@@ -829,6 +820,42 @@ pub fn modifiers(app: App, event: &KeyEvent, cx: &mut Context<'_>) -> Result<()>
     })
 }
 
+fn handle_hint(
+    app: App,
+    cx: &mut Context<'_>,
+    key: &'static str,
+    at: solor::Signal<Origin>,
+) -> Div {
+    // The timer belongs to the hovered handle and is cancelled when it unmounts.
+    let visible = cx.signal(false);
+    cx.spawn(move |cx| async move {
+        solor::sleep(std::time::Duration::from_millis(500)).await?;
+        cx.set(visible, true)
+    });
+    let options = AnchorOptions::new()
+        .placement(OverlayPlacement::Above)
+        .alignment(OverlayAlignment::Center)
+        .gap(px(16.));
+    let c = app.colors;
+    let hint = Overlay::new(visible, move || {
+        div()
+            .inert(true)
+            .px(px(9.))
+            .py(px(6.))
+            .bg(c.surface)
+            .rounded(px(7.))
+            .border(px(1.))
+            .border_color(c.border)
+            .text_size(px(12.))
+            .text_color(c.text)
+            .child(text(t(key)).whitespace_nowrap().line_height(px(17.)))
+    })
+    .at_point(at, options)
+    .consume_outside_pointer(false)
+    .on_dismiss(move |cx| cx.set(visible, false));
+    div().absolute().overlay(hint)
+}
+
 pub fn bind(app: App, cx: &mut Context<'_>, canvas: Div) -> Div {
     let s = app.state;
     let port = cx
@@ -848,6 +875,8 @@ pub fn bind(app: App, cx: &mut Context<'_>, canvas: Div) -> Div {
         (d.x.abs() <= 8. && d.y.abs() <= 8.).then_some(source)
     };
     let hover = cx.signal(Cursor::Default);
+    let hint = cx.signal(None::<&'static str>);
+    let hint_at = cx.signal(Origin::default());
     let cursor = cx
         .derived(move |r| {
             let studio = r.read(s)?;
@@ -873,8 +902,12 @@ pub fn bind(app: App, cx: &mut Context<'_>, canvas: Div) -> Div {
         .expect("canvas cursor");
     canvas
         .cursor(cursor)
+        .child_when_some(hint, move |&key| {
+            component(move |cx| handle_hint(app, cx, key, hint_at))
+        })
         .on_hover(move |over, cx| {
             if !over {
+                cx.set(hint, None)?;
                 cx.set(hover, Cursor::Default)?;
                 cx.read(s)?.gesture.pointer.set(None);
                 if cx.read(s)?.gesture.corner_hover.is_some()
@@ -898,6 +931,7 @@ pub fn bind(app: App, cx: &mut Context<'_>, canvas: Div) -> Div {
             Ok(())
         })
         .on_pointer_down(move |event, cx| {
+            cx.set(hint, None)?;
             if event.button == Some(PointerButton::Secondary) && cx.read(s)?.gesture.idle() {
                 cx.focus(app.focus)?;
                 let screen = pos(event.content_position());
@@ -916,7 +950,7 @@ pub fn bind(app: App, cx: &mut Context<'_>, canvas: Div) -> Div {
                         }
                         studio.gesture.inactive_layer = None;
                         studio.gesture.context_origin = origin;
-                        studio.gesture.last = None;
+                        studio.gesture.clicks.clear();
                         return;
                     }
                     let target = Gesture::hit_layer(e, origin, screen).map(|id| {
@@ -927,7 +961,7 @@ pub fn bind(app: App, cx: &mut Context<'_>, canvas: Div) -> Div {
                         }
                     });
                     studio.gesture.context_origin = origin;
-                    studio.gesture.last = None;
+                    studio.gesture.clicks.clear();
                     context_target(studio, target);
                 });
             }
@@ -995,11 +1029,15 @@ pub fn bind(app: App, cx: &mut Context<'_>, canvas: Div) -> Div {
                 } else {
                     corners::near(e, screen, g.corner_hover)
                 };
+                let mut label = None;
                 let next = if let Some(id) = e.vector_edit
                     && !cx.read(s)?.gesture.space
                 {
                     let (segment, cursor) = match vector::hit(e, p) {
-                        Some(vector::Hit::Midpoint(i)) => (Some((id, i)), Cursor::Crosshair),
+                        Some(vector::Hit::Midpoint(i)) => {
+                            label = Some("insert-midpoint");
+                            (Some((id, i)), Cursor::Crosshair)
+                        }
                         Some(vector::Hit::Segment(i, _)) => {
                             ((!e.vector_bend).then_some((id, i)), Cursor::Grab)
                         }
@@ -1016,8 +1054,10 @@ pub fn bind(app: App, cx: &mut Context<'_>, canvas: Div) -> Div {
                     cursor
                 } else if port_hit(cx.read(port)?, event).is_some()
                     || vector::Drag::endpoint(e, screen).is_some()
-                    || rotation_handle(e, p).is_some()
                 {
+                    Cursor::Crosshair
+                } else if !g.space && rotation_handle(e, p).is_some() {
+                    label = Some("rotate-hint");
                     Cursor::Crosshair
                 } else if cx
                     .read(app.paint.points)?
@@ -1047,6 +1087,12 @@ pub fn bind(app: App, cx: &mut Context<'_>, canvas: Div) -> Div {
                         s.gesture.measure_target = measure;
                     })?;
                 }
+                if label.is_some() {
+                    cx.set(hint_at, event.sample.position)?;
+                }
+                if *cx.read(hint)? != label {
+                    cx.set(hint, label)?;
+                }
                 if *cx.read(hover)? != next {
                     cx.set(hover, next)?;
                 }
@@ -1072,11 +1118,74 @@ pub fn bind(app: App, cx: &mut Context<'_>, canvas: Div) -> Div {
             })
         })
         .on_scroll(move |event, cx| {
+            cx.set(hint, None)?;
             let delta = point(-event.delta.x.get(), -event.delta.y.get());
             let anchor = pos(event.pointer.content_position());
             app.edit(cx, |e| {
                 e.view
                     .scroll(anchor, delta, event.pointer.sample.modifiers.secondary())
+            })
+        })
+}
+
+pub(crate) fn review(app: App, cx: &mut Context<'_>) -> Div {
+    let pan = cx.signal(None::<(PointerId, Point, Point)>);
+    solor::div()
+        .absolute()
+        .inset(solor::px(0.))
+        .overflow_hidden()
+        .paint(move |cx| super::render::paint(app, cx))
+        .on_pointer_down(move |event, cx| {
+            let screen = pos(event.content_position());
+            cx.focus(app.focus)?;
+            if event.button == Some(PointerButton::Middle) || cx.read(app.state)?.gesture.space {
+                if let Some(e) = cx.read(app.state)?.review_editor() {
+                    let start = e.view.pan;
+                    cx.capture_pointer();
+                    cx.set(pan, Some((event.pointer_id(), screen, start)))?;
+                }
+            } else if event.is_primary_action() {
+                cx.update_in_place(app.state, |s| {
+                    let Some(e) = s.review_editor_mut() else {
+                        return;
+                    };
+                    if let Some(hit) = Gesture::hit_layer(e, e.view.unproject(screen), screen) {
+                        let mods = event.sample.modifiers;
+                        let id = if mods.secondary() {
+                            hit
+                        } else {
+                            e.group_target(hit)
+                        };
+                        select(e, id, mods.shift);
+                    } else {
+                        e.select_layer(None);
+                    }
+                })?;
+            }
+            Ok(())
+        })
+        .on_pointer_move(move |event, cx| {
+            if let Some((id, start, origin)) = *cx.read(pan)?
+                && id == event.pointer_id()
+            {
+                cx.update_in_place(app.state, |s| {
+                    if let Some(e) = s.review_editor_mut() {
+                        e.view.pan = origin + (pos(event.content_position()) - start);
+                    }
+                })?;
+            }
+            Ok(())
+        })
+        .on_pointer_up(move |_, cx| cx.set(pan, None))
+        .on_pointer_cancel(move |_, cx| cx.set(pan, None))
+        .on_scroll(move |event, cx| {
+            let delta = point(-event.delta.x.get(), -event.delta.y.get());
+            let anchor = pos(event.pointer.content_position());
+            cx.update_in_place(app.state, |s| {
+                if let Some(e) = s.review_editor_mut() {
+                    e.view
+                        .scroll(anchor, delta, event.pointer.sample.modifiers.secondary());
+                }
             })
         })
 }
@@ -1100,10 +1209,7 @@ pub fn key(app: App, event: &KeyEvent, cx: &mut KeyDownContext<'_>) -> Result<()
             Key::BracketRight | Key::Character('}') if mods.shift => Edit::Front.run(app, cx)?,
             Key::BracketLeft => Edit::Lower.run(app, cx)?,
             Key::BracketRight => Edit::Raise.run(app, cx)?,
-            Key::A => app.edit(cx, |e| {
-                e.select_layers(e.layer_ids().into_iter().collect());
-                e.reveal_selected_layer();
-            })?,
+            Key::A => Edit::SelectAll.run(app, cx)?,
             Key::G if mods.shift => Edit::Ungroup.run(app, cx)?,
             Key::G => Edit::Group.run(app, cx)?,
             Key::Digit0 => zoom(app, cx, Zoom::Scale(1.))?,

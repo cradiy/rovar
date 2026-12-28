@@ -1,6 +1,16 @@
+#[cfg(any(unix, windows))]
+mod agent;
+mod comparison;
+mod library;
+mod open_error;
 pub mod records;
+mod sync;
+mod windows;
+pub(crate) use windows::Desktop;
+pub use windows::run;
 
 use std::{
+    collections::VecDeque,
     path::{Path, PathBuf},
     time::Duration,
 };
@@ -26,18 +36,23 @@ use crate::{
 };
 
 pub struct Studio {
+    pub(crate) window: windows::Window,
     pub library: Library,
+    pub source: Option<crate::servers::Workspace>,
+    comparison: Option<Box<comparison::Panel>>,
     pub catalog: assets::Catalog,
     pub tabs: Vec<Tab>,
     pub active: Option<usize>,
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    pending_reorder: Option<(uuid::Uuid, usize)>,
+    open_errors: VecDeque<open_error::OpenError>,
     next: usize,
-    quit_after_export: bool,
+    quitting: bool,
     tx: Sender<Request>,
     shaper: solor::TextShaper,
     pub gesture: canvas::Gesture,
     pub grid_guides: bool,
     pub playback: crate::media::Playback,
-    pub clipboard: Option<canvas::Clipboard>,
     pub scrub: Option<inspector::Scrub>,
 }
 
@@ -48,6 +63,7 @@ pub struct App {
     pub composition: Signal<inspector::Composition>,
     pub resize: Signal<Option<canvas::ResizeFrame>>,
     pub nodes: Signal<Option<canvas::vector::Controls>>,
+    pub batch: Signal<Option<inspector::Batch>>,
     pub headers: SignalVec<TabItem>,
     pub fonts: SignalVec<String>,
     pub images: Signal<crate::media::Images>,
@@ -59,14 +75,19 @@ pub struct App {
     pub paint: inspector::PaintEditor,
     pub prototype: inspector::Prototype,
     pub error: Signal<String>,
+    open_failed: Signal<bool>,
     pub typing: Signal<bool>,
     pub colors: Palette,
     pub home: home::Files,
     pub server_dialog: Signal<bool>,
+    pub spaces_dialog: Signal<bool>,
+    pub server_destination: Signal<crate::servers::Destination>,
+    pub server_status: Signal<Option<crate::servers::Status>>,
+    pub server_rows: crate::servers::Rows,
     #[cfg(any(unix, windows))]
     pub updates: settings::Updates,
     pub records: records::Prompts,
-    pub svg: canvas::svg::Prompt,
+    pub imports: canvas::import::Importer,
     pub assets: assets::Panel,
     pages: solor::NavigationStack<Page>,
 }
@@ -78,9 +99,29 @@ enum Page {
 }
 
 enum Request {
-    Open(PathBuf),
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    Transfer {
+        path: PathBuf,
+        target: Option<u64>,
+        index: Option<usize>,
+    },
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    Receive,
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    Transferred,
+    Activate(PathBuf),
+    Renamed(PathBuf),
+    Refresh,
+    ClipboardChanged,
+    RefreshServers(std::sync::Arc<rovar_sync::Updates>),
+    ApplyReload(PathBuf),
+    Resolve(uuid::Uuid, comparison::Resolution),
+    Source,
+    #[cfg(target_family = "wasm")]
+    SignOut(String),
+    Open(solor_io::FileHandle),
     Change,
-    Save,
+    Save(PathBuf),
     Close(PathBuf),
     Recent {
         path: PathBuf,
@@ -92,9 +133,13 @@ enum Request {
         destination: PathBuf,
     },
     Quit,
-    Preferences,
-    Assets(assets::Task),
+    Preferences(&'static str),
+    Appearance,
+    Assets(assets::Origin, assets::Task),
+    RefreshAssets(assets::Origin),
+    RefreshColors(assets::Origin),
     LibraryColor {
+        origin: assets::Origin,
         id: String,
         style: Option<ColorStyle>,
         previous: Option<ColorStyle>,
@@ -107,7 +152,6 @@ impl Tab {
             self.file.path.to_string_lossy().into_owned(),
             self.file.title.clone(),
         )
-        .dirty(self.dirty())
     }
 }
 
@@ -117,16 +161,19 @@ impl Studio {
     }
 
     pub fn editor(&self) -> Option<&Canvas> {
-        self.tab()?.editor()
+        self.tab().filter(|tab| !tab.deleted)?.editor()
     }
 
     pub fn editing_page(&self) -> Option<(PathBuf, String)> {
         let tab = self.tab()?;
-        Some((tab.file.path.clone(), tab.editor()?.pages.active.clone()))
+        Some((tab.file.path.clone(), self.editor()?.pages.active.clone()))
     }
 
     pub fn editor_mut(&mut self) -> Option<&mut Canvas> {
-        self.tabs.get_mut(self.active?)?.editor_mut()
+        self.tabs
+            .get_mut(self.active?)
+            .filter(|tab| !tab.deleted)?
+            .editor_mut()
     }
 
     pub(crate) fn tab_at_mut(&mut self, path: &Path) -> Option<&mut Tab> {
@@ -140,8 +187,7 @@ impl Studio {
                 self.request(Request::Close(path.into()));
             }
         }
-        if self.quit_after_export && !self.tabs.iter().any(|tab| tab.exporting) {
-            self.quit_after_export = false;
+        if self.quitting && !self.tabs.iter().any(|tab| tab.exporting) {
             self.request(Request::Quit);
         }
     }
@@ -151,8 +197,15 @@ impl Studio {
     }
 
     pub fn set_preference(&mut self, key: &str, value: &str) {
-        self.library.config[key] = value.into();
-        self.request(Request::Preferences);
+        self.library.config.borrow_mut()[key] = value.into();
+        if matches!(key, "theme" | "ui_font" | "language" | "titlebar") {
+            self.window.broadcast(|| Request::Appearance);
+        }
+        self.request(Request::Preferences(if key == "language" {
+            "language-save-error"
+        } else {
+            "settings-save-error"
+        }));
     }
 
     pub fn reflow(&mut self, preview: bool) {
@@ -160,6 +213,14 @@ impl Studio {
             && let Err(error) = tab.reflow(&self.shaper, preview)
         {
             log::error!("Could not resolve document layout: {error:#}");
+        }
+    }
+
+    pub(crate) fn tab_changed(&mut self, index: usize) {
+        if self.active == Some(index) {
+            self.changed();
+        } else {
+            self.request(Request::Change);
         }
     }
 
@@ -178,29 +239,6 @@ impl Studio {
             });
         }
         self.request(Request::Change);
-    }
-
-    pub fn save_library_color(&mut self, id: String, style: Option<ColorStyle>) {
-        if let Some(colors) = &mut self.library.colors {
-            let previous = if let Some(color) = &style {
-                colors.insert(id.clone(), color.clone())
-            } else {
-                colors.remove(&id)
-            };
-            self.request(Request::LibraryColor {
-                id,
-                style,
-                previous,
-            });
-        }
-    }
-
-    pub fn update_assets(&mut self, task: assets::Task) {
-        if !self.catalog.busy {
-            self.catalog.busy = true;
-            self.catalog.error.clear();
-            self.request(Request::Assets(task));
-        }
     }
 
     pub(crate) fn cancel_gesture(&mut self) {
@@ -229,13 +267,19 @@ impl Studio {
         if self.active == index {
             return;
         }
+        self.end_comparison();
         self.cancel_gesture();
+        self.reset_canvas();
+        self.active = index;
+        self.select_library();
+        self.reflow(false);
+    }
+
+    fn reset_canvas(&mut self) {
         let size = self.gesture.size.get();
         self.gesture = canvas::Gesture::default();
         self.gesture.size.set(size);
         self.playback.clear();
-        self.active = index;
-        self.reflow(false);
     }
 
     fn cycle_tab(&mut self, backwards: bool) {
@@ -253,7 +297,13 @@ impl Studio {
     }
 
     fn open_recent(&mut self, file: Recent) -> Option<TabItem> {
-        if self.library.session.removed_recent.contains(&file.path) {
+        if self
+            .library
+            .session
+            .borrow()
+            .removed_recent
+            .contains(&file.path)
+        {
             self.request(Request::Recent {
                 path: file.path.clone(),
                 visible: true,
@@ -266,11 +316,36 @@ impl Studio {
         Some(self.push(Tab::restored(file)))
     }
 
+    fn local_file(&self, path: &Path) -> Option<Recent> {
+        self.tabs
+            .iter()
+            .find(|tab| tab.matches_path(path))
+            .map(|tab| tab.file.clone())
+            .or_else(|| {
+                self.library
+                    .session
+                    .borrow()
+                    .recent
+                    .iter()
+                    .find(|file| file.path == path)
+                    .cloned()
+            })
+    }
+
+    fn create(&mut self, title: Option<String>) -> TabItem {
+        let tab = Tab::new(&self.library.directory, self.next, title);
+        self.track(&tab);
+        let item = self.push(tab);
+        self.request(Request::Change);
+        item
+    }
+
     fn push(&mut self, tab: Tab) -> TabItem {
         let header = tab.header();
         self.next += 1;
-        self.library.session.remember(tab.file.clone());
+        self.library.session.borrow_mut().remember(tab.file.clone());
         self.tabs.push(tab);
+        self.window.publish(&self.tabs);
         self.activate(Some(self.tabs.len() - 1));
         header
     }
@@ -279,6 +354,7 @@ impl Studio {
         let active = self.tab().map(|t| t.file.path.clone());
         let tab = self.tabs.remove(from);
         self.tabs.insert(to, tab);
+        self.window.publish(&self.tabs);
         self.active = self
             .tabs
             .iter()
@@ -286,37 +362,55 @@ impl Studio {
         self.changed();
     }
 
-    fn remove(&mut self, index: usize) {
+    fn remove(&mut self, index: usize) -> Tab {
         if self.active == Some(index) {
             self.activate(None);
         }
-        self.tabs
-            .remove(index)
-            .sync_recent(&mut self.library.session);
+        let mut tab = self.tabs.remove(index);
+        tab.sync_recent(&mut self.library.session.borrow_mut());
+        self.window.publish(&self.tabs);
         if let Some(current) = &mut self.active
             && *current > index
         {
             *current -= 1;
         }
+        tab
     }
 
-    fn session(&mut self) -> Result<(PathBuf, Vec<u8>)> {
-        let session = &mut self.library.session;
+    fn session(&mut self, closing: bool) -> Result<(PathBuf, Vec<u8>)> {
+        self.library.set_open_files(self.window.open_paths(closing));
+        let mut session = self.library.session.borrow_mut();
         for tab in &mut self.tabs {
-            tab.sync_recent(session);
+            tab.sync_recent(&mut session);
         }
-        session.set_window_paths(
-            0,
-            self.tabs.iter().map(|tab| tab.file.path.clone()).collect(),
-        );
         Ok((
             self.library.directory.join("session.json"),
-            serde_json::to_vec(session)?,
+            serde_json::to_vec(&*session)?,
         ))
     }
 }
 
 impl App {
+    #[cfg(any(unix, windows))]
+    pub(crate) fn workspace_busy(self, r: &solor::ReadContext<'_>) -> Result<bool> {
+        let s = r.read(self.state)?;
+        Ok(s.quitting
+            || r.read_prop(&self.pages.can_pop())?
+            || *r.read(self.updates.open)?
+            || s.comparison.is_some()
+            || *r.read(self.open_failed)?
+            || *r.read(self.server_dialog)?
+            || *r.read(self.spaces_dialog)?
+            || *r.read(self.records.rename)?
+            || *r.read(self.records.delete)?
+            || *r.read(self.imports.open)?
+            || *r.read(self.picker.open)?
+            || r.read(self.menu)?.is_some()
+            || r.read(self.player)?.is_some()
+            || self.layers.busy(r)?
+            || self.assets.busy(r)?)
+    }
+
     pub fn edit(self, cx: &mut Context<'_>, f: impl FnOnce(&mut Canvas)) -> Result<()> {
         cx.update_in_place(self.state, |studio| {
             if let Some(editor) = studio.editor_mut() {
@@ -329,16 +423,15 @@ impl App {
     pub fn new_tab(self, cx: &mut Context<'_>) -> Result<()> {
         cx.set(self.menu, None)?;
         cx.focus(self.focus)?;
-        let header = cx.update_in_place(self.state, |studio| {
-            let tab = Tab::new(&studio.library.directory, studio.next);
-            studio.changed();
-            studio.push(tab)
-        })?;
+        let header = cx.update_in_place(self.state, |studio| studio.create(None))?;
         self.headers.push(header, cx)?;
         Ok(())
     }
 
     pub fn open_recent(self, file: Recent, cx: &mut Context<'_>) -> Result<()> {
+        if cx.read(self.state)?.window.activate_owner(&file.path) {
+            return Ok(());
+        }
         cx.focus(self.focus)?;
         if let Some(header) = cx.update_in_place(self.state, |s| s.open_recent(file))? {
             self.headers.push(header, cx)?;
@@ -349,35 +442,43 @@ impl App {
 
     fn load_tab(self, cx: &mut Context<'_>) -> solor::Div {
         let studio = cx.read(self.state).expect("workspace");
-        let file = studio.tab().expect("loading tab").file.clone();
+        let loading = studio.tab().expect("loading tab");
+        let file = loading.file.clone();
+        let token = loading.token;
         let directory = studio.library.directory.clone();
-        let path = file.path.clone();
+        let local = studio.library.servers.is_local(&file.path);
         cx.spawn(move |cx| async move {
-            let result = Tab::open(file, &directory).await;
-            let error = cx.update_in_place(self.state, |studio| {
-                let tab = studio.tabs.get_mut(studio.active?)?;
-                if tab.file.path != path {
+            let result = Tab::open(file, &directory, local).await;
+            let failed = cx.update_in_place(self.state, |studio| {
+                let index = studio.active?;
+                let tab = studio.tabs.get_mut(index)?;
+                if tab.token != token {
                     return None;
                 }
                 match result {
                     Ok(mut loaded) => {
+                        loaded.token = token;
                         loaded.file.title = std::mem::take(&mut tab.file.title);
                         if loaded.file.preview != tab.file.preview {
-                            loaded.sync_recent(&mut studio.library.session);
+                            loaded.sync_recent(&mut studio.library.session.borrow_mut());
                         }
                         *tab = loaded;
+                        studio.window.publish(&studio.tabs);
                         studio.reflow(false);
                         None
                     }
                     Err(error) => {
-                        studio.activate(None);
-                        Some(error)
+                        let title = tab.file.title.clone();
+                        studio.remove(index);
+                        studio.show_open_error(token, title, error);
+                        studio.request(Request::Change);
+                        Some(index)
                     }
                 }
             })?;
-            if let Some(error) = error {
-                log::error!("Could not open document: {error:#}");
-                cx.set(self.error, format!("{error:#}"))?;
+            if let Some(index) = failed {
+                cx.splice(self.headers, index..index + 1, [])?;
+                cx.set(self.open_failed, true)?;
             }
             Ok(())
         });
@@ -394,11 +495,10 @@ impl App {
             match pick_files(options).await {
                 Ok(files) => {
                     for file in files {
-                        let path = file.path().context("A local .rovar file is required")?;
-                        tx.send(Request::Open(path.into())).await?;
+                        tx.send(Request::Open(file)).await?;
                     }
                 }
-                Err(error) => cx.set(self.error, format!("{error:#}"))?,
+                Err(error) => cx.set(self.error, ui::error("file-dialog-error", error))?,
             }
             Ok(())
         })
@@ -412,16 +512,34 @@ impl App {
         Ok(())
     }
 
+    pub(crate) fn close_current(self, cx: &mut Context<'_>, window: bool) -> Result<()> {
+        if !window && let Some(path) = cx.read(self.state)?.tab().map(|tab| tab.file.path.clone()) {
+            self.close(cx, &path)?;
+        } else if window || cfg!(target_os = "macos") {
+            cx.read(self.state)?.request(Request::Quit);
+        }
+        Ok(())
+    }
+
     pub fn preference(self, cx: &mut Context<'_>, name: &str, value: &str) -> Result<()> {
         cx.set(self.menu, None)?;
         cx.update_in_place(self.state, |s| s.set_preference(name, value))?;
+        #[cfg(target_family = "wasm")]
+        if name == "language" && cx.read(self.state)?.source.is_none() {
+            // The sign-in page translates its card without restarting authentication.
+            return Ok(());
+        }
         self.pages.replace(*self.pages.current(cx)?, cx)
     }
 
     pub fn save(self, cx: &mut Context<'_>) -> Result<()> {
         cx.set(self.menu, None)?;
-        if cx.read(self.state)?.editor().is_some() {
-            cx.read(self.state)?.request(Request::Save);
+        let studio = cx.read(self.state)?;
+        if let Some(tab) = studio
+            .tab()
+            .filter(|tab| tab.editor().is_some() && !tab.deleted)
+        {
+            studio.request(Request::Save(tab.file.path.clone()));
         }
         Ok(())
     }
@@ -445,6 +563,9 @@ impl App {
             return Ok(());
         };
         cx.spawn(move |cx| async move {
+            #[cfg(target_family = "wasm")]
+            let picked = Ok::<_, anyhow::Error>(Some(PathBuf::from(title)));
+            #[cfg(not(target_family = "wasm"))]
             let picked = solor_platform::pick_save_file(&title)
                 .await
                 .and_then(|file| {
@@ -480,8 +601,33 @@ impl App {
     }
 
     pub fn servers(self, cx: &mut Context<'_>) -> Result<()> {
+        #[cfg(target_family = "wasm")]
+        let destination = {
+            let Some(id) = cx.read(self.state)?.source_id() else {
+                return Ok(());
+            };
+            crate::servers::Destination::SignOut(id.to_owned())
+        };
+        #[cfg(not(target_family = "wasm"))]
+        let destination = crate::servers::Destination::List;
+        self.open_servers(cx, destination)
+    }
+
+    #[cfg(target_family = "wasm")]
+    pub fn sign_out(self, cx: &mut Context<'_>, id: String) -> Result<()> {
+        cx.set(self.server_dialog, false)?;
+        cx.read(self.state)?.request(Request::SignOut(id));
+        Ok(())
+    }
+
+    pub fn open_servers(
+        self,
+        cx: &mut Context<'_>,
+        destination: crate::servers::Destination,
+    ) -> Result<()> {
         cx.set(self.menu, None)?;
         cx.focus(self.focus)?;
+        cx.set(self.server_destination, destination)?;
         cx.set(self.server_dialog, true)
     }
 
@@ -552,82 +698,142 @@ impl App {
     }
 }
 
+#[derive(Clone, Copy)]
+enum SaveScope<'a> {
+    All,
+    Quit,
+    Tab(&'a Path),
+    Closing(&'a Path),
+}
+
+#[derive(Clone)]
 struct Documents {
+    window: windows::Window,
+    appearance: Signal<u64>,
     shaper: solor::TextShaper,
     home: home::Files,
     state: Signal<Studio>,
     headers: SignalVec<TabItem>,
+    server_rows: crate::servers::Rows,
     images: Signal<crate::media::Images>,
+    open_failed: Signal<bool>,
 }
 
 impl Documents {
-    async fn open(&self, cx: &AsyncContext, path: PathBuf) -> Result<()> {
-        let (directory, recent) = cx.read(self.state, |studio| {
-            let recent = studio
-                .library
-                .session
-                .recent
-                .iter()
-                .find(|file| file.path == path);
-            (studio.library.directory.clone(), recent.cloned())
-        })?;
-        let header = if let Some(file) = recent {
-            cx.update_in_place(self.state, |studio| studio.open_recent(file))?
-        } else {
-            let tab = Tab::import(path, &directory).await?;
-            Some(cx.update_in_place(self.state, |studio| studio.push(tab))?)
-        };
-        cx.extend(self.headers, header)
-    }
-
-    fn update_dirty(&self, cx: &AsyncContext) -> Result<()> {
-        let count = cx.items(self.headers, |items| items.len())?;
-        for i in 0..count {
-            let item = cx.items(self.headers, |items| items[i])?;
-            let dirty = cx.read(self.state, |s| s.tabs[i].dirty())?;
-            if cx.read(item, |header| header.dirty)? != dirty {
-                cx.update_in_place(item, |header| header.dirty = dirty)?;
-            }
-        }
-        Ok(())
-    }
-
-    async fn save(&self, cx: &AsyncContext, closing: Option<&Path>) -> Result<()> {
-        let pending = cx.read(self.state, |studio| {
-            studio
-                .tabs
-                .iter()
-                .enumerate()
-                .filter(|(i, tab)| {
-                    tab.dirty()
-                        && tab
-                            .editor()
-                            .is_some_and(|e| !e.history.borrow().is_previewing())
-                        && (studio.active != Some(*i) || studio.gesture.drag.is_none())
-                })
-                .map(|(_, tab)| tab.snapshot(&self.shaper))
-                .collect::<Result<Vec<_>>>()
+    async fn import_external(&self, cx: &AsyncContext, path: &Path) -> Result<Option<Tab>> {
+        let directory = cx.read(self.state, |s| -> Result<_> {
+            anyhow::ensure!(
+                s.library.servers.accessible(path),
+                "{}",
+                t("server-account-mismatch")
+            );
+            Ok(s.local_file(path)
+                .is_none()
+                .then(|| s.library.directory.clone()))
         })??;
-        let directory = cx.read(self.state, |s| s.library.directory.clone())?;
-        for save in pending {
-            let saved = save.write(&directory).await?;
-            let changed = cx.update_in_place(self.state, |studio| {
-                let home = studio.active.is_none();
-                if let Some(tab) = studio.tab_at_mut(&saved.path) {
-                    tab.saved(saved);
-                    return home.then(|| tab.file.clone());
-                }
-                None
-            })?;
-            if let Some(file) = changed {
-                self.home.refresh_saved(cx, file)?;
+        match directory {
+            Some(dir) => Tab::import(path.to_owned(), &dir).await.map(Some),
+            None => Ok(None),
+        }
+    }
+
+    fn open(&self, cx: &AsyncContext, path: &Path, imported: Option<Tab>) -> Result<usize> {
+        let (header, index) = cx.update_in_place(self.state, |s| -> Result<_> {
+            // Another open may have finished while the archive was being read.
+            let header = if let Some(file) = s.local_file(path) {
+                s.open_recent(file)
+            } else {
+                let tab = imported.context("Document is no longer available")?;
+                s.track(&tab);
+                Some(s.push(tab))
+            };
+            Ok((header, s.active.expect("opened tab")))
+        })??;
+        cx.extend(self.headers, header)?;
+        Ok(index)
+    }
+
+    async fn write_tab(&self, cx: &AsyncContext, path: &Path, directory: &Path) -> Result<bool> {
+        let pending = cx.update_in_place(self.state, |s| {
+            if s.gesture.drag.is_some() && s.tab().is_some_and(|tab| tab.file.path == path) {
+                return None;
+            }
+            let tab = s.tab_at_mut(path)?;
+            if tab.deleted || tab.editor()?.history.borrow().is_previewing() {
+                return None;
+            }
+            if !tab.dirty() {
+                tab.error = None;
+                return None;
+            }
+            tab.saving = true;
+            Some(tab.snapshot(&self.shaper))
+        })?;
+        let Some(pending) = pending else {
+            return Ok(false);
+        };
+        let result = match pending {
+            Ok(save) => save.write(directory).await,
+            Err(error) => Err(error),
+        };
+        cx.update_in_place(self.state, |studio| {
+            let Some(tab) = studio.tab_at_mut(path) else {
+                return Ok(false);
+            };
+            tab.saving = false;
+            tab.error = result.as_ref().err().map(|error| format!("{error:#}"));
+            tab.saved(result.with_context(|| tab.file.title.clone())?);
+            studio.library.servers.changed(path, None, false);
+            Ok(true)
+        })?
+    }
+
+    async fn save(&self, cx: &AsyncContext, scope: SaveScope<'_>) -> Result<()> {
+        let (directory, paths) = cx.read(self.state, |studio| {
+            let paths = match scope {
+                SaveScope::All | SaveScope::Quit => studio
+                    .tabs
+                    .iter()
+                    .filter(|tab| tab.dirty() || tab.error.is_some())
+                    .map(|tab| tab.file.path.clone())
+                    .collect(),
+                SaveScope::Tab(path) | SaveScope::Closing(path) => vec![path.to_owned()],
+            };
+            (studio.library.directory.clone(), paths)
+        })?;
+        // Snapshot one document at a time. A failed writer must not block other tabs.
+        let mut changed = false;
+        let mut failures = Vec::new();
+        let mut closing = None;
+        for path in paths {
+            let path = self.preserve_edits(cx, &path)?.unwrap_or(path);
+            match self.write_tab(cx, &path, &directory).await {
+                Ok(saved) => changed |= saved,
+                Err(error) => failures.push(format!("{error:#}")),
+            }
+            if matches!(scope, SaveScope::Closing(_)) {
+                closing = Some(path);
             }
         }
         if let Some(path) = closing {
-            self.remove_tab(cx, path, false)?;
+            if failures.is_empty() {
+                self.remove_tab(cx, &path, false)?;
+            } else {
+                cx.update_in_place(self.state, |s| {
+                    if let Some(tab) = s.tab_at_mut(&path) {
+                        tab.closing = false;
+                    }
+                })?;
+            }
         }
-        self.update_dirty(cx)?;
-        self.persist_session(cx).await
+        self.persist_session(cx, failures.is_empty() && matches!(scope, SaveScope::Quit))
+            .await?;
+        if changed {
+            self.home.refresh_catalog(self.state, cx)?;
+            self.window.refresh_others();
+        }
+        anyhow::ensure!(failures.is_empty(), "{}", failures.join("\n"));
+        Ok(())
     }
 
     fn remove_tab(&self, cx: &AsyncContext, path: &Path, deleted: bool) -> Result<()> {
@@ -647,8 +853,9 @@ impl Documents {
         Ok(())
     }
 
-    async fn persist_session(&self, cx: &AsyncContext) -> Result<()> {
-        let (path, bytes) = cx.update_in_place(self.state, Studio::session)??;
+    async fn persist_session(&self, cx: &AsyncContext, closing: bool) -> Result<()> {
+        let _writer = self.window.desktop.metadata_writer.lock().await;
+        let (path, bytes) = cx.update_in_place(self.state, |s| s.session(closing))??;
         storage::replace(path, &bytes).await
     }
 
@@ -659,19 +866,101 @@ impl Documents {
         window: &WindowHandle,
     ) -> Result<()> {
         match request {
+            #[cfg(any(target_os = "linux", target_os = "macos"))]
+            Request::Transfer {
+                path,
+                target,
+                index,
+            } => self.transfer(cx, &path, target, index),
+            #[cfg(any(target_os = "linux", target_os = "macos"))]
+            Request::Receive => self.receive(cx, window),
+            #[cfg(any(target_os = "linux", target_os = "macos"))]
+            Request::Transferred => {
+                if cx.read(self.state, |s| s.quitting || s.tabs.is_empty())? {
+                    cx.read(self.state, |s| s.request(Request::Quit))?;
+                } else {
+                    self.persist_session(cx, false).await?;
+                }
+                Ok(())
+            }
+            Request::Activate(path) => {
+                cx.update_in_place(self.state, |s| {
+                    if let Some(i) = s.tabs.iter().position(|tab| tab.matches_path(&path)) {
+                        s.activate(Some(i));
+                    }
+                })?;
+                Ok(())
+            }
+            Request::Renamed(path) => self.renamed(cx, &path),
+            Request::Refresh => self.home.refresh_catalog(self.state, cx),
+            // The layer fragment belongs to the desktop. Invalidate the other
+            // windows' menu states without copying the fragment into each one.
+            Request::ClipboardChanged => cx.update_in_place(self.state, |_| ()),
+            Request::RefreshServers(updates) => self.refresh_servers(cx, &updates).await,
+            Request::ApplyReload(path) => cx.update_in_place(self.state, |s| {
+                if let Some(i) = s.tabs.iter().position(|tab| tab.file.path == path) {
+                    s.apply_reload(i);
+                }
+            }),
+            Request::Resolve(id, resolution) => self.resolve_comparison(cx, id, resolution).await,
+            Request::Source => self.home.switch_workspace(self.state, cx),
+            #[cfg(target_family = "wasm")]
+            Request::SignOut(id) => self.sign_out(cx, id).await,
             Request::Recent { path, visible } => self.set_recent(cx, &path, visible).await,
             Request::Delete(path) => self.delete(cx, &path).await,
-            Request::Open(path) => {
-                self.open(cx, path).await?;
-                self.save(cx, None).await
+            Request::Open(file) => {
+                let title = || {
+                    Path::new(file.name())
+                        .file_stem()
+                        .unwrap_or_default()
+                        .to_string_lossy()
+                        .into_owned()
+                };
+                #[cfg(not(target_family = "wasm"))]
+                let path = file
+                    .path()
+                    .context("A local .rovar file is required")?
+                    .to_owned();
+                #[cfg(target_family = "wasm")]
+                let temporary = crate::web::stage_archive(&file).await?;
+                #[cfg(target_family = "wasm")]
+                let path = temporary.to_path_buf();
+                if self.window.activate_owner(&path) {
+                    return Ok(());
+                }
+                let imported = self.import_external(cx, &path).await;
+                #[cfg(target_family = "wasm")]
+                let imported = imported.map(|tab| {
+                    tab.map(|mut tab| {
+                        tab.file.title = title();
+                        tab.imported_from = None;
+                        tab
+                    })
+                });
+                if self.window.activate_owner(&path) {
+                    return Ok(());
+                }
+                let index = match imported.and_then(|tab| self.open(cx, &path, tab)) {
+                    Ok(index) => index,
+                    Err(error) => {
+                        let title = title();
+                        cx.update_in_place(self.state, |studio| {
+                            studio.show_open_error(uuid::Uuid::new_v4(), title, error);
+                        })?;
+                        return cx.set(self.open_failed, true);
+                    }
+                };
+                let path = cx.read(self.state, |s| s.tabs[index].file.path.clone())?;
+                self.save(cx, SaveScope::Tab(&path)).await
             }
             Request::Close(path) => {
                 if cx.update_in_place(self.state, |s| {
-                    if let Some(tab) = s.tab_at_mut(&path)
-                        && tab.exporting
-                    {
-                        tab.close_after_export = true;
-                        return true;
+                    if let Some(tab) = s.tab_at_mut(&path) {
+                        tab.closing = true;
+                        if tab.exporting {
+                            tab.close_after_export = true;
+                            return true;
+                        }
                     }
                     if s.tab().is_some_and(|t| t.file.path == path) {
                         s.cancel_gesture();
@@ -680,7 +969,7 @@ impl Documents {
                 })? {
                     return Ok(());
                 }
-                self.save(cx, Some(&path)).await
+                self.save(cx, SaveScope::Closing(&path)).await
             }
             Request::Export {
                 source,
@@ -704,14 +993,19 @@ impl Documents {
                 result
             }
             Request::Quit => {
+                #[cfg(any(target_os = "linux", target_os = "macos"))]
+                self.window.cancel_drag();
                 if cx.update_in_place(self.state, |studio| {
                     studio.cancel_gesture();
-                    studio.quit_after_export = studio.tabs.iter().any(|tab| tab.exporting);
-                    studio.quit_after_export
+                    studio.quitting = true;
+                    self.window.transferring() || studio.tabs.iter().any(|tab| tab.exporting)
                 })? {
                     return Ok(());
                 }
-                self.save(cx, None).await?;
+                if let Err(error) = self.save(cx, SaveScope::Quit).await {
+                    cx.update_in_place(self.state, |studio| studio.quitting = false)?;
+                    return Err(error);
+                }
                 if cx.read(self.state, |studio| studio.tabs.iter().any(Tab::dirty))? {
                     cx.read(self.state, |studio| studio.request(Request::Quit))?;
                 } else {
@@ -719,88 +1013,167 @@ impl Documents {
                 }
                 Ok(())
             }
-            Request::Preferences => {
+            Request::Preferences(_) => {
+                let _writer = self.window.desktop.metadata_writer.lock().await;
                 let (path, config) = cx.read(self.state, |studio| {
                     (
                         studio.library.settings.clone(),
-                        studio.library.config.clone(),
+                        studio.library.config.borrow().clone(),
                     )
                 })?;
                 Library::save_config(path, config).await
             }
-            Request::Assets(task) => task.execute(self.state, cx).await,
+            Request::Appearance => cx.update_in_place(self.appearance, |version| *version += 1),
+            Request::Assets(origin, task) => self.update_components(cx, origin, task).await,
+            Request::RefreshAssets(origin) => cx.update_in_place(self.state, |s| {
+                if s.catalog.origin.as_ref() == Some(&origin) && s.catalog.ready {
+                    s.update_assets(assets::Task::Refresh);
+                }
+            }),
+            Request::RefreshColors(origin) => self.load_colors(cx, origin).await,
             Request::LibraryColor {
+                origin,
                 id,
                 style,
                 previous,
-            } => {
-                let directory = cx.read(self.state, |s| s.library.directory.clone())?;
-                if let Err(error) = Library::save_color(&directory, &id, style.as_ref()).await {
-                    cx.update_in_place(self.state, |s| {
-                        if let Some(colors) = &mut s.library.colors
-                            && colors.get(&id) == style.as_ref()
-                        {
-                            if let Some(old) = previous {
-                                colors.insert(id, old);
-                            } else {
-                                colors.remove(&id);
-                            }
-                        }
-                    })?;
-                    return Err(error);
-                }
-                Ok(())
-            }
-            Request::Change | Request::Save => self.save(cx, None).await,
+            } => self.store_color(cx, origin, id, style, previous).await,
+            Request::Change => self.save(cx, SaveScope::All).await,
+            Request::Save(path) => self.save(cx, SaveScope::Tab(&path)).await,
         }
     }
 }
 
-pub fn workspace(frame: chrome::Frame, library: Library) -> impl Render {
+fn workspace(
+    frame: chrome::Frame,
+    windows: windows::Window,
+    startup: storage::Startup,
+) -> impl Render {
     component(move |cx| {
+        let storage::Startup {
+            library,
+            unlisted,
+            warning,
+        } = startup;
         let window = frame.window.clone();
+        #[cfg(target_os = "linux")]
+        {
+            // An occluded Wayland surface can block the entire event loop in
+            // FIFO presentation while the compositor withholds frame callbacks.
+            use solor_platform::FramePacing;
+            let handle = window.clone();
+            window
+                .observe_state(move |state| {
+                    handle.set_frame_pacing(if state.active {
+                        FramePacing::Vsync
+                    } else {
+                        FramePacing::Limit(30)
+                    });
+                })
+                .bind_to(cx);
+        }
         let (tx, rx) = async_channel::unbounded();
-        let tabs: Vec<_> = library
-            .session
-            .open_files()
-            .cloned()
-            .map(Tab::restored)
-            .collect();
+        let initial = windows.id == 1;
+        let tabs: Vec<_> = if initial && !cfg!(target_family = "wasm") {
+            library
+                .session
+                .borrow()
+                .open_files()
+                .filter(|file| library.servers.is_local(&file.path))
+                .cloned()
+                .map(Tab::restored)
+                .collect()
+        } else {
+            Vec::new()
+        };
         let headers = cx.signal_vec(tabs.iter().map(Tab::header));
-        let errors = cx.signal(String::new());
+        let server_rows = crate::servers::Rows::new(cx, &library.servers);
+        library.servers.start(&windows.desktop, cx);
+        let errors = cx.signal(warning);
+        let open_failed = cx.signal(false);
         let playback = crate::media::Playback::new(cx, window.clone(), errors);
         let state = cx.signal(Studio {
+            window: windows.clone(),
             library,
+            source: None,
+            comparison: None,
             playback,
             catalog: Default::default(),
             shaper: cx.text_shaper(),
             next: tabs.len() + 1,
-            quit_after_export: false,
+            quitting: false,
             tabs,
             active: None,
+            #[cfg(any(target_os = "linux", target_os = "macos"))]
+            pending_reorder: None,
+            open_errors: VecDeque::new(),
             tx: tx.clone(),
             scrub: None,
-            clipboard: None,
             gesture: Default::default(),
             grid_guides: true,
         });
         let images = crate::media::Images::attach(cx);
         let home = home::Files::new(cx);
+        let appearance = cx.signal(0_u64);
         let documents = Documents {
+            window: windows.clone(),
+            appearance,
             home,
+            open_failed,
             shaper: cx.text_shaper(),
             state,
             headers,
+            server_rows,
             images,
         };
         let pages = cx.navigation_stack(Page::Workspace);
         #[cfg(any(unix, windows))]
-        let updates = settings::Updates::start(cx, state);
+        let (endpoint, agent) = agent::start(cx, documents.clone(), window.clone());
+        windows.register(
+            window.clone(),
+            tx.clone(),
+            #[cfg(any(unix, windows))]
+            agent,
+        );
+        windows.publish(&cx.read(state).expect("workspace").tabs);
+        windows.protect(cx.read(state).expect("workspace"));
+        cx.subscribe(state, |s| s.window.protect(s))
+            .expect("workspace activity");
+        #[cfg(any(unix, windows))]
+        let updates = settings::Updates::start(cx, state, initial);
         window.set_close_guard(move || tx.try_send(Request::Quit).is_err());
         cx.spawn(move |cx| async move {
-            for path in std::env::args_os().skip(1) {
+            if !unlisted.is_empty() {
+                let recovered = storage::work(move || {
+                    unlisted
+                        .into_iter()
+                        .filter_map(|path| {
+                            crate::document::recover(path)
+                                .inspect_err(|error| {
+                                    log::warn!("Could not recover document: {error:#}");
+                                })
+                                .ok()
+                        })
+                        .collect::<Vec<_>>()
+                })
+                .await?;
+                if !recovered.is_empty() {
+                    cx.update_in_place(state, |studio| {
+                        for file in recovered {
+                            studio
+                                .library
+                                .session
+                                .borrow_mut()
+                                .recover(file, || t("recovered-document").into());
+                        }
+                        studio.request(Request::Change);
+                    })?;
+                    home.refresh_catalog(state, &cx)?;
+                }
+            }
+            #[cfg(not(target_family = "wasm"))]
+            for path in std::env::args_os().skip(1).filter(|_| initial) {
                 if let Err(error) = documents
-                    .handle(&cx, Request::Open(path.into()), &window)
+                    .handle(&cx, Request::Open(storage::file(path)), &window)
                     .await
                 {
                     log::error!("{error:#}");
@@ -809,6 +1182,7 @@ pub fn workspace(frame: chrome::Frame, library: Library) -> impl Render {
             }
             let mut next = None;
             let mut save_error: Option<String> = None;
+            let mut preference_error = None;
             loop {
                 let request = match next.take() {
                     Some(request) => request,
@@ -818,29 +1192,47 @@ pub fn workspace(frame: chrome::Frame, library: Library) -> impl Render {
                     },
                 };
                 if matches!(request, Request::Change) {
-                    documents.update_dirty(&cx)?;
-                    solor_io::sleep(Duration::from_millis(250)).await?;
-                    while let Ok(msg) = rx.try_recv() {
-                        if !matches!(msg, Request::Change) {
-                            next = Some(msg);
-                            break;
+                    // Coalesce edits, but wake immediately for a close, drop or explicit save.
+                    use futures_util::future::{Either, select};
+                    let delay = solor_io::sleep(Duration::from_millis(250));
+                    futures_util::pin_mut!(delay);
+                    loop {
+                        let recv = rx.recv();
+                        futures_util::pin_mut!(recv);
+                        match select(delay.as_mut(), recv).await {
+                            Either::Left((result, _)) => {
+                                result?;
+                                break;
+                            }
+                            Either::Right((Ok(Request::Change), _)) => {}
+                            Either::Right((msg, _)) => {
+                                next = msg.ok();
+                                break;
+                            }
                         }
                     }
                 }
-                let saving = matches!(
-                    request,
-                    Request::Change | Request::Save | Request::Close(_) | Request::Quit
-                );
+                let preferences = matches!(request, Request::Preferences(_));
+                let saving = match request {
+                    Request::Change | Request::Save(_) | Request::Close(_) | Request::Quit => {
+                        Some(("save-failed", &mut save_error))
+                    }
+                    Request::Preferences(key) => Some((key, &mut preference_error)),
+                    _ => None,
+                };
                 if let Err(error) = documents.handle(&cx, request, &window).await {
                     log::error!("{error:#}");
-                    let mut message = format!("{error:#}");
-                    if saving {
-                        message = rovar_i18n::message("save-failed", &[("error", message)]);
-                        save_error = Some(message.clone());
+                    let mut message = rovar_client::HttpError::user_message(&error);
+                    if let Some((key, prior)) = saving {
+                        message = rovar_i18n::message(key, &[("error", message)]);
+                        *prior = Some(message.clone());
                     }
                     cx.set(errors, message)?;
-                } else if saving
-                    && let Some(previous) = save_error.take()
+                } else if let Some((_, prior)) = saving
+                    && prior.is_some()
+                    && (preferences
+                        || cx.read(state, |s| s.tabs.iter().all(|t| t.error.is_none()))?)
+                    && let Some(previous) = prior.take()
                     && cx.read(errors, |s| s == &previous)?
                 {
                     cx.set(errors, String::new())?;
@@ -848,73 +1240,110 @@ pub fn workspace(frame: chrome::Frame, library: Library) -> impl Render {
             }
             Ok(())
         });
-        pages
-            .host(move |page| {
-                let page = *page;
-                let frame = frame.clone();
-                component(move |cx| {
-                    let dark =
-                        match cx.read(state).expect("workspace").library.config["theme"].as_str() {
-                            Some("dark") => true,
-                            Some("light") => false,
-                            _ => frame.window.color_scheme() != Some(ColorScheme::Light),
-                        };
-                    let app = App {
-                        colors: Palette::new(dark),
-                        state,
-                        page_count: state
-                            .derived(cx, |s| s.editor().map_or(0, |e| e.pages.entries.len()))
-                            .expect("page count"),
-                        resize: state
-                            .derived(cx, |s| s.editor().and_then(canvas::ResizeFrame::new))
-                            .expect("selection handles"),
-                        nodes: state
-                            .derived(cx, canvas::vector::Controls::read)
-                            .expect("vector controls"),
-                        composition: state
-                            .derived(cx, |s| {
-                                s.editor()
-                                    .map(inspector::Composition::from)
-                                    .unwrap_or_default()
-                            })
-                            .expect("composition controls"),
-                        headers,
-                        images,
-                        home,
-                        server_dialog: cx.signal(false),
-                        #[cfg(any(unix, windows))]
-                        updates,
-                        records: records::Prompts::new(cx),
-                        svg: canvas::svg::Prompt::new(cx),
-                        assets: assets::Panel::new(cx, state),
-                        pages,
-                        error: errors,
-                        player: cx.signal(None),
-                        focus: FocusHandle::new(),
-                        layers: layers::Tree::new(cx),
-                        picker: canvas::LayerPicker::new(cx),
-                        menu: cx.signal(None),
-                        paint: inspector::PaintEditor::new(cx, state),
-                        prototype: inspector::Prototype::new(cx),
-                        fonts: cx.signal_vec([]),
-                        typing: cx.signal(false),
-                    };
-                    let theme = solor_widgets::WidgetThemeRuntime::new(cx, app.colors);
-                    let view = match page {
+        let routes = move |page: &Page| {
+            let page = *page;
+            let frame = frame.clone();
+            component(move |cx| {
+                let dark = match cx.read(state).expect("workspace").library.config.borrow()["theme"]
+                    .as_str()
+                {
+                    Some("dark") => true,
+                    Some("light") => false,
+                    _ => frame.window.color_scheme() != Some(ColorScheme::Light),
+                };
+                let app = App {
+                    colors: Palette::new(dark),
+                    state,
+                    page_count: state
+                        .derived(cx, |s| s.editor().map_or(0, |e| e.pages.entries.len()))
+                        .expect("page count"),
+                    resize: state
+                        .derived(cx, |s| s.editor().and_then(canvas::ResizeFrame::new))
+                        .expect("selection handles"),
+                    nodes: state
+                        .derived(cx, canvas::vector::Controls::read)
+                        .expect("vector controls"),
+                    batch: state
+                        .derived(cx, |s| s.editor().and_then(inspector::Batch::read))
+                        .expect("selection properties"),
+                    composition: state
+                        .derived(cx, |s| {
+                            s.editor()
+                                .map(inspector::Composition::from)
+                                .unwrap_or_default()
+                        })
+                        .expect("composition controls"),
+                    headers,
+                    images,
+                    home,
+                    server_dialog: cx.signal(false),
+                    spaces_dialog: cx.signal(false),
+                    server_destination: cx.signal(crate::servers::Destination::List),
+                    server_status: cx
+                        .derived(move |r| {
+                            r.read(server_rows.epoch)?;
+                            Ok(crate::servers::Status::read(r.read(state)?))
+                        })
+                        .expect("document sync status"),
+                    server_rows,
+                    #[cfg(any(unix, windows))]
+                    updates,
+                    records: records::Prompts::new(cx),
+                    imports: canvas::import::Importer::new(cx),
+                    assets: assets::Panel::new(cx, state),
+                    pages,
+                    error: errors,
+                    open_failed,
+                    player: cx.signal(None),
+                    focus: FocusHandle::new(),
+                    layers: layers::Tree::new(cx),
+                    picker: canvas::LayerPicker::new(cx),
+                    menu: cx.signal(None),
+                    paint: inspector::PaintEditor::new(cx, state),
+                    prototype: inspector::Prototype::new(cx),
+                    fonts: cx.signal_vec([]),
+                    typing: cx.signal(false),
+                };
+                #[cfg(any(unix, windows))]
+                endpoint.bind(cx, matches!(page, Page::Workspace).then_some(app));
+                let theme = solor_widgets::WidgetThemeRuntime::new(cx, app.colors);
+                let document_view = |cx: &mut Context<'_>| {
+                    match page {
                         Page::Workspace => shell(app, cx, &frame),
                         Page::Settings(section) => settings::view(app, cx, &frame, section),
-                    };
-                    #[cfg(any(unix, windows))]
-                    let view = view.child(updates.dialog(app));
-                    let font = settings::font(cx.read(state).expect("workspace"));
-                    let view = view.when(font != rovar_core::text::SYSTEM_FONT, |v| {
-                        v.font_family(solor::FontFamily::from(font.to_owned()))
-                    });
-                    solor_widgets::provide_widget_theme(theme, view)
-                })
+                    }
+                    .child(app.open_error_dialog())
+                };
+                #[cfg(target_family = "wasm")]
+                let view = if cx.read(state).expect("workspace").source.is_none() {
+                    crate::servers::login_page(app, cx, &frame.window)
+                } else {
+                    document_view(cx)
+                };
+                #[cfg(not(target_family = "wasm"))]
+                let view = document_view(cx);
+                #[cfg(any(unix, windows))]
+                let view = view.child(updates.dialog(app));
+                let config = &cx.read(state).expect("workspace").library.config.borrow();
+                let font = settings::font(config);
+                let view = view.when(font != rovar_core::text::SYSTEM_FONT, |v| {
+                    v.font_family(solor::FontFamily::from(font.to_owned()))
+                });
+                solor_widgets::provide_widget_theme(theme, view)
             })
+        };
+        // Remount all page-local controls on a browser account boundary.
+        #[cfg(target_family = "wasm")]
+        let appearance = cx
+            .derived(move |r| Ok((*r.read(appearance)?, r.read(state)?.source.is_some())))
+            .expect("browser workspace");
+        div()
             .w_full()
             .h_full()
+            .inert(state.map(|s| s.quitting))
+            .child_match(appearance, move |_| {
+                Some(pages.host(routes.clone()).w_full().h_full())
+            })
     })
 }
 
@@ -923,20 +1352,33 @@ fn shell(app: App, cx: &mut Context<'_>, frame: &chrome::Frame) -> solor::Div {
     enum View {
         Home,
         Loading(PathBuf),
+        Deleted,
         Editor,
+        Comparison,
     }
     let state = app.state;
     let view = state
         .derived(cx, |s| match s.tab() {
             None => View::Home,
+            Some(_) if s.comparison.is_some() => View::Comparison,
             Some(tab) if tab.editor().is_none() => View::Loading(tab.file.path.clone()),
+            Some(tab) if tab.deleted => View::Deleted,
             Some(_) => View::Editor,
         })
         .expect("workspace view");
     let motion = solor::SnapshotTransition::new(cx);
     let escape_motion = motion.clone();
-    div()
-        .w_full()
+    let root = div();
+    #[cfg(any(target_os = "macos", target_os = "linux"))]
+    let root = ui::native_menu(app, cx, &frame.window, root);
+    #[cfg(target_os = "linux")]
+    let root = root.on_hover(move |inside, cx| {
+        if !inside {
+            cx.read(state)?.window.pointer_left();
+        }
+        Ok(())
+    });
+    root.w_full()
         .h_full()
         .items_stretch()
         .min_h(px(0.))
@@ -947,6 +1389,11 @@ fn shell(app: App, cx: &mut Context<'_>, frame: &chrome::Frame) -> solor::Div {
         .focusable()
         .auto_focus()
         .on_key_down(move |event, cx| {
+            #[cfg(any(target_os = "linux", target_os = "macos"))]
+            if event.key == Key::Escape && cx.read(state)?.window.cancel_drag() {
+                cx.prevent_default();
+                return Ok(());
+            }
             #[cfg(any(unix, windows))]
             if *cx.read(app.updates.open)? {
                 return Ok(());
@@ -958,11 +1405,19 @@ fn shell(app: App, cx: &mut Context<'_>, frame: &chrome::Frame) -> solor::Div {
                 cx.prevent_default();
                 return Ok(());
             }
+            if cx.read(state)?.comparison.is_some() {
+                if !cx.is_default_prevented() {
+                    comparison::key(app, event, cx)?;
+                }
+                return Ok(());
+            }
             if cx.is_default_prevented()
+                || *cx.read(app.open_failed)?
                 || *cx.read(app.server_dialog)?
+                || *cx.read(app.spaces_dialog)?
                 || app.records.active(cx)?
                 || app.assets.prompt_active(cx)?
-                || *cx.read(app.svg.open)?
+                || *cx.read(app.imports.open)?
             {
                 return Ok(());
             }
@@ -1006,19 +1461,22 @@ fn shell(app: App, cx: &mut Context<'_>, frame: &chrome::Frame) -> solor::Div {
                     Key::S => app.save(cx)?,
                     Key::E if modifiers.shift => app.export(cx)?,
                     Key::Comma => app.settings(cx)?,
-                    Key::W => {
-                        if let Some(path) = cx.read(state)?.tab().map(|tab| tab.file.path.clone()) {
-                            app.close(cx, &path)?;
-                        } else if cfg!(target_os = "macos") {
-                            cx.read(state)?.request(Request::Quit);
-                        }
-                    }
+                    Key::W => app.close_current(
+                        cx,
+                        modifiers.shift && cfg!(any(target_os = "linux", target_os = "macos")),
+                    )?,
                     Key::Z if !*cx.read(app.typing)? => app.history(cx, modifiers.shift)?,
                     Key::Y if !*cx.read(app.typing)? => app.history(cx, true)?,
+                    _ if cx.read(state)?.tab().is_some_and(|t| t.deleted) => {
+                        return comparison::review_key(app, event, cx);
+                    }
                     _ => return canvas::key(app, event, cx),
                 }
                 cx.prevent_default();
                 return Ok(());
+            }
+            if cx.read(state)?.tab().is_some_and(|t| t.deleted) {
+                return comparison::review_key(app, event, cx);
             }
             canvas::key(app, event, cx)
         })
@@ -1029,16 +1487,27 @@ fn shell(app: App, cx: &mut Context<'_>, frame: &chrome::Frame) -> solor::Div {
             }
             Ok(())
         })
-        .child(frame.bar(
-            app.colors,
-            chrome::titlebar(app, cx).inert(app.player.map(Option::is_some)),
-        ))
+        .child(
+            frame.bar(
+                app.colors,
+                chrome::titlebar(app, cx).inert(
+                    cx.derived(move |r| {
+                        Ok(r.read(app.player)?.is_some() || r.read(state)?.comparison.is_some())
+                    })
+                    .expect("titlebar activity"),
+                ),
+            ),
+        )
+        .child(sync::status(app, cx))
+        .child(ui::error_banner(app))
         .child_match(view, move |view| {
             let view = view.clone();
             Some(component(move |cx| {
                 match view {
                     View::Home => return home::view(app, cx),
                     View::Loading(_) => return app.load_tab(cx),
+                    View::Comparison => return comparison::view(app, cx),
+                    View::Deleted => return sync::deleted_view(app, cx),
                     View::Editor => {}
                 }
                 div()
@@ -1064,15 +1533,17 @@ fn shell(app: App, cx: &mut Context<'_>, frame: &chrome::Frame) -> solor::Div {
                     .child(assets::drag_preview(app))
             }))
         })
-        .child(ui::overlay(app))
+        .child(app.imports.status(app))
         .child(app.records.rename_dialog(app))
-        .child(canvas::svg::dialog(app))
+        .child(app.imports.dialog(app))
         .child(app.records.delete_dialog(app))
         .child(assets::dialog(app))
         .child(app.assets.styles.dialog(app))
         .child(crate::servers::dialog(app))
+        .child(crate::servers::spaces::dialog(app))
         .child_when(app.player.map(Option::is_some), move || {
             let motion = motion.clone();
             component(move |cx| crate::present::view(app, cx, motion))
         })
+        .child(ui::overlay(app))
 }

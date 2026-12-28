@@ -84,7 +84,8 @@ fn panel(app: App, cx: &mut Context<'_>, ids: &BTreeSet<usize>, scroll: ScrollHa
             row()
                 .h(px(26.))
                 .child(heading("export-action").flex_1())
-                .child(
+                .child(ui::hint(
+                    t("export-add"),
                     button(cx, c, "plus", 15.)
                         .size(px(26.))
                         .text_color(c.muted)
@@ -95,7 +96,7 @@ fn panel(app: App, cx: &mut Context<'_>, ids: &BTreeSet<usize>, scroll: ScrollHa
                             })?;
                             scroll.scroll_to_percent(100.)
                         }),
-                ),
+                )),
         )
         .child(
             text(t("export-mixed"))
@@ -236,7 +237,8 @@ fn preset_row(app: App, cx: &mut Context<'_>, i: usize, media: Option<&str>) -> 
             .bg(hover.map(move |v| if *v { c.hover } else { solor::rgba(0) }))
             .child(text("⋯").text_color(c.muted).text_size(px(16.))),
     ))
-    .child(
+    .child(ui::hint(
+        t("export-remove"),
         button(cx, c, "minus", 15.)
             .size(px(24.))
             .text_color(c.muted)
@@ -250,7 +252,7 @@ fn preset_row(app: App, cx: &mut Context<'_>, i: usize, media: Option<&str>) -> 
                     });
                 })
             }),
-    )
+    ))
 }
 
 pub(crate) fn options(app: App, cx: &mut Context<'_>, i: usize) -> Div {
@@ -343,7 +345,7 @@ fn preview(app: App, cx: &mut Context<'_>) -> Div {
         solor_io::sleep(Duration::from_millis(150)).await?;
         let jobs = cx.read(app.state, |s| export::jobs(s, &shaper, Some(Format::Png)))?;
         let result =
-            solor_io::run_blocking(move || ImageAsset::from_bytes(&jobs?[0].preview()?)).await?;
+            crate::storage::work(move || ImageAsset::from_bytes(&jobs?[0].preview()?)).await?;
         match result {
             Ok(bitmap) => cx.update_in_place(image, |old| *old = Some(bitmap))?,
             Err(error) => log::warn!("Could not render export preview: {error:#}"),

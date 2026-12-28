@@ -35,10 +35,23 @@ impl Studio {
         let name = remote.server_name(&connection.url).to_owned();
         let failed = link.error.is_some() || remote.download_failed(link);
         let pending = link.dirty || remote.download_pending(link);
-        let (status, mark, color) = if !connection.authenticated {
+        let removed = remote.team_access_removed(connection);
+        let (status, mark, color) = if removed {
+            (
+                "server-team-removed",
+                GpuiIcons::LucideCircleAlert,
+                Color::Warning,
+            )
+        } else if !connection.authenticated {
             (
                 "server-session-expired",
                 GpuiIcons::LucideLogOut,
+                Color::Warning,
+            )
+        } else if link.object.deleted {
+            (
+                "server-document-deleted",
+                GpuiIcons::LucideCircleAlert,
                 Color::Warning,
             )
         } else if link.conflict {
@@ -179,7 +192,7 @@ impl Studio {
                             }),
                     ),
             )
-            .when(!authenticated, |el| {
+            .when(!authenticated && !removed, |el| {
                 el.child(
                     status_action("sync-sign-in", t("server-reconnect")).on_click(cx.listener(
                         move |this, _, window, cx| {

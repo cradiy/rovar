@@ -1,245 +1,652 @@
+mod account;
+mod accounts;
+#[cfg(target_family = "wasm")]
+mod browser;
+#[cfg(target_family = "wasm")]
+pub use browser::login_page;
+#[cfg(any(target_os = "linux", target_os = "macos", windows))]
+mod credentials;
+mod login;
+mod registry;
+mod session;
+pub mod spaces;
+mod status;
+pub use registry::Registry;
+use rovar_client::{UserMessage, catalog::Connection};
+use session::{Change, Next};
+pub use status::{Status, badge, details};
+
 use crate::{
     app::App,
-    storage,
     ui::{self, center, icon, row, show},
 };
-use anyhow::{Context as _, Result, ensure};
-use rovar_client::Client;
+use anyhow::Result;
 use rovar_i18n::t;
 use solor::{
-    Context, Div, SharedString, Signal, SignalVec, Styled, component, div, px, text,
+    AsyncContext, Context, Div, SharedString, Signal, SignalVec, Styled, component, div, px, text,
     text::TextInputState,
 };
-use solor_io::FileHandle;
-use solor_widgets::Dialog;
-use std::path::{Path, PathBuf};
+use solor_widgets::{Dialog, TextInput, TextInputMode};
 
-#[derive(Clone)]
-struct Server {
-    address: String,
+#[derive(Clone, PartialEq)]
+pub struct Server {
     name: String,
+    address: String,
 }
 
-async fn catalog(path: &Path) -> Result<serde_json::Value> {
-    let Some(bytes) = storage::optional(FileHandle::from_path(path)).await? else {
-        return Ok(serde_json::json!({"servers": {}, "connections": [], "links": {}}));
-    };
-    let data: serde_json::Value = serde_json::from_slice(&bytes)?;
-    ensure!(data["servers"].is_object(), "Invalid server catalog");
-    Ok(data)
+#[derive(Clone, PartialEq)]
+pub struct Workspace {
+    pub id: String,
+    pub label: String,
+    pub server: String,
+    pub user: String,
+    pub team: bool,
 }
 
-async fn save(path: PathBuf, name: String, address: String) -> Result<Server> {
-    let client = Client::new(&address)?;
-    ensure!(
-        !name.is_empty() && name.chars().count() <= 80,
-        "Use a server name of 1–80 characters"
-    );
-    client.server_info().await?;
-    let mut data = catalog(&path).await?;
-    data["servers"][&client.url] = name.clone().into();
-    storage::replace(path, &serde_json::to_vec(&data)?).await?;
-    Ok(Server {
-        address: client.url,
-        name,
-    })
+fn tabs<T: Copy + PartialEq + 'static>(
+    cx: &mut Context<'_>,
+    app: App,
+    current: Signal<T>,
+    choices: impl IntoIterator<Item = (T, &'static str)>,
+    select: impl Fn(T, &mut Context<'_>) -> Result<()> + Copy + 'static,
+) -> Div {
+    row()
+        .gap(px(3.))
+        .p(px(3.))
+        .bg(app.colors.input)
+        .rounded(px(10.))
+        .children(choices.into_iter().map(|(tab, label)| {
+            let active = cx
+                .derived(move |r| Ok(*r.read(current)? == tab))
+                .expect("selected tab");
+            ui::segment(cx, app.colors, active, "", t(label)).on_click(move |cx| select(tab, cx))
+        }))
 }
 
-pub fn dialog(app: App) -> Dialog {
-    Dialog::new(app.server_dialog)
-        .width(px(460.))
-        .on_close(move |cx| cx.focus(app.focus))
-        .title(t("server-manage"))
-        .description(t("server-address-first"))
-        .body(move || component(move |cx| panel(app, cx)))
+impl Workspace {
+    fn new(connection: &Connection, server: &str) -> Self {
+        Self {
+            id: connection.id.clone(),
+            label: connection.space_label(),
+            server: server.to_owned(),
+            user: connection.identity.username.clone(),
+            team: connection.space.kind == "team",
+        }
+    }
+}
+
+fn server_input(app: App, input: TextInput) -> Div {
+    let c = app.colors;
+    div().items_stretch().child(component(move |cx| {
+        ui::input_frame(app, cx)
+            .h(px(44.))
+            .rounded(px(9.))
+            .px(px(13.))
+            .bg(c.surface)
+            .child(
+                div()
+                    .flex_1()
+                    .min_w(px(0.))
+                    .child(input.style_with(move |style, _| {
+                        ui::input_style(style, c);
+                        style.font_size = px(14.);
+                        style.line_height = px(20.);
+                        style.height = px(42.).into();
+                    })),
+            )
+    }))
 }
 
 #[derive(Clone, Copy)]
-struct Form {
-    list: SignalVec<Server>,
-    name: Signal<TextInputState>,
-    address: Signal<TextInputState>,
-    error: Signal<String>,
-    busy: Signal<bool>,
-    editing: Signal<bool>,
+pub struct Rows {
+    servers: SignalVec<Server>,
+    pub workspaces: SignalVec<Workspace>,
+    memberships: Signal<u64>,
+    pub epoch: Signal<u64>,
 }
 
-impl Form {
-    fn start(self, cx: &mut Context<'_>, server: Option<&Server>) -> Result<()> {
-        if *cx.read(self.busy)? {
-            return Ok(());
+impl Rows {
+    pub fn new(cx: &mut Context<'_>, registry: &Registry) -> Self {
+        Self {
+            servers: cx.signal_vec(registry.entries()),
+            workspaces: cx.signal_vec(registry.workspaces()),
+            memberships: cx.signal(0),
+            epoch: cx.signal(0),
         }
-        cx.update_in_place(self.name, |v| {
-            *v = TextInputState::new(server.map_or("", |s| &s.name))
-        })?;
-        cx.update_in_place(self.address, |v| {
-            *v = TextInputState::new(server.map_or("", |s| &s.address))
-        })?;
-        cx.set(self.error, String::new())?;
-        cx.set(self.editing, true)
     }
 
-    fn submit(self, app: App, cx: &mut Context<'_>) -> Result<()> {
+    pub fn refresh(self, cx: &AsyncContext, registry: &Registry) -> Result<()> {
+        fn update<T: PartialEq + 'static>(
+            cx: &AsyncContext,
+            rows: SignalVec<T>,
+            values: Vec<T>,
+        ) -> Result<bool> {
+            let (n, changed) = cx.items(rows, |items| {
+                let changed = items.len() != values.len()
+                    || items.iter().zip(&values).any(|(&item, value)| {
+                        !cx.read(item, |current| current == value).unwrap_or(false)
+                    });
+                (items.len(), changed)
+            })?;
+            if changed {
+                cx.splice(rows, 0..n, values)?;
+            }
+            Ok(changed)
+        }
+        update(cx, self.servers, registry.entries())?;
+        if update(cx, self.workspaces, registry.workspaces())? {
+            cx.update_in_place(self.memberships, |v| *v = v.wrapping_add(1))?;
+        }
+        cx.update_in_place(self.epoch, |epoch| *epoch = epoch.wrapping_add(1))
+    }
+}
+
+#[derive(Clone, PartialEq)]
+pub enum Destination {
+    List,
+    #[cfg(target_family = "wasm")]
+    SignOut(String),
+    Reconnect(String),
+    Account(String),
+}
+
+#[derive(Clone, PartialEq)]
+enum Screen {
+    List,
+    Rename(Server),
+    Remove(Server),
+    Accounts(Server),
+    Account(Server, String),
+    Login(session::Form),
+    SignOut(Server, String),
+}
+
+#[derive(Clone, Copy)]
+struct Panel {
+    app: App,
+    screen: Signal<Screen>,
+    expanded_account: Signal<Option<SharedString>>,
+    busy: Signal<bool>,
+    error: Signal<Option<UserMessage>>,
+}
+
+pub fn dialog(app: App) -> Dialog {
+    ui::dialog(app, app.server_dialog, 460.)
+        .accessible_label(t("server-manage"))
+        .body(move || {
+            component(move |cx| {
+                let destination = cx.read(app.server_destination).expect("server destination");
+                let screen = match destination {
+                    Destination::List => Screen::List,
+                    #[cfg(target_family = "wasm")]
+                    Destination::SignOut(id) => {
+                        let registry = &cx.read(app.state).expect("workspace").library.servers;
+                        registry.signed_in(id).map_or(Screen::List, |account| {
+                            Screen::SignOut(
+                                Server {
+                                    name: account.identity.username,
+                                    address: account.url,
+                                },
+                                id.clone(),
+                            )
+                        })
+                    }
+                    Destination::Reconnect(id) | Destination::Account(id) => {
+                        let registry = &cx.read(app.state).expect("workspace").library.servers;
+                        let engine = registry.read();
+                        engine.connection(id).map_or(Screen::List, |account| {
+                            let server = Server {
+                                name: engine.server_name(&account.url).into(),
+                                address: account.url.clone(),
+                            };
+                            if account.authenticated
+                                && matches!(destination, Destination::Account(_))
+                            {
+                                return Screen::Account(server, id.clone());
+                            }
+                            Screen::Login(session::Form::resume(server, id.clone()))
+                        })
+                    }
+                };
+                let panel = Panel::new(app, cx, screen);
+                div()
+                    .items_stretch()
+                    .gap(px(14.))
+                    .text_size(px(13.))
+                    .text_color(app.colors.text)
+                    .child_match(panel.screen, move |screen| {
+                        let screen = screen.clone();
+                        Some(component(move |cx| panel.view(cx, screen)))
+                    })
+                    .child(panel.error_label().text_size(px(12.)))
+            })
+        })
+}
+
+impl Panel {
+    fn new(app: App, cx: &mut Context<'_>, screen: Screen) -> Self {
+        Self {
+            app,
+            screen: cx.signal(screen),
+            expanded_account: cx.signal(None),
+            busy: cx.signal(false),
+            error: cx.signal(None),
+        }
+    }
+
+    fn error_label(self) -> solor::Label {
+        text(
+            self.error
+                .map(|error| SharedString::from(error.as_ref().map_or("", UserMessage::as_str))),
+        )
+        .display(self.error.map(|e| show(e.is_some())))
+        .text_color(self.app.colors.danger)
+        .line_height(px(18.))
+    }
+
+    fn show(self, cx: &mut Context<'_>, screen: Screen) -> Result<()> {
+        cx.set(self.error, None)?;
+        cx.set(self.screen, screen)
+    }
+
+    fn submit(self, cx: &mut Context<'_>, change: Change) -> Result<()> {
         if *cx.read(self.busy)? {
             return Ok(());
         }
-        let path = cx.read(app.state)?.library.directory.join("servers.json");
-        let name = cx.read(self.name)?.text().trim().to_owned();
-        let address = cx.read(self.address)?.text().trim().to_owned();
+        let registry = cx.read(self.app.state)?.library.servers.clone();
+        cx.set(self.error, None)?;
         cx.set(self.busy, true)?;
-        cx.set(self.error, String::new())?;
         cx.spawn(move |cx| async move {
-            match save(path, name, address).await {
-                Ok(server) => {
-                    let existing = cx
-                        .items(self.list, |items| items.to_vec())?
-                        .into_iter()
-                        .find(|&item| {
-                            cx.read(item, |s| s.address == server.address)
-                                .unwrap_or(false)
-                        });
-                    if let Some(item) = existing {
-                        cx.update_in_place(item, |s| *s = server)?;
-                    } else {
-                        cx.extend(self.list, [server])?;
+            let result = change.apply(&registry).await;
+            cx.set(self.busy, false)?;
+            match result {
+                Ok(Next::Screen(screen)) => cx.set(self.screen, screen),
+                Ok(Next::Enter(source)) => {
+                    cx.set(self.app.server_dialog, false)?;
+                    #[cfg(target_family = "wasm")]
+                    cx.set(self.app.error, String::new())?;
+                    if cx.read(self.app.server_destination, |d| {
+                        !matches!(d, Destination::Reconnect(_))
+                    })? {
+                        cx.update_in_place(self.app.state, |s| s.select_source(Some(source)))?;
                     }
-                    cx.set(self.editing, false)?;
+                    Ok(())
                 }
-                Err(error) => cx.set(self.error, format!("{error:#}"))?,
+                Err(error) => cx.set(self.error, Some(UserMessage::from_error(&error))),
             }
-            cx.set(self.busy, false)
         })
         .detach();
         Ok(())
     }
-}
 
-fn panel(app: App, cx: &mut Context<'_>) -> Div {
-    let c = app.colors;
-    let form = Form {
-        list: cx.signal_vec([]),
-        name: cx.signal(TextInputState::new("")),
-        address: cx.signal(TextInputState::new("")),
-        error: cx.signal(String::new()),
-        busy: cx.signal(false),
-        editing: cx.signal(false),
-    };
-    let path = cx
-        .read(app.state)
-        .expect("workspace")
-        .library
-        .directory
-        .join("servers.json");
-    cx.spawn(move |cx| async move {
-        match catalog(&path).await {
-            Ok(data) => {
-                let entries = data["servers"]
-                    .as_object()
-                    .context("Invalid server catalog")?;
-                cx.extend(
-                    form.list,
-                    entries.iter().map(|(url, name)| Server {
-                        address: url.clone(),
-                        name: name.as_str().unwrap_or("Rovar").to_owned(),
-                    }),
-                )?;
-                cx.set(form.editing, entries.is_empty())?;
+    fn view(self, cx: &mut Context<'_>, screen: Screen) -> Div {
+        let app = self.app;
+        let c = app.colors;
+        let back = match &screen {
+            Screen::Login(form) => Screen::Accounts(form.server.clone()),
+            Screen::SignOut(server, _) | Screen::Account(server, _) => {
+                Screen::Accounts(server.clone())
             }
-            Err(error) => cx.set(form.error, format!("{error:#}"))?,
-        }
-        Ok(())
-    })
-    .detach();
-    let field = |label: &'static str, value, hint| {
+            _ => Screen::List,
+        };
+        let (label, subtitle) = match &screen {
+            Screen::List => ("server-manage", t("server-address-first").to_owned()),
+            Screen::Rename(server) => ("server-rename", server.address.clone()),
+            Screen::Remove(server) => ("server-remove", server.name.clone()),
+            Screen::Accounts(server) => ("server-accounts", server.name.clone()),
+            Screen::Account(server, _) => ("account-settings", server.name.clone()),
+            Screen::Login(form) => ("server-sign-in", form.server.name.clone()),
+            Screen::SignOut(server, _) => ("server-sign-out", server.name.clone()),
+        };
+        let mode = cx.signal(session::Mode::Login);
+        let header = row()
+            .gap(px(12.))
+            .when(
+                !cfg!(target_family = "wasm") && screen != Screen::List,
+                |bar| {
+                    bar.child(
+                        ui::button(cx, c, "arrow-left", 18.)
+                            .inert(self.busy)
+                            .on_click(move |cx| self.show(cx, back.clone())),
+                    )
+                },
+            )
+            .child(
+                div()
+                    .flex_1()
+                    .min_w(px(0.))
+                    .gap(px(5.))
+                    .child(
+                        text(mode.map(move |m| {
+                            SharedString::from(t(if *m == session::Mode::Login {
+                                label
+                            } else {
+                                "server-register"
+                            }))
+                        }))
+                        .text_size(px(20.))
+                        .font_weight(600),
+                    )
+                    .child(
+                        text(subtitle)
+                            .text_size(px(12.))
+                            .text_color(c.muted)
+                            .truncate(),
+                    ),
+            )
+            .child(
+                ui::button(cx, c, "x", 17.)
+                    .text_color(c.muted)
+                    .on_click(move |cx| {
+                        cx.set(app.server_dialog, false)?;
+                        cx.focus(app.focus)
+                    }),
+            );
+        let content = match screen {
+            Screen::List => self.list(cx),
+            Screen::Accounts(server) => self.accounts(server),
+            Screen::Account(_, id) => self.settings(cx, &id),
+            Screen::Login(form) => {
+                let username = form.resume.as_ref().and_then(|id| {
+                    cx.read(app.state)
+                        .ok()?
+                        .library
+                        .servers
+                        .read()
+                        .connection(id)
+                        .map(|c| c.identity.username.clone())
+                });
+                let fields = login::LoginFields::new(cx, username.as_deref().unwrap_or_default());
+                self.login(cx, form, mode, fields)
+            }
+            Screen::SignOut(server, id) => {
+                let cancel = server.clone();
+                div()
+                    .items_stretch()
+                    .gap(px(16.))
+                    .child(
+                        text(t("server-sign-out-confirm"))
+                            .line_height(px(19.))
+                            .text_color(c.muted),
+                    )
+                    .child(ui::dialog_choices(
+                        app,
+                        cx,
+                        ("cancel", move |cx| {
+                            if cfg!(target_family = "wasm") {
+                                cx.set(app.server_dialog, false)
+                            } else {
+                                self.show(cx, Screen::Accounts(cancel.clone()))
+                            }
+                        }),
+                        ("server-sign-out", move |cx| {
+                            #[cfg(target_family = "wasm")]
+                            {
+                                app.sign_out(cx, id.clone())
+                            }
+                            #[cfg(not(target_family = "wasm"))]
+                            {
+                                self.submit(cx, Change::SignOut(server.clone(), id.clone()))
+                            }
+                        }),
+                        true,
+                    ))
+            }
+            Screen::Rename(server) => self.rename(cx, server),
+            Screen::Remove(server) => div()
+                .items_stretch()
+                .gap(px(16.))
+                .child(
+                    text(t("server-remove-confirm"))
+                        .line_height(px(19.))
+                        .text_color(c.muted),
+                )
+                .child(ui::dialog_choices(
+                    app,
+                    cx,
+                    ("cancel", move |cx| self.show(cx, Screen::List)),
+                    ("server-remove", move |cx| {
+                        self.submit(cx, Change::Remove(server.address.clone()))
+                    }),
+                    true,
+                )),
+        };
         div()
             .items_stretch()
-            .gap(px(6.))
-            .child(text(t(label)).text_color(c.muted).text_size(px(12.)))
-            .child(ui::framed_input(
-                app,
-                ui::text_input(app, value)
-                    .placeholder(hint)
-                    .on_submit(move |_, cx| form.submit(app, cx)),
+            .gap(px(20.))
+            .child(header)
+            .child(content.inert(self.busy))
+    }
+
+    fn field(self, label: &'static str, input: TextInput) -> Div {
+        div()
+            .items_stretch()
+            .gap(px(8.))
+            .child(
+                text(t(label))
+                    .font_weight(500)
+                    .text_color(self.app.colors.text)
+                    .text_size(px(12.)),
+            )
+            .child(server_input(
+                self.app,
+                input
+                    .accessible_label(t(label))
+                    .on_change(move |_, cx| cx.set(self.error, None)),
             ))
-    };
-    div()
-        .items_stretch()
-        .gap(px(12.))
-        .text_size(px(13.))
-        .text_color(c.text)
-        .keyed_children(form.list, move |item| {
-            row()
-                .gap(px(12.))
-                .px(px(12.))
-                .h(px(58.))
-                .bg(c.input)
-                .rounded(px(10.))
-                .cursor_pointer()
-                .child(icon("server", 16.).text_color(c.accent))
-                .child(
-                    div()
-                        .flex_1()
-                        .min_w(px(0.))
-                        .items_stretch()
-                        .gap(px(4.))
-                        .child(text(item.map(|s| SharedString::from(s.name.clone()))).truncate())
-                        .child(
-                            text(item.map(|s| SharedString::from(s.address.clone())))
-                                .truncate()
-                                .text_size(px(11.))
-                                .text_color(c.muted),
-                        ),
-                )
-                .child(icon("pencil", 14.).text_color(c.muted))
-                .on_click(move |cx| {
-                    let server = cx.read(item)?.clone();
-                    form.start(cx, Some(&server))
-                })
-        })
-        .child(
-            center()
-                .display(form.editing.map(|v| show(!*v)))
-                .h(px(38.))
-                .gap(px(8.))
-                .border(px(1.))
-                .border_color(c.border)
-                .rounded(px(8.))
-                .cursor_pointer()
-                .child(icon("plus", 16.).text_color(c.accent))
-                .child(text(t("server-add")))
-                .on_click(move |cx| form.start(cx, None)),
-        )
-        .child(
-            div()
-                .display(form.editing.map(|v| show(*v)))
-                .items_stretch()
-                .gap(px(12.))
-                .child(field(
+    }
+
+    fn password(self, field: Signal<TextInputState>) -> TextInput {
+        ui::text_input(self.app, field)
+            .mode(TextInputMode::Password)
+            .password_toggle(true)
+    }
+
+    fn rename(self, cx: &mut Context<'_>, server: Server) -> Div {
+        let mut draft = TextInputState::new(&server.name);
+        draft.select_all();
+        let name = cx.signal(draft);
+        let submit = move |cx: &mut Context<'_>| {
+            self.submit(
+                cx,
+                Change::Rename {
+                    address: server.address.clone(),
+                    name: cx.read(name)?.text().trim().to_owned(),
+                },
+            )
+        };
+        let enter = submit.clone();
+        div()
+            .items_stretch()
+            .gap(px(16.))
+            .child(
+                self.field(
                     "server-name",
-                    form.name,
-                    t("server-name-placeholder"),
-                ))
-                .child(field("server-address", form.address, "https://"))
-                .child(
+                    ui::text_input(self.app, name)
+                        .placeholder(t("server-name-placeholder"))
+                        .auto_focus(true)
+                        .on_submit(move |_, cx| enter(cx)),
+                ),
+            )
+            .child(ui::dialog_choices(
+                self.app,
+                cx,
+                ("cancel", move |cx| self.show(cx, Screen::List)),
+                ("server-save-name", submit),
+                false,
+            ))
+    }
+
+    fn list(self, cx: &mut Context<'_>) -> Div {
+        let app = self.app;
+        let c = app.colors;
+        let add = cx.signal(false);
+        let empty = cx
+            .derived(move |r| Ok(app.server_rows.servers.read_items(r)?.is_empty()))
+            .expect("server list");
+        let editing = cx
+            .derived(move |r| Ok(*r.read(empty)? || *r.read(add)?))
+            .expect("server form");
+        let hover = cx.signal(false);
+        div()
+            .items_stretch()
+            .gap(px(18.))
+            .child(
+                div()
+                    .display(empty.map(|empty| show(!*empty)))
+                    .items_stretch()
+                    .gap(px(8.))
+                    .max_h(px(240.))
+                    .overflow_y_scroll()
+                    .keyed_children(app.server_rows.servers, move |item| {
+                        component(move |cx| self.entry(cx, item))
+                    }),
+            )
+            .child_match(editing, move |&editing| {
+                Some(component(move |cx| {
+                    if editing {
+                        return self.add(cx, add);
+                    }
                     center()
                         .h(px(38.))
+                        .gap(px(8.))
+                        .border(px(1.))
+                        .border_color(c.border)
                         .rounded(px(8.))
-                        .bg(c.accent)
-                        .text_color(c.on_accent)
+                        .bg(hover.map(move |h| if *h { c.hover } else { c.panel }))
+                        .on_hover(move |value, cx| cx.set(hover, value))
                         .cursor_pointer()
-                        .child(text(form.busy.map(|busy| {
-                            SharedString::from(t(if *busy {
-                                "server-connecting"
-                            } else {
-                                "server-continue"
-                            }))
-                        })))
-                        .on_click(move |cx| form.submit(app, cx)),
+                        .child(icon("plus", 16.).text_color(c.accent))
+                        .child(text(t("server-add")))
+                        .on_click(move |cx| cx.set(add, true))
+                }))
+            })
+            .child(
+                row()
+                    .gap(px(8.))
+                    .text_size(px(12.))
+                    .text_color(c.muted)
+                    .child(icon("laptop", 15.))
+                    .child(text(t("server-local-available"))),
+            )
+    }
+
+    fn entry(self, cx: &mut Context<'_>, item: Signal<Server>) -> Div {
+        let c = self.app.colors;
+        let hover = cx.signal(false);
+        row()
+            .gap(px(10.))
+            .px(px(12.))
+            .h(px(62.))
+            .flex_shrink(0.)
+            .bg(hover.map(move |over| if *over { c.hover } else { c.input }))
+            .rounded(px(10.))
+            .child(
+                row()
+                    .gap(px(10.))
+                    .h_full()
+                    .min_w(px(0.))
+                    .flex_1()
+                    .cursor_pointer()
+                    .on_hover(move |over, cx| cx.set(hover, over))
+                    .on_click(move |cx| self.show(cx, Screen::Accounts(cx.read(item)?.clone())))
+                    .child(
+                        center()
+                            .size(px(32.))
+                            .rounded(px(9.))
+                            .bg(c.selected)
+                            .child(icon("server", 16.).text_color(c.accent)),
+                    )
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w(px(0.))
+                            .items_stretch()
+                            .gap(px(4.))
+                            .child(
+                                text(item.map(|s| SharedString::from(s.name.clone())))
+                                    .truncate()
+                                    .font_weight(500),
+                            )
+                            .child(
+                                text(item.map(|s| SharedString::from(s.address.clone())))
+                                    .truncate()
+                                    .text_size(px(11.))
+                                    .text_color(c.muted),
+                            ),
+                    ),
+            )
+            .child(
+                row()
+                    .gap(px(2.))
+                    .child(
+                        ui::button(cx, c, "pencil", 15.)
+                            .text_color(c.muted)
+                            .on_click(move |cx| {
+                                self.show(cx, Screen::Rename(cx.read(item)?.clone()))
+                            }),
+                    )
+                    .child(
+                        ui::button(cx, c, "trash-2", 15.)
+                            .text_color(c.muted)
+                            .on_click(move |cx| {
+                                self.show(cx, Screen::Remove(cx.read(item)?.clone()))
+                            }),
+                    ),
+            )
+    }
+
+    fn add(self, cx: &mut Context<'_>, adding: Signal<bool>) -> Div {
+        let app = self.app;
+        let c = app.colors;
+        let name = cx.signal(TextInputState::new(""));
+        let address = cx.signal(TextInputState::new(""));
+        let submit = move |cx: &mut Context<'_>| {
+            self.submit(
+                cx,
+                Change::Add {
+                    address: cx.read(address)?.text().trim().to_owned(),
+                    name: cx.read(name)?.text().trim().to_owned(),
+                },
+            )
+        };
+        div()
+            .items_stretch()
+            .gap(px(12.))
+            .when(*cx.read(adding).expect("add server"), |el| {
+                el.pt(px(16.)).border_t(px(1.)).border_color(c.border)
+            })
+            .child(
+                self.field(
+                    "server-name",
+                    ui::text_input(app, name)
+                        .auto_focus(true)
+                        .placeholder(t("server-name-placeholder")),
                 ),
-        )
-        .child(
-            text(form.error.map(|e| SharedString::from(e.clone())))
-                .display(form.error.map(|e| show(!e.is_empty())))
-                .text_color(c.muted),
-        )
+            )
+            .child(
+                self.field(
+                    "server-address",
+                    ui::text_input(app, address)
+                        .placeholder("https://design.example.com")
+                        .on_submit(move |_, cx| submit(cx)),
+                ),
+            )
+            .child(
+                center()
+                    .h(px(38.))
+                    .rounded(px(8.))
+                    .bg(c.accent)
+                    .text_color(c.on_accent)
+                    .cursor_pointer()
+                    .child(text(self.busy.map(|busy| {
+                        SharedString::from(t(if *busy {
+                            "server-connecting"
+                        } else {
+                            "server-continue"
+                        }))
+                    })))
+                    .on_click(submit),
+            )
+    }
 }

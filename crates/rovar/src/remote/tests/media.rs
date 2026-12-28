@@ -62,15 +62,15 @@ fn split_media_delta_fallback_retries_the_frozen_full_snapshot(cx: &mut TestAppC
         (200, serde_json::json!([])),
         (200, serde_json::to_value(&object).unwrap()),
     ]);
-    let executor = cx.background_executor.clone();
+    let executor = host::Worker(cx.background_executor.clone());
     cx.foreground_executor().clone().block_test(async {
         let client = Client::new(&url).unwrap();
         for attempt in 0..2 {
             let prepared =
-                super::super::upload::prepare(root.path(), &path, &link, &record).unwrap();
+                test_support::prepare_upload(root.path(), &path, &link, &record).unwrap();
             let transfer = prepared.media.send(&client, "personal").await.unwrap();
             assert!(transfer.is_some());
-            let result = super::super::delta::send(
+            let result = test_support::send(
                 &client,
                 "personal",
                 &object.id,
@@ -239,7 +239,7 @@ fn pending_snapshots_always_detach_media_before_upload(cx: &mut TestAppContext) 
             Kind::Document,
             cx,
         );
-        let link = r.catalog.links.get_mut(&path).unwrap();
+        let link = r.catalog_mut().links.get_mut(&path).unwrap();
         link.object.id = object.id;
         let pending = r.pending_path(r.link(&path).unwrap());
         write_atomic(
@@ -274,8 +274,8 @@ fn pending_snapshots_always_detach_media_before_upload(cx: &mut TestAppContext) 
 
 #[gpui::test]
 fn media_is_uploaded_once_reused_on_retry_and_verified_when_downloaded(cx: &mut TestAppContext) {
-    let executor = cx.executor().clone();
-    executor.allow_parking();
+    cx.executor().allow_parking();
+    let executor = host::Worker(cx.background_executor.clone());
     let root = tempfile::tempdir().unwrap();
     let path = root.path().join("design.rovar");
     let bytes = vec![73; 256 * 1024 + 7];
@@ -325,7 +325,7 @@ fn media_is_uploaded_once_reused_on_retry_and_verified_when_downloaded(cx: &mut 
             media: vec![],
             deleted: false,
         };
-        let transfer = super::super::media::prepare(&input, &original)
+        let transfer = test_support::prepare_media(&input, &original)
             .unwrap()
             .send(&client, "personal")
             .await
@@ -334,7 +334,7 @@ fn media_is_uploaded_once_reused_on_retry_and_verified_when_downloaded(cx: &mut 
         assert_eq!(transfer.media.len(), 1);
         assert_eq!(transfer.media[0].hash, hash);
         assert!(STANDARD.decode(&transfer.content).unwrap().len() < original.len() / 8);
-        let retry = super::super::media::prepare(&input, &original)
+        let retry = test_support::prepare_media(&input, &original)
             .unwrap()
             .send(&client, "personal")
             .await
@@ -358,7 +358,7 @@ fn media_is_uploaded_once_reused_on_retry_and_verified_when_downloaded(cx: &mut 
             content: transfer.content.clone(),
             media: transfer.media.clone(),
         };
-        let reused = super::super::media::hydrate(
+        let reused = test_support::hydrate(
             &client,
             "personal",
             snapshot(),
@@ -383,7 +383,7 @@ fn media_is_uploaded_once_reused_on_retry_and_verified_when_downloaded(cx: &mut 
             "Local media should not be downloaded again"
         );
         let missing = root.path().join("missing.rovar");
-        let downloaded = super::super::media::hydrate(
+        let downloaded = test_support::hydrate(
             &client,
             "personal",
             snapshot(),
@@ -399,7 +399,7 @@ fn media_is_uploaded_once_reused_on_retry_and_verified_when_downloaded(cx: &mut 
             .verify()
             .unwrap();
         assert!(
-            super::super::media::hydrate(
+            test_support::hydrate(
                 &client,
                 "personal",
                 snapshot(),

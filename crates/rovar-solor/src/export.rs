@@ -22,6 +22,19 @@ use solor_widgets::MenuItem;
 pub struct Host;
 pub type Job = rovar_export::Job<Host>;
 
+#[cfg(any(unix, windows))]
+pub fn capture(
+    page: rovar_core::document::Page<crate::document::Asset>,
+    id: usize,
+    shaper: &TextShaper,
+) -> Result<Job> {
+    rovar_export::Snapshot::<Host>::new(page)
+        .jobs([id].into(), |t| text::fragments(shaper, t))?
+        .into_iter()
+        .next()
+        .context("Empty capture")
+}
+
 pub fn jobs(s: &Studio, shaper: &TextShaper, quick: Option<Format>) -> Result<Vec<Job>> {
     let e = s.editor().context(t("export-empty-selection"))?;
     let page = e.resolved_page(canvas::measure(shaper))?;

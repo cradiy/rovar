@@ -71,7 +71,7 @@ fn import(app: App, field: Field, loading: Signal<bool>, cx: &mut Context<'_>) -
                 s.changed();
             })?,
             Ok(None) => {}
-            Err(error) => cx.set(app.error, format!("{error:#}"))?,
+            Err(error) => cx.set(app.error, crate::ui::error("image-background-error", error))?,
         }
         Ok(())
     });

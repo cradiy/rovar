@@ -20,6 +20,27 @@ use solor_widgets::TextArea;
 use std::{cell::RefCell, collections::HashMap, rc::Rc};
 use uuid::Uuid;
 
+#[cfg(not(target_family = "wasm"))]
+pub async fn font_families() -> std::io::Result<Vec<String>> {
+    solor_io::run_blocking(|| {
+        let mut names: Vec<_> = solor::Fonts::system()
+            .families()
+            .into_iter()
+            .filter(|name| !name.trim().is_empty())
+            .map(str::to_owned)
+            .collect();
+        names.sort_by_cached_key(|name| name.to_lowercase());
+        names.dedup_by(|a, b| a.eq_ignore_ascii_case(b));
+        names
+    })
+    .await
+}
+
+#[cfg(target_family = "wasm")]
+pub async fn font_families() -> std::io::Result<Vec<String>> {
+    Ok(crate::web::font_families())
+}
+
 fn family(s: &TextStyle) -> FontFamily {
     if &*s.family == SYSTEM_FONT {
         FontFamily::default()

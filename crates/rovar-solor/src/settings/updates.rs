@@ -1,4 +1,5 @@
-use super::{App, Studio, action, center, footer, icon, row, t, ui};
+use super::{App, action, center, footer, icon, row, t, ui};
+use crate::app::Studio;
 use anyhow::Result;
 use rovar_client::release::{self, Release};
 use rovar_i18n::message;
@@ -7,6 +8,7 @@ use solor_widgets::Dialog;
 
 #[derive(PartialEq)]
 enum Status {
+    Idle,
     Checking,
     Current,
     Available(Release),
@@ -16,6 +18,7 @@ enum Status {
 impl Status {
     fn label(&self) -> SharedString {
         match self {
+            Self::Idle => t("updates-hint").into(),
             Self::Checking => t("updates-checking").into(),
             Self::Current => t("updates-current").into(),
             Self::Failed => t("updates-failed").into(),
@@ -33,12 +36,16 @@ pub struct Updates {
 }
 
 impl Updates {
-    pub fn start(cx: &mut Context<'_>, state: Signal<Studio>) -> Self {
+    pub fn start(cx: &mut Context<'_>, state: Signal<Studio>, initial: bool) -> Self {
         let updates = Self {
             open: cx.signal(false),
-            status: cx.signal(Status::Checking),
+            status: cx.signal(Status::Idle),
         };
-        updates.check(cx, state, false);
+        if initial {
+            cx.set(updates.status, Status::Checking)
+                .expect("update status");
+            updates.check(cx, state, false);
+        }
         updates
     }
 
@@ -59,7 +66,8 @@ impl Updates {
                 Status::Available(r) => {
                     manual
                         || cx.read(state, |s| {
-                            s.library.config["ignored_update_version"].as_str() != Some(&r.version)
+                            s.library.config.borrow()["ignored_update_version"].as_str()
+                                != Some(&r.version)
                         })?
                 }
                 _ => false,

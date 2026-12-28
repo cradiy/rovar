@@ -231,17 +231,17 @@ fn polling_downloads_colors_and_deletions_without_crossing_spaces(cx: &mut TestA
     cx.run_until_parked();
     for expected in [Some(original), Some(edited), None] {
         remote.update(cx, |r, _| {
-            r.refresh_at.insert(
+            r.refresh_times().insert(
                 team.clone(),
                 web_time::Instant::now() - Duration::from_secs(6),
             );
-            r.refresh_at
+            r.refresh_times()
                 .insert(personal.clone(), web_time::Instant::now());
         });
         sync(&remote, cx);
         remote.update(cx, |r, _| {
             assert!(r.error.is_none(), "{:?}", r.error);
-            assert_eq!(r.take_library_updates(), BTreeSet::from([team.clone()]));
+            assert_eq!(r.take_updates().libraries, BTreeSet::from([team.clone()]));
         });
         library.update(cx, |lib, cx| lib.refresh(cx));
         cx.run_until_parked();
@@ -299,6 +299,6 @@ fn conflicting_color_upload_preserves_a_copy_and_refetches_original(cx: &mut Tes
         let original = &r.links()[&library_root.join("colors").join(format!("{id}.json"))];
         assert!(!original.dirty && !original.conflict);
         assert_eq!(original.object.revision, 0);
-        assert!(!r.refresh_at.contains_key(&connection));
+        assert!(!r.refresh_scheduled(&connection));
     });
 }

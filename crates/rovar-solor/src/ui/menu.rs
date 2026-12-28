@@ -1,3 +1,8 @@
+#[cfg(any(target_os = "macos", target_os = "linux"))]
+mod native;
+#[cfg(any(target_os = "macos", target_os = "linux"))]
+pub use native::native_menu;
+
 use super::{alpha, center, icon, row};
 use crate::{app::App, canvas};
 use rovar_core::tools::Tool;
@@ -20,9 +25,12 @@ pub fn bind_menu(menu: ContextMenu, open: Signal<bool>) -> ContextMenu {
 }
 
 pub fn context_panel(panel: Div, open: Signal<bool>) -> Div {
-    // A workspace shortcut can switch documents without unmounting the menu's trigger.
+    // Keep backdrop sampling outside the menu's entrance transform.
     div()
+        .rounded(px(12.))
+        .backdrop_blur(px(20.))
         .on_key_down(move |event, cx| {
+            // Workspace shortcuts can switch documents without unmounting the trigger.
             if !cx.is_default_prevented()
                 && (matches!(event.key, Key::F2 | Key::Delete | Key::Backspace)
                     || event.modifiers.secondary()
@@ -32,7 +40,7 @@ pub fn context_panel(panel: Div, open: Signal<bool>) -> Div {
             }
             Ok(())
         })
-        .child(panel.backdrop_blur(px(20.)))
+        .child(panel)
 }
 
 pub fn styled_menu(app: App, target: impl IntoElement, items: Vec<MenuItem>) -> ContextMenu {
@@ -78,6 +86,7 @@ pub fn styled_menu(app: App, target: impl IntoElement, items: Vec<MenuItem>) -> 
 pub enum Menu {
     Application,
     Source,
+    Sync,
     Language,
     Move,
     Draw,
@@ -106,6 +115,7 @@ pub fn menu_button(app: App, menu: Menu, button: Div) -> Div {
     let options = match menu {
         Menu::Export(_) => options.placement(OverlayPlacement::Left).gap(px(12.)),
         Menu::Source
+        | Menu::Sync
         | Menu::Language
         | Menu::Sort
         | Menu::Font
@@ -143,7 +153,16 @@ fn popup(app: App, menu: Menu, cx: &mut Context<'_>) -> Div {
         return application(app, cx, popup);
     }
     if menu == Menu::Source {
-        return source(app, cx, popup);
+        return popup.w(px(284.)).pt(px(0.)).child_match(
+            app.state.map(|s| s.source.clone()),
+            move |source| {
+                let selected = source.clone();
+                Some(component(move |cx| source_menu(app, cx, selected)))
+            },
+        );
+    }
+    if menu == Menu::Sync {
+        return crate::servers::details(app, popup);
     }
     let item = |cx: &mut Context<'_>, label: String, selected: bool| {
         let hover = cx.signal(false);
@@ -165,6 +184,7 @@ fn popup(app: App, menu: Menu, cx: &mut Context<'_>) -> Div {
         Menu::FramePresets => return frame_presets(app, cx, popup),
         Menu::Application
         | Menu::Source
+        | Menu::Sync
         | Menu::Picker(_)
         | Menu::Styles(_)
         | Menu::Prototype(..) => unreachable!(),
@@ -189,7 +209,7 @@ fn popup(app: App, menu: Menu, cx: &mut Context<'_>) -> Div {
                 app,
                 cx,
                 popup,
-                |s, family| crate::settings::font(s) == family,
+                |s, family| crate::settings::font(&s.library.config.borrow()) == family,
                 move |name, cx| app.preference(cx, "ui_font", name),
             );
         }
@@ -267,34 +287,49 @@ fn popup(app: App, menu: Menu, cx: &mut Context<'_>) -> Div {
                     e.single_selection().is_some() || !e.multi_selection.is_empty(),
                 ),
             ];
-            let zoom = crate::inspector::number_input(
-                app,
-                t("menu-zoom"),
-                MIN_ZOOM * 100.,
-                MAX_ZOOM * 100.,
-                1.,
-            )
-            .suffix("%")
-            .auto_focus(true)
-            .value(app.state.map(|s| {
-                crate::inspector::decimal(s.editor().map_or(100., |e| e.view.zoom * 100.))
-            }))
-            .on_change(move |v, cx| canvas::set_zoom(app, cx, Zoom::Scale(v as f32 / 100.), false))
-            .on_commit(move |_, cx| {
-                cx.update_in_place(app.state, |s| s.changed())?;
-                cx.set(app.menu, None)?;
-                cx.focus(app.focus)
-            })
-            .on_cancel(move |_, cx| {
+            let invalid = cx.signal(false);
+            let restore = move |cx: &mut Context<'_>| {
                 cx.update_in_place(app.state, |s| {
                     if let Some(e) = s.editor_mut() {
                         e.view = view;
                     }
-                })?;
-                cx.set(app.menu, None)?;
-                cx.focus(app.focus)
-            });
-            popup = popup.child(super::input_frame(app, cx).m(px(4.)).child(zoom));
+                })
+            };
+            let zoom = crate::inspector::number_input(app, t("menu-zoom"), 0., MAX_ZOOM * 100., 1.)
+                .suffix("%")
+                .auto_focus(true)
+                .value(app.state.map(|s| {
+                    crate::inspector::decimal(s.editor().map_or(100., |e| e.view.zoom * 100.))
+                }))
+                .on_change(move |v, cx| {
+                    cx.set(invalid, false)?;
+                    canvas::set_zoom(app, cx, Zoom::Scale((v as f32 / 100.).max(MIN_ZOOM)), false)
+                })
+                .on_commit(move |v, cx| {
+                    if v <= 0. {
+                        restore(cx)?;
+                        return cx.set(invalid, true);
+                    }
+                    cx.update_in_place(app.state, |s| s.changed())?;
+                    cx.set(app.menu, None)?;
+                    cx.focus(app.focus)
+                })
+                .on_cancel(move |_, cx| {
+                    restore(cx)?;
+                    cx.set(app.menu, None)?;
+                    cx.focus(app.focus)
+                });
+            popup = popup
+                .child(super::input_frame(app, cx).m(px(4.)).child(zoom))
+                .child(
+                    text(t("zoom-invalid"))
+                        .text_size(px(11.))
+                        .text_color(c.danger)
+                        .px(px(8.))
+                        .pb(px(4.))
+                        .display(invalid.map(|&v| super::show(v))),
+                )
+                .child(div().h(px(1.)).my(px(4.)).bg(c.border));
             for (label, action, enabled) in choices {
                 popup = popup.child(
                     item(cx, t(label).into(), false)
@@ -400,6 +435,39 @@ fn frame_presets(app: App, cx: &mut Context<'_>, popup: Div) -> Div {
     list
 }
 
+fn file_items() -> [(
+    &'static str,
+    &'static str,
+    Option<solor::keyboard::Shortcut>,
+); 6] {
+    use solor::keyboard::Modifier::{Secondary, Shift};
+    [
+        ("new-document", "file-plus", Some(Key::N.with(Secondary))),
+        ("open-document", "folder-open", Some(Key::O.with(Secondary))),
+        ("save-document", "save", Some(Key::S.with(Secondary))),
+        (
+            "export-document",
+            "download",
+            Some(Key::E.with(Secondary).with(Shift)),
+        ),
+        ("settings", "settings", Some(Key::Comma.with(Secondary))),
+        (server_action(), "server", None),
+    ]
+}
+
+fn file_action(app: App, id: &str, cx: &mut Context<'_>) -> anyhow::Result<()> {
+    cx.focus(app.focus)?;
+    match id {
+        "new-document" => app.new_tab(cx),
+        "open-document" => app.choose_file(cx),
+        "save-document" => app.save(cx),
+        "export-document" => app.export(cx),
+        "settings" => app.settings(cx),
+        "server-manage" | "server-sign-out" => app.servers(cx),
+        _ => Ok(()),
+    }
+}
+
 fn application(app: App, cx: &mut Context<'_>, popup: Div) -> Div {
     let c = app.colors;
     let always = cx.signal(true);
@@ -419,19 +487,12 @@ fn application(app: App, cx: &mut Context<'_>, popup: Div) -> Div {
         .px(px(5.))
         .py(px(4.))
         .border_color(alpha(c.text, 22));
-    let modifier = if solor::keyboard::uses_command_modifier() {
-        "⌘"
-    } else {
-        "Ctrl"
-    };
-    for (id, glyph, keys, enabled) in [
-        ("new-document", "file-plus", "N", always),
-        ("open-document", "folder-open", "O", always),
-        ("save-document", "save", "S", active),
-        ("export-document", "download", "Shift+E", can_export),
-        ("settings", "settings", ",", always),
-        ("server-manage", "server", "", always),
-    ] {
+    for (id, glyph, shortcut) in file_items() {
+        let enabled = match id {
+            "save-document" => active,
+            "export-document" => can_export,
+            _ => always,
+        };
         if matches!(id, "save-document" | "settings") {
             popup = popup.child(div().mx(px(8.)).my(px(5.)).h(px(1.)).bg(alpha(c.text, 18)));
         }
@@ -452,44 +513,44 @@ fn application(app: App, cx: &mut Context<'_>, popup: Div) -> Div {
             .text_color(enabled.map(move |enabled| if *enabled { c.text } else { c.muted }))
             .child(icon(glyph, 15.))
             .child(div().flex_1().min_w(px(0.)).child(text(t(id)).truncate()))
-            .when(!keys.is_empty(), |el| {
-                el.child(
-                    text(format!("{modifier}+{keys}"))
-                        .text_size(px(10.))
-                        .text_color(c.muted),
-                )
-            })
+            .children(shortcut.map(|keys| {
+                text(keys.to_string().replace("Cmd+", "⌘+"))
+                    .text_size(px(10.))
+                    .text_color(c.muted)
+            }))
             .bg(hover.map(move |over| if *over { c.hover } else { rgba(0) }))
             .on_hover(move |over, cx| cx.set(hover, over && *cx.read(enabled)?))
-            .on_click(move |cx| {
-                cx.focus(app.focus)?;
-                match id {
-                    "new-document" => app.new_tab(cx),
-                    "open-document" => app.choose_file(cx),
-                    "save-document" => app.save(cx),
-                    "export-document" => app.export(cx),
-                    "settings" => app.settings(cx),
-                    _ => app.servers(cx),
-                }
-            });
+            .on_click(move |cx| file_action(app, id, cx));
         popup = popup.child(item);
     }
     popup
 }
 
-fn source(app: App, cx: &mut Context<'_>, popup: Div) -> Div {
+fn server_action() -> &'static str {
+    if cfg!(target_family = "wasm") {
+        "server-sign-out"
+    } else {
+        "server-manage"
+    }
+}
+
+fn source_menu(app: App, cx: &mut Context<'_>, selected: Option<crate::servers::Workspace>) -> Div {
     let c = app.colors;
-    let label = t("server-local");
+    let label = selected
+        .as_ref()
+        .map(|s| s.user.clone())
+        .unwrap_or_else(|| t("server-local").to_owned());
     let initial = label
         .chars()
         .next()
         .unwrap_or('•')
         .to_uppercase()
         .to_string();
-    let mut option = |glyph, label: &'static str, selected| {
+    let option = move |cx: &mut Context<'_>, glyph: &'static str, label: String, selected| {
         let hover = cx.signal(false);
         row()
             .h(px(38.))
+            .flex_shrink(0.)
             .rounded(px(7.))
             .gap(px(10.))
             .px(px(10.))
@@ -510,9 +571,38 @@ fn source(app: App, cx: &mut Context<'_>, popup: Div) -> Div {
                 el.child(icon("check", 14.).text_color(c.accent))
             })
     };
-    popup
-        .w(px(284.))
-        .pt(px(0.))
+    let choices = div()
+        .max_h(px(240.))
+        .items_stretch()
+        .gap(px(3.))
+        .overflow_y_scroll()
+        .when(!cfg!(target_family = "wasm"), |el| {
+            el.child(
+                option(cx, "laptop", t("server-local").into(), selected.is_none())
+                    .on_click(move |cx| app.select_source(cx, None)),
+            )
+        })
+        .keyed_children(app.server_rows.workspaces, move |item| {
+            component(move |cx| {
+                let workspace = cx.read(item).expect("workspace").clone();
+                let active = cx.read(app.state).expect("source").source_id() == Some(&workspace.id);
+                let glyph = if workspace.team { "users" } else { "house" };
+                option(cx, glyph, workspace.label.clone(), active)
+                    .when(!cfg!(target_family = "wasm"), |el| {
+                        el.child(
+                            div().max_w(px(120.)).child(
+                                text(format!("{} · {}", workspace.server, workspace.user))
+                                    .text_size(px(10.))
+                                    .text_color(c.muted)
+                                    .truncate(),
+                            ),
+                        )
+                    })
+                    .on_click(move |cx| app.select_source(cx, Some(workspace.clone())))
+            })
+        });
+    div()
+        .items_stretch()
         .text_size(px(13.))
         .child(
             row()
@@ -542,7 +632,24 @@ fn source(app: App, cx: &mut Context<'_>, popup: Div) -> Div {
                         ),
                 ),
         )
-        .child(option("laptop", label, true).on_click(move |cx| cx.set(app.menu, None)))
+        .child(choices)
         .child(div().h(px(1.)).mt(px(8.)).mb(px(6.)).bg(c.border))
-        .child(option("server", t("server-manage"), false).on_click(move |cx| app.servers(cx)))
+        .when_some(selected, |el, source| {
+            el.child(
+                option(cx, "user", t("account-settings").into(), false).on_click(move |cx| {
+                    app.open_servers(cx, crate::servers::Destination::Account(source.id.clone()))
+                }),
+            )
+            .child(
+                option(cx, "settings", t("space-manage").into(), false).on_click(move |cx| {
+                    cx.set(app.menu, None)?;
+                    cx.focus(app.focus)?;
+                    cx.set(app.spaces_dialog, true)
+                }),
+            )
+        })
+        .child(
+            option(cx, "server", t(server_action()).into(), false)
+                .on_click(move |cx| app.servers(cx)),
+        )
 }

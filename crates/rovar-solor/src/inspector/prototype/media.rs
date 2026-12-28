@@ -14,11 +14,7 @@ impl Step {
         let app = panel.app;
         let input = field::bind_number(
             app,
-            field::Target::Prototype {
-                source: panel.source,
-                trigger: panel.trigger,
-                step: Some(self.index),
-            },
+            field::Target::Action(self.field()),
             None,
             field::number_input(app, t(p.label), p.min as f32, p.max as f32, p.step as f32),
             move |e| Some(self.command(e)?.parameter()?.value as f32),
