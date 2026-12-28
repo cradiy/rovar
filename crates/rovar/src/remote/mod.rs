@@ -19,12 +19,3 @@ use {
     sha2::{Digest, Sha256},
     std::collections::{BTreeMap, BTreeSet},
 };
-
-#[cfg(target_family = "wasm")]
-pub(crate) fn browser_url() -> String {
-    web_sys::window()
-        .unwrap()
-        .location()
-        .origin()
-        .unwrap_or_default()
-}

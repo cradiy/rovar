@@ -183,7 +183,6 @@ impl Studio {
         let recovery_directory = directory.clone();
         let recovery_text_system = cx.text_system().clone();
         cx.spawn_in(window, async move |this, cx| {
-            crate::render::raster::prepare_preview().await;
             let files = cx
                 .background_executor()
                 .spawn(async move {
@@ -264,8 +263,8 @@ impl Studio {
         });
         let window_id = window.window_handle().window_id().as_u64();
         let weak = cx.entity().downgrade();
-        window.on_next_frame(move |window, cx| {
-            let _ = weak.update(cx, |this, cx| this.initialize_servers(window, cx));
+        window.on_next_frame(move |_, cx| {
+            let _ = weak.update(cx, Self::initialize_servers);
         });
         session.windows.insert(
             window_id,
@@ -365,9 +364,6 @@ impl Studio {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if !self.can_create_document(window, cx) {
-            return;
-        }
         self.dismiss_tab_preview(cx);
         if let Some(editor) = self.active_editor() {
             editor.update(cx, |editor, cx| editor.suspend(window, cx));
@@ -432,32 +428,6 @@ impl Studio {
 impl Render for Studio {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         crate::ui::theme::activate(window, cx);
-        #[cfg(target_family = "wasm")]
-        crate::web::set_unsaved(self.tabs.iter().any(|tab| {
-            tab.saving
-                || tab.editor.as_ref().is_some_and(|editor| {
-                    tab.saved_revision != Some(editor.read(cx).document_revision())
-                })
-        }));
-        #[cfg(target_family = "wasm")]
-        if self.source.is_none() || self.signing_out {
-            if self.servers.is_some() && !self.signing_out {
-                return self.web_login_page(cx).into_any_element();
-            }
-            return div()
-                .size_full()
-                .flex()
-                .items_center()
-                .justify_center()
-                .bg(PANEL.color())
-                .text_color(MUTED.color())
-                .child(
-                    self.error
-                        .clone()
-                        .unwrap_or_else(|| t("server-connecting").into()),
-                )
-                .into_any_element();
-        }
         div()
             .size_full()
             .relative()

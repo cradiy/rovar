@@ -1,4 +1,4 @@
-use super::interaction::split;
+use super::interaction::{ViewDelta, split, viewport_events};
 use crate::{
     app::App,
     document::Asset,
@@ -258,15 +258,18 @@ pub(crate) fn overlay(app: App, cx: &mut Context<'_>) -> Div {
                 cx.set(pan, None)?;
             }
             Ok(())
-        })
-        .on_scroll(move |event, cx| {
-            if cx.read(pan)?.is_none() {
-                let anchor = world(cx, event.pointer.content_position())?;
-                let factor = (-event.delta.y.get() * 0.004).exp();
-                update(app, cx, |crop| crop.zoom(factor, Some(anchor)))?;
-            }
-            Ok(())
         });
+    let surface = viewport_events(surface, move |pointer, delta, cx| {
+        let factor = match delta {
+            ViewDelta::Scroll(delta) => (delta.y * 0.004).exp(),
+            ViewDelta::Pinch(scale) => scale,
+        };
+        if cx.read(pan)?.is_none() && factor != 1. {
+            let anchor = world(cx, pointer.content_position())?;
+            update(app, cx, |crop| crop.zoom(factor, Some(anchor)))?;
+        }
+        Ok(())
+    });
     div()
         .absolute()
         .inset(px(0.))

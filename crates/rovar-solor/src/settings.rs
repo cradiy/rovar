@@ -6,7 +6,7 @@ use crate::{
 };
 use rovar_core::text::SYSTEM_FONT;
 use rovar_i18n::{Language, t};
-use solor::{Context, Div, Styled, div, percent, px, rgba, text};
+use solor::{Context, Div, Styled, component, div, percent, px, rgba, text};
 use solor_widgets::SelectOption;
 
 #[cfg(any(unix, windows))]
@@ -157,7 +157,7 @@ fn general(app: App) -> Div {
     ))
 }
 
-fn appearance(app: App, cx: &mut Context<'_>, frame: &Frame) -> Div {
+fn appearance(app: App, cx: &mut Context<'_>, window_mode: Mode) -> Div {
     let c = app.colors;
     let shared = cx
         .read(app.state)
@@ -183,7 +183,7 @@ fn appearance(app: App, cx: &mut Context<'_>, frame: &Frame) -> Div {
     if cfg!(target_os = "linux") {
         let family = typography::family_name(font(config)).to_owned();
         let mode = Mode::from_config(config);
-        let pending = mode != frame.mode;
+        let pending = mode != window_mode;
         let field = ui::input_frame(app, cx)
             .px(px(9.))
             .h(px(32.))
@@ -271,8 +271,12 @@ fn about(app: App) -> Div {
     info
 }
 
-fn entry(cx: &mut Context<'_>, c: Palette, active: bool) -> Div {
+fn entry(cx: &mut Context<'_>, c: Palette, active: impl Into<solor::style::Property<bool>>) -> Div {
     let hover = cx.signal(false);
+    let active = active.into();
+    let state = cx
+        .derived(move |r| Ok((r.read_prop(&active)?, *r.read(hover)?)))
+        .expect("settings entry");
     row()
         .gap(px(10.))
         .px(px(12.))
@@ -280,20 +284,55 @@ fn entry(cx: &mut Context<'_>, c: Palette, active: bool) -> Div {
         .rounded(px(9.))
         .cursor_pointer()
         .on_hover(move |v, cx| cx.set(hover, v))
-        .bg(hover.map(move |v| {
+        .bg(state.map(move |&(active, over)| {
             if active {
                 c.selected
-            } else if *v {
+            } else if over {
                 c.hover
             } else {
                 rgba(0)
             }
         }))
-        .text_color(hover.map(move |v| if active || *v { c.text } else { c.muted }))
+        .text_color(state.map(move |&(active, over)| if active || over { c.text } else { c.muted }))
 }
 
-pub fn view(app: App, cx: &mut Context<'_>, frame: &Frame, active: Section) -> Div {
+fn section_view(app: App, cx: &mut Context<'_>, section: Section, mode: Mode) -> Div {
+    let (_, title, description) = section.labels();
+    let content = match section {
+        Section::General => general(app),
+        Section::Appearance => appearance(app, cx, mode),
+        #[cfg(any(unix, windows))]
+        Section::Ai => skill::panel(app, cx),
+        Section::About => about(app),
+    };
+    div()
+        .flex_1()
+        .min_w(px(0.))
+        .overflow_y_scroll()
+        .items_center()
+        .px(px(28.))
+        .py(px(48.))
+        .child(
+            div()
+                .items_stretch()
+                .w_full()
+                .max_w(px(720.))
+                .gap(px(34.))
+                .flex_shrink(0.)
+                .child(
+                    div()
+                        .gap(px(10.))
+                        .child(text(t(title)).font_weight(600).text_size(px(26.)))
+                        .child(text(t(description)).text_color(app.colors.muted)),
+                )
+                .child(content),
+        )
+}
+
+pub fn view(app: App, cx: &mut Context<'_>, frame: &Frame) -> Div {
     let c = app.colors;
+    let active = app.settings_section;
+    let mode = frame.mode;
     let mut sidebar = div()
         .items_stretch()
         .gap(px(4.))
@@ -320,22 +359,16 @@ pub fn view(app: App, cx: &mut Context<'_>, frame: &Frame, active: Section) -> D
     ] {
         let (glyph, title, _) = section.labels();
         sidebar = sidebar.child(
-            entry(cx, c, section == active)
+            entry(cx, c, active.map(move |current| *current == section))
                 .child(icon(glyph, 16.))
                 .child(text(t(title)))
-                .when(section != active, |e| {
-                    e.on_click(move |cx| app.settings_section(cx, section))
+                .on_click(move |cx| {
+                    cx.set(app.menu, None)?;
+                    cx.focus(app.focus)?;
+                    cx.set(active, section)
                 }),
         );
     }
-    let (_, title, description) = active.labels();
-    let content = match active {
-        Section::General => general(app),
-        Section::Appearance => appearance(app, cx, frame),
-        #[cfg(any(unix, windows))]
-        Section::Ai => skill::panel(app, cx),
-        Section::About => about(app),
-    };
     let back = entry(cx, c, false)
         .gap(px(8.))
         .px(px(10.))
@@ -378,30 +411,9 @@ pub fn view(app: App, cx: &mut Context<'_>, frame: &Frame, active: Section) -> D
                 .flex_row()
                 .items_stretch()
                 .child(sidebar)
-                .child(
-                    div()
-                        .flex_1()
-                        .min_w(px(0.))
-                        .overflow_y_scroll()
-                        .items_center()
-                        .px(px(28.))
-                        .py(px(48.))
-                        .child(
-                            div()
-                                .items_stretch()
-                                .w_full()
-                                .max_w(px(720.))
-                                .gap(px(34.))
-                                .flex_shrink(0.)
-                                .child(
-                                    div()
-                                        .gap(px(10.))
-                                        .child(text(t(title)).font_weight(600).text_size(px(26.)))
-                                        .child(text(t(description)).text_color(c.muted)),
-                                )
-                                .child(content),
-                        ),
-                ),
+                .child_match(active, move |&section| {
+                    Some(component(move |cx| section_view(app, cx, section, mode)))
+                }),
         )
         .child(ui::overlay(app))
 }

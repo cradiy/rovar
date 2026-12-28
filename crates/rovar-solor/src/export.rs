@@ -1,5 +1,6 @@
 mod text;
 mod write;
+pub use write::preview;
 
 use crate::{
     app::{App, Studio},
@@ -148,6 +149,13 @@ impl Backend for Host {
         let raw = source.path.bytes()?;
         if asset::kind(source.name.as_ref()) == ShapeKind::Svg {
             let svg = media::parse_svg(&raw)?.source;
+            // Keep text in the nested image for the browser's font resolver.
+            #[cfg(target_family = "wasm")]
+            let svg = if media::svg_text(&raw) {
+                raw.as_ref()
+            } else {
+                svg.as_bytes()
+            };
             return Ok(format!(
                 "data:image/svg+xml;base64,{}",
                 base64::engine::general_purpose::STANDARD.encode(svg)
@@ -161,6 +169,19 @@ impl Backend for Host {
     }
 
     fn glyphs(fragment: &TextFragment<Self::Run>) -> Result<Glyphs<'_>> {
+        #[cfg(target_family = "wasm")]
+        {
+            let family = &*fragment.style.family;
+            Ok(Glyphs::Text {
+                family: if family == rovar_core::text::SYSTEM_FONT {
+                    "system-ui, sans-serif".into()
+                } else {
+                    family.to_owned()
+                },
+                text: &fragment.text,
+            })
+        }
+        #[cfg(not(target_family = "wasm"))]
         text::outline(fragment).map(Glyphs::Path)
     }
 

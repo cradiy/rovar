@@ -93,14 +93,15 @@ impl<B: Backend> Job<B> {
         }
         .svg(Output::Export, scale)
     }
+    pub fn preview_scale(&self) -> f32 {
+        (320. / self.bounds.width.max(self.bounds.height).max(1.)).min(1.)
+    }
+
     pub fn preview(&self) -> Result<Vec<u8>> {
-        let scale = (320. / self.bounds.width.max(self.bounds.height).max(1.)).min(1.);
-        let size = [
-            (self.bounds.width * scale).ceil().max(1.) as u32,
-            (self.bounds.height * scale).ceil().max(1.) as u32,
-        ];
+        let scale = self.preview_scale();
+        let (svg, size) = self.raster_source(scale)?;
         let options = B::options(!self.text.is_empty())?;
-        B::render(&self.svg_at_scale(scale)?, size, scale, false, &options)
+        B::render(&svg, size, scale, false, &options)
     }
 
     pub fn render(&self, format: Format, scale: u32, options: &B::Options) -> Result<Vec<u8>> {
@@ -108,23 +109,21 @@ impl<B: Backend> Job<B> {
             let svg = self.svg()?;
             return B::render(&svg, [0, 0], 1., true, options);
         }
-        let (width, height) = (
-            (self.bounds.width * scale as f32).ceil(),
-            (self.bounds.height * scale as f32).ceil(),
-        );
+        let scale = scale as f32;
+        let (svg, size) = self.raster_source(scale)?;
+        B::render(&svg, size, scale, false, options)
+    }
+
+    /// Resolve paint effects and validate output dimensions before allocating pixels.
+    pub fn raster_source(&self, scale: f32) -> Result<(String, [u32; 2])> {
+        let width = (self.bounds.width * scale).ceil();
+        let height = (self.bounds.height * scale).ceil();
         ensure!(
-            scale > 0 && width <= 16384. && height <= 16384. && width * height <= 64_000_000.,
+            scale > 0. && width <= 16384. && height <= 16384. && width * height <= 64_000_000.,
             "{}",
             rovar_i18n::t("export-size-limit")
         );
-        let svg = self.svg_at_scale(scale as f32)?;
-        B::render(
-            &svg,
-            [width as u32, height as u32],
-            scale as f32,
-            false,
-            options,
-        )
+        Ok((self.svg_at_scale(scale)?, [width as u32, height as u32]))
     }
 }
 

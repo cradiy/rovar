@@ -844,7 +844,6 @@ impl Workspace {
                         sink,
                     )?;
                     // Portable frames also work inside the editor's rotated offscreen surfaces.
-                    #[cfg(not(target_family = "wasm"))]
                     let playback = {
                         let mut playback = playback;
                         playback.set_frame_transport_preference(

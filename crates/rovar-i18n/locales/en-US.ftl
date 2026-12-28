@@ -122,6 +122,7 @@ font-scan-failed = Could not read fonts. Scan again.
 font-none = No system fonts found
 font-no-match = No matching fonts
 font-rescan = Scan again
+font-local = Show local fonts
 font = Font
 font-choose = Choose a system font
 font-mixed = Mixed fonts
@@ -446,8 +447,8 @@ pen-name = Pen { $id }
 object-name = { $kind } { $id }
 copy-name = { $name } copy
 font-count = { $count ->
-        [one] { $count } system font
-       *[other] { $count } system fonts
+        [one] { $count } font
+       *[other] { $count } fonts
     }
 selection-count = { $count ->
         [one] { $count } object selected

@@ -3,17 +3,7 @@ let flushing = false;
 let inFlight = 0;
 let releaseLock;
 
-export function editorReady() {
-    const shell = document.getElementById('shell');
-    if (shell) shell.hidden = true;
-}
-
 export function reportError(message) {
-    if (document.getElementById('shell')?.hidden === false) {
-        document.getElementById('loading').textContent = message;
-        document.getElementById('retry').hidden = false;
-        return;
-    }
     let element = document.getElementById('storage-status');
     if (!element) {
         element = document.createElement('div');

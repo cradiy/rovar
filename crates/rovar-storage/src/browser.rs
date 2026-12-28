@@ -1,4 +1,4 @@
-//! The browser workspace is shared by both front ends on the same origin.
+//! IndexedDB-backed workspace for the Web editor.
 use std::sync::atomic::{AtomicBool, Ordering};
 use wasm_bindgen::prelude::*;
 
@@ -10,8 +10,6 @@ extern "C" {
     async fn persist(changes: js_sys::Array) -> Result<(), JsValue>;
     #[wasm_bindgen(js_name = reportError)]
     pub fn report_error(message: &str);
-    #[wasm_bindgen(js_name = editorReady)]
-    pub fn editor_ready();
     #[wasm_bindgen(js_name = clearStorageError)]
     fn clear_storage_error();
     fn watch(dirty: &js_sys::Function, save: &js_sys::Function);
@@ -23,7 +21,7 @@ pub fn set_unsaved(unsaved: bool) {
     UNSAVED.store(unsaved, Ordering::Relaxed);
 }
 
-pub fn message(error: JsValue) -> String {
+fn message(error: JsValue) -> String {
     error
         .as_string()
         .or_else(|| {

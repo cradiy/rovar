@@ -92,7 +92,7 @@ pub fn set_zoom(app: App, cx: &mut Context<'_>, action: Zoom, commit: bool) -> R
                 editor.view.frame(r, true, width, height, insets);
             }
             if commit {
-                studio.changed();
+                studio.schedule_save();
             }
         }
     })

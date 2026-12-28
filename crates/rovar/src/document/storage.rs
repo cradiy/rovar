@@ -86,11 +86,7 @@ pub(crate) fn save_as(
 }
 
 pub(crate) fn open_reader(path: &Path) -> Result<Reader> {
-    #[cfg(not(target_family = "wasm"))]
-    let reader = Reader::from_file(solor_io::open_regular_file(path)?.0)?;
-    #[cfg(target_family = "wasm")]
-    let reader = Reader::open(path)?;
-    Ok(reader)
+    Reader::from_file(solor_io::open_regular_file(path)?.0)
 }
 
 pub(crate) fn load(path: &Path) -> Result<Loaded> {

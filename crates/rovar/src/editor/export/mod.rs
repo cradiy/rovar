@@ -151,14 +151,7 @@ impl Workspace {
                         path.set_extension(&extension);
                     }
                     cx.background_executor()
-                        .spawn(async move {
-                            crate::render::raster::prepare().await?;
-                            let paths = exporter::write(jobs, path, batch)?;
-                            for path in &paths {
-                                crate::platform::download(path)?;
-                            }
-                            Ok::<_, anyhow::Error>(paths)
-                        })
+                        .spawn(async move { exporter::write(jobs, path, batch) })
                         .await
                         .map(Some)
                 }

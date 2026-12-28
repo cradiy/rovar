@@ -511,12 +511,7 @@ fn mode_label(mode: TitleBarMode) -> &'static str {
 }
 
 fn platform_info() -> String {
-    let platform = if cfg!(target_family = "wasm") {
-        "Web"
-    } else {
-        std::env::consts::OS
-    };
-    format!("{platform} ({})", std::env::consts::ARCH)
+    format!("{} ({})", std::env::consts::OS, std::env::consts::ARCH)
 }
 
 #[cfg(test)]

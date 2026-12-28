@@ -158,29 +158,27 @@ impl Studio {
             .flex()
             .items_center()
             .gap(px(12.))
-            .when(
-                panel.view != View::Servers && !cfg!(target_family = "wasm"),
-                |el| {
-                    el.child(
-                        button("servers-back", "")
-                            .size(px(32.))
-                            .p_0()
-                            .justify_center()
-                            .child(icon(GpuiIcons::LucideArrowLeft, 18.))
-                            .on_click(cx.listener(|this, _, window, cx| {
-                                let view =
-                                    if this.servers.as_ref().is_some_and(|p| {
-                                        matches!(p.view, View::Login | View::Settings)
-                                    }) {
-                                        View::Accounts
-                                    } else {
-                                        View::Servers
-                                    };
-                                this.server_view(view, window, cx);
-                            })),
-                    )
-                },
-            )
+            .when(panel.view != View::Servers, |el| {
+                el.child(
+                    button("servers-back", "")
+                        .size(px(32.))
+                        .p_0()
+                        .justify_center()
+                        .child(icon(GpuiIcons::LucideArrowLeft, 18.))
+                        .on_click(cx.listener(|this, _, window, cx| {
+                            let view = if this
+                                .servers
+                                .as_ref()
+                                .is_some_and(|p| matches!(p.view, View::Login | View::Settings))
+                            {
+                                View::Accounts
+                            } else {
+                                View::Servers
+                            };
+                            this.server_view(view, window, cx);
+                        })),
+                )
+            })
             .child(
                 div()
                     .flex_1()

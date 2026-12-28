@@ -27,14 +27,11 @@ pub(crate) fn decode(source: &Source) -> Result<(u32, u32, AssetContent)> {
         bytes.len() <= 16 * 1024 * 1024,
         "SVG exceeds the 16 MiB import limit"
     );
-    #[cfg(not(target_family = "wasm"))]
     let svg = {
         let mut options = crate::render::svg::render_options(true)?;
         options.image_href_resolver.resolve_string = Box::new(|_, _| None);
         rovar_svg::parse(&bytes, &options).map_err(anyhow::Error::msg)?
     };
-    #[cfg(target_family = "wasm")]
-    let svg = crate::render::raster::import_svg(&bytes)?;
     Ok((
         svg.width,
         svg.height,

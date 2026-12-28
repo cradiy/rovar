@@ -97,28 +97,15 @@ impl Studio {
                         let token = login.token.clone();
                         let username = login.identity.username.clone();
                         match this.remote.update(cx, |remote, cx| {
-                            remote.connect(
-                                client.url,
-                                login.identity,
-                                if cfg!(target_family = "wasm") {
-                                    String::new()
-                                } else {
-                                    login.token
-                                },
-                                cx,
-                            )
+                            remote.connect(client.url, login.identity, login.token, cx)
                         }) {
                             Ok(id) => {
-                                #[cfg(not(target_family = "wasm"))]
-                                {
-                                    cx.write_credentials(
-                                        &format!("rovar-server/{id}"),
-                                        &username,
-                                        token.as_bytes(),
-                                    )
-                                    .detach();
-                                }
-                                let _ = (token, username);
+                                cx.write_credentials(
+                                    &format!("rovar-server/{id}"),
+                                    &username,
+                                    token.as_bytes(),
+                                )
+                                .detach();
                                 this.servers = None;
                                 this.remote.update(cx, |remote, cx| remote.retry(cx));
                                 if resume.is_some() {
@@ -177,7 +164,6 @@ impl Studio {
             return;
         };
         let client = connection.client();
-        #[cfg(not(target_family = "wasm"))]
         let credential_ids = self
             .remote
             .read(cx)
@@ -188,72 +174,9 @@ impl Studio {
             })
             .map(|c| c.id.clone())
             .collect::<Vec<_>>();
-        #[cfg(target_family = "wasm")]
-        let libraries = {
-            let ids = self
-                .tabs
-                .iter()
-                .filter_map(|tab| {
-                    self.remote
-                        .read(cx)
-                        .link(&tab.file.path)
-                        .map(|link| link.connection.clone())
-                })
-                .chain(self.source.clone())
-                .collect::<std::collections::BTreeSet<_>>();
-            ids.into_iter()
-                .map(|id| self.source_library(Some(id), cx))
-                .collect::<Vec<_>>()
-        };
         self.signing_out = true;
-        #[cfg(target_family = "wasm")]
-        {
-            self.servers = None;
-            for token in self.tabs.iter().map(|tab| tab.token).collect::<Vec<_>>() {
-                self.close_tab(token, window, cx);
-            }
-        }
         cx.notify();
         cx.spawn_in(window, async move |this, cx| {
-            #[cfg(target_family = "wasm")]
-            {
-                let deadline = web_time::Instant::now() + Duration::from_secs(30);
-                loop {
-                    let ready = this.update(cx, |this, cx| {
-                        if this.tabs.is_empty()
-                            && libraries.iter().all(|library| !library.read(cx).busy)
-                        {
-                            return Ok(true);
-                        }
-                        if this.tabs.iter().any(|tab| tab.error.is_some())
-                            || web_time::Instant::now() >= deadline
-                        {
-                            this.signing_out = false;
-                            this.error = Some(t("server-sign-out-save-error").into());
-                            cx.notify();
-                            return Err(());
-                        }
-                        Ok(false)
-                    });
-                    match ready {
-                        Ok(Ok(true)) => break,
-                        Ok(Ok(false)) => {
-                            cx.background_executor()
-                                .timer(Duration::from_millis(100))
-                                .await
-                        }
-                        _ => return,
-                    }
-                }
-                if !crate::web::flush_for_navigation().await {
-                    let _ = this.update(cx, |this, cx| {
-                        this.signing_out = false;
-                        this.error = Some(t("server-sign-out-save-error").into());
-                        cx.notify();
-                    });
-                    return;
-                }
-            }
             let result = client.logout().await;
             let _ = this.update_in(cx, |this, window, cx| {
                 this.signing_out = false;
@@ -270,7 +193,6 @@ impl Studio {
                             });
                         this.remote
                             .update(cx, |remote, cx| remote.sign_out(&id, cx));
-                        #[cfg(not(target_family = "wasm"))]
                         for id in credential_ids {
                             cx.delete_credentials(&format!("rovar-server/{id}"))
                                 .detach();
@@ -278,9 +200,6 @@ impl Studio {
                         if active_account {
                             this.select_source(None, window, cx);
                         }
-                        #[cfg(target_family = "wasm")]
-                        this.initialize_web_login(window, cx);
-                        let _ = window;
                     }
                     Err(error) => {
                         if let Some(panel) = &mut this.servers {

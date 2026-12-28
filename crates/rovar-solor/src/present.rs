@@ -484,7 +484,6 @@ fn toolbar(app: App, cx: &mut Context<'_>, motion: &SnapshotTransition) -> Div {
 }
 
 pub fn view(app: App, cx: &mut Context<'_>, motion: SnapshotTransition) -> Div {
-    let c = app.colors;
     let player = app.player;
     let cursor = cx.signal(Cursor::Default);
     let on_down = motion.clone();
@@ -501,12 +500,9 @@ pub fn view(app: App, cx: &mut Context<'_>, motion: SnapshotTransition) -> Div {
         }
     });
     div()
-        .absolute()
-        .inset(px(0.))
-        .top(px(46.))
+        .flex_1()
+        .min_h(px(0.))
         .items_stretch()
-        .bg(c.workspace)
-        .on_pointer_down(|_, _| Ok(()))
         .child(toolbar(app, cx, &motion))
         .child(
             snapshot_transition(motion, surface)
@@ -643,6 +639,9 @@ pub fn view(app: App, cx: &mut Context<'_>, motion: SnapshotTransition) -> Div {
                     })
                 })
                 .on_scroll(move |event, cx| {
+                    if event.pointer.sample.modifiers.control {
+                        return Ok(());
+                    }
                     cx.update_in_place(player, |p| {
                         if let Some(p) = p {
                             let hit = p.hit(pos(event.pointer.content_position()));

@@ -5,9 +5,6 @@ use std::{
 use uic::desktop::TitleBarMode;
 
 pub(crate) fn path() -> Option<PathBuf> {
-    #[cfg(target_family = "wasm")]
-    return Some("/workspace/settings.json".into());
-    #[cfg(not(target_family = "wasm"))]
     std::env::var_os("ROVAR_CONFIG")
         .map(PathBuf::from)
         .or_else(|| dirs::config_dir().map(|dir| dir.join("rovar/settings.json")))

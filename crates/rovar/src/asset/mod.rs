@@ -3,8 +3,6 @@ use crate::svg;
 use anyhow::{Context, Result, bail};
 use gpui::{RenderImage, SurfaceFrame};
 use gpui_media::{MediaSource, VideoFrameExtractor, VideoSurface};
-#[cfg(target_family = "wasm")]
-use rovar_core::asset::CacheSource;
 use rovar_core::asset::{Decode, kind};
 use rovar_core::shape::ShapeKind;
 use std::{
@@ -30,64 +28,13 @@ pub(crate) async fn load_async(
     path: PathBuf,
     executor: &gpui::BackgroundExecutor,
 ) -> Result<Arc<FileAsset>> {
-    #[cfg(not(target_family = "wasm"))]
-    {
-        executor.spawn(async move { FileAsset::load(path) }).await
-    }
-    #[cfg(target_family = "wasm")]
-    {
-        let _ = executor;
-        let kind = kind(&path);
-        if kind != ShapeKind::Video {
-            if kind == ShapeKind::Svg {
-                crate::render::raster::prepare().await?;
-            }
-            return FileAsset::load(path);
-        }
-        let (source, hash) = Source::cache(&path)?;
-        let decoded = decode_video(&source).await?;
-        Ok(FileAsset::decoded(path, source, hash, decoded))
-    }
+    executor.spawn(async move { FileAsset::load(path) }).await
 }
 pub(crate) async fn ensure_decoded_async(
     asset: Arc<FileAsset>,
     executor: &gpui::BackgroundExecutor,
 ) -> Result<()> {
-    #[cfg(not(target_family = "wasm"))]
-    {
-        executor.spawn(async move { asset.ensure_decoded() }).await
-    }
-    #[cfg(target_family = "wasm")]
-    {
-        let _ = executor;
-        let kind = asset.kind();
-        if kind != ShapeKind::Video {
-            if kind == ShapeKind::Svg {
-                crate::render::raster::prepare().await?;
-            }
-            return asset.ensure_decoded();
-        }
-        if asset.is_pending() {
-            return asset.finish_decode(decode_video(&asset.source).await);
-        }
-        asset.ensure_decoded()
-    }
-}
-#[cfg(target_family = "wasm")]
-async fn decode_video(source: &Source) -> Result<(u32, u32, AssetContent)> {
-    gpui_media_backend::SystemBackend::initialize()?;
-    let frame = VideoFrameExtractor::new(
-        source.media_source()?,
-        Arc::new(gpui_media_backend::SystemBackend),
-    )?
-    .initial_frame()
-    .await?;
-    let size = frame.display_size();
-    Ok((
-        size.width.try_into()?,
-        size.height.try_into()?,
-        AssetContent::Video(VideoSurface::new().set_frame(&frame)?),
-    ))
+    executor.spawn(async move { asset.ensure_decoded() }).await
 }
 
 impl Decode<Source> for AssetContent {

@@ -1,7 +1,21 @@
-use super::{Backend, Host, Job};
-use anyhow::{Result, ensure};
+use super::Job;
+#[cfg(not(target_family = "wasm"))]
+use super::{Backend, Host};
+use anyhow::{Context as _, Result, ensure};
 use rovar_core::asset;
+use solor::ImageAsset;
 
+pub async fn preview(jobs: Result<Vec<Job>>) -> Result<ImageAsset> {
+    let job = jobs?.into_iter().next().context("No export selection")?;
+    #[cfg(target_family = "wasm")]
+    {
+        rasterize(&job, job.preview_scale()).await
+    }
+    #[cfg(not(target_family = "wasm"))]
+    crate::storage::work(move || ImageAsset::from_bytes(&job.preview()?)).await?
+}
+
+#[cfg(not(target_family = "wasm"))]
 async fn render(job: Job) -> Result<Vec<u8>> {
     crate::storage::work(move || {
         job.render(
@@ -11,6 +25,12 @@ async fn render(job: Job) -> Result<Vec<u8>> {
         )
     })
     .await?
+}
+
+#[cfg(target_family = "wasm")]
+async fn rasterize(job: &Job, scale: f32) -> Result<ImageAsset> {
+    let (svg, [width, height]) = job.raster_source(scale)?;
+    solor_platform::rasterize_svg(&svg, width, height).await
 }
 
 #[cfg(target_family = "wasm")]
@@ -26,7 +46,18 @@ pub async fn save(jobs: Vec<Job>) -> Result<Option<usize>> {
             );
             bytes
         } else {
-            render(job).await?
+            match job.preset.format {
+                rovar_core::export::Format::Svg => job.svg()?.into_bytes(),
+                rovar_core::export::Format::Png => {
+                    let image = rasterize(&job, job.preset.scale as f32).await?;
+                    let size = image.dimensions();
+                    crate::media::encode_png(
+                        image.pixels().as_flattened().to_vec(),
+                        size.width,
+                        size.height,
+                    )?
+                }
+            }
         };
         solor_io::web::download_file(&name, &bytes)?;
     }

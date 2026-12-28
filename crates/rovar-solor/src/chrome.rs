@@ -356,6 +356,10 @@ pub fn titlebar(app: App, cx: &mut Context<'_>) -> Div {
                 .scrollbar_width(px(0.))
                 .track_scroll(&track)
                 .on_scroll(move |event, cx| {
+                    if event.pointer.sample.modifiers.control {
+                        cx.stop_propagation();
+                        return Ok(());
+                    }
                     if event.delta.x == px(0.) {
                         track.scroll_by(ScrollDelta {
                             x: event.delta.y,

@@ -47,13 +47,7 @@ impl Studio {
         let connections = remote
             .connections()
             .iter()
-            .filter(|c| {
-                c.authenticated
-                    && (!cfg!(target_family = "wasm")
-                        || active.as_ref().is_some_and(|a| {
-                            a.url == c.url && a.identity.user_id == c.identity.user_id
-                        }))
-            })
+            .filter(|c| c.authenticated)
             .cloned()
             .collect::<Vec<_>>();
         let label = active
@@ -123,19 +117,15 @@ impl Studio {
             .flex()
             .flex_col()
             .gap(px(3.))
-            .when(!cfg!(target_family = "wasm"), |el| {
-                el.child(
-                    row(
-                        "source-local",
-                        GpuiIcons::LucideLaptop,
-                        t("server-local"),
-                        self.source.is_none(),
-                    )
-                    .on_click(
-                        cx.listener(|this, _, window, cx| this.select_source(None, window, cx)),
-                    ),
+            .child(
+                row(
+                    "source-local",
+                    GpuiIcons::LucideLaptop,
+                    t("server-local"),
+                    self.source.is_none(),
                 )
-            })
+                .on_click(cx.listener(|this, _, window, cx| this.select_source(None, window, cx))),
+            )
             .children(connections.into_iter().map(|connection| {
                 let selected = self.source.as_ref() == Some(&connection.id);
                 let id = connection.id;
@@ -160,16 +150,14 @@ impl Studio {
                     label,
                     selected,
                 )
-                .when(!cfg!(target_family = "wasm"), |el| {
-                    el.child(
-                        div()
-                            .max_w(px(120.))
-                            .truncate()
-                            .text_size(px(10.))
-                            .text_color(MUTED.color())
-                            .child(secondary),
-                    )
-                })
+                .child(
+                    div()
+                        .max_w(px(120.))
+                        .truncate()
+                        .text_size(px(10.))
+                        .text_color(MUTED.color())
+                        .child(secondary),
+                )
                 .on_click(cx.listener(move |this, _, window, cx| {
                     this.select_source(Some(id.clone()), window, cx)
                 }))
@@ -214,39 +202,19 @@ impl Studio {
                     })),
                 )
             })
-            .when(!cfg!(target_family = "wasm"), |el| {
-                el.child(
-                    row(
-                        "source-manage",
-                        GpuiIcons::LucideServer,
-                        t("server-manage"),
-                        false,
-                    )
-                    .on_click(cx.listener(|this, _, window, cx| {
-                        this.source_menu
-                            .update(cx, |menu, cx| menu.close(window, cx));
-                        this.open_servers(None, window, cx);
-                    })),
+            .child(
+                row(
+                    "source-manage",
+                    GpuiIcons::LucideServer,
+                    t("server-manage"),
+                    false,
                 )
-            })
-            .when(cfg!(target_family = "wasm"), |el| {
-                el.child(
-                    row(
-                        "source-sign-out",
-                        GpuiIcons::LucideLogOut,
-                        t("server-sign-out"),
-                        false,
-                    )
-                    .text_color(MUTED.color())
-                    .on_click(cx.listener(|this, _, window, cx| {
-                        this.source_menu
-                            .update(cx, |menu, cx| menu.close(window, cx));
-                        if let Some(id) = this.source.clone() {
-                            this.server_logout(id, window, cx);
-                        }
-                    })),
-                )
-            });
+                .on_click(cx.listener(|this, _, window, cx| {
+                    this.source_menu
+                        .update(cx, |menu, cx| menu.close(window, cx));
+                    this.open_servers(None, window, cx);
+                })),
+            );
         let trigger = div()
             .id("source-menu")
             .h(px(36.))

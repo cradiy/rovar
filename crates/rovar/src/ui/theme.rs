@@ -120,7 +120,6 @@ pub(crate) enum Color {
     Success,
     Overlay,
     Selection,
-    #[cfg(not(target_family = "wasm"))]
     Glass,
     CanvasGrid,
     PixelGrid,
@@ -152,7 +151,6 @@ impl Color {
             Self::Success => (0x98c6adff, 0x267b4fff),
             Self::Overlay => (0x00000066, 0x15182840),
             Self::Selection => (0xb4a2ee44, 0x7250bd33),
-            #[cfg(not(target_family = "wasm"))]
             Self::Glass => (0x20202acc, 0xf8f8fce8),
             Self::CanvasGrid => (0x2b2e36ff, 0xc3c6d0ff),
             Self::PixelGrid => (0x808080ff, 0x808080ff),

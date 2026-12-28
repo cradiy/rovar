@@ -738,39 +738,44 @@ pub fn view(app: App, cx: &mut Context<'_>) -> Div {
                 .h(px(45.))
                 .justify_between()
                 .child(text(t("home-title")).font_weight(700).text_size(px(28.)))
-                .child(
-                    row()
-                        .child(menu_button(
-                            app,
-                            Menu::Source,
-                            row()
-                                .h(px(36.))
-                                .max_w(px(260.))
-                                .px(px(12.))
-                                .gap(px(9.))
-                                .rounded(px(9.))
-                                .bg(source_bg)
-                                .on_hover(move |over, cx| cx.set(source_hover, over))
-                                .border(px(1.))
-                                .border_color(c.border)
-                                .child_match(
-                                    app.state.map(|s| s.source.as_ref().is_some_and(|w| w.team)),
-                                    move |&team| {
-                                        Some(
-                                            icon(if team { "users" } else { "house" }, 16.)
-                                                .text_color(c.accent),
+                .when(!crate::LOCAL_WEB, |header| {
+                    header.child(
+                        row()
+                            .child(menu_button(
+                                app,
+                                Menu::Source,
+                                row()
+                                    .h(px(36.))
+                                    .max_w(px(260.))
+                                    .px(px(12.))
+                                    .gap(px(9.))
+                                    .rounded(px(9.))
+                                    .bg(source_bg)
+                                    .on_hover(move |over, cx| cx.set(source_hover, over))
+                                    .border(px(1.))
+                                    .border_color(c.border)
+                                    .child_match(
+                                        app.state
+                                            .map(|s| s.source.as_ref().is_some_and(|w| w.team)),
+                                        move |&team| {
+                                            Some(
+                                                icon(if team { "users" } else { "house" }, 16.)
+                                                    .text_color(c.accent),
+                                            )
+                                        },
+                                    )
+                                    .child(
+                                        text(
+                                            app.state.map(|s| SharedString::from(s.source_label())),
                                         )
-                                    },
-                                )
-                                .child(
-                                    text(app.state.map(|s| SharedString::from(s.source_label())))
                                         .text_size(px(13.))
                                         .truncate(),
-                                )
-                                .child(icon("chevron-down", 13.).text_color(c.muted)),
-                        ))
-                        .child(refresh_button(app, cx)),
-                ),
+                                    )
+                                    .child(icon("chevron-down", 13.).text_color(c.muted)),
+                            ))
+                            .child(refresh_button(app, cx)),
+                    )
+                }),
         )
         .child(
             row()

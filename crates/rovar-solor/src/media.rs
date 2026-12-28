@@ -15,6 +15,7 @@ use crate::{
 };
 use anyhow::{Context as _, Result};
 use futures_util::StreamExt;
+use image::{ExtendedColorType, ImageEncoder, codecs::png::PngEncoder};
 use rovar_core::{asset::FileAsset, geometry::Rect, image_fill::ImageFill, shape::ShapeKind};
 use rovar_format::BlockHandle;
 use rovar_i18n::t;
@@ -74,6 +75,13 @@ pub fn unpremultiply(pixels: &mut [u8]) {
             }
         }
     }
+}
+
+pub fn encode_png(mut pixels: Vec<u8>, width: u32, height: u32) -> Result<Vec<u8>> {
+    unpremultiply(&mut pixels);
+    let mut bytes = Vec::new();
+    PngEncoder::new(&mut bytes).write_image(&pixels, width, height, ExtendedColorType::Rgba8)?;
+    Ok(bytes)
 }
 
 type File = FileAsset<Source, Picture>;
@@ -145,6 +153,17 @@ async fn import_image(file: solor_io::FileHandle, svg_only: bool) -> Result<Impo
 }
 
 async fn from_bytes(name: std::path::PathBuf, bytes: Vec<u8>) -> Result<Import> {
+    #[cfg(target_family = "wasm")]
+    if rovar_core::asset::kind(&name) == ShapeKind::Svg && svg_text(&bytes) {
+        let (image, size) = browser_svg(&bytes).await?;
+        let hash = rovar_core::asset::content_hash(&bytes);
+        let asset = File::decoded(name, Arc::new(Source::Imported(bytes.into())), hash, image);
+        return Ok(Import {
+            asset,
+            size,
+            nodes: Arc::default(),
+        });
+    }
     crate::storage::work(move || {
         let bytes: Arc<[u8]> = bytes.into();
         let hash = rovar_core::asset::content_hash(&bytes);
@@ -198,14 +217,30 @@ impl rovar_agent::editor::Media for Picture {
     }
 }
 
+pub fn svg_text(bytes: &[u8]) -> bool {
+    bytes.windows(5).any(|w| w == b"<text")
+}
+
+#[cfg(target_family = "wasm")]
+async fn browser_svg(bytes: &[u8]) -> Result<((u32, u32, Picture), [f32; 2])> {
+    // Retain the SVG in the archive. Only the display bitmap needs browser fonts.
+    let svg = parse_svg(bytes)?;
+    let (width, height) = (svg.width, svg.height);
+    anyhow::ensure!(
+        u64::from(width) * u64::from(height) <= 64_000_000,
+        "{}",
+        t("image-invalid-size")
+    );
+    let image = solor_platform::rasterize_svg(std::str::from_utf8(bytes)?, width, height).await?;
+    Ok(((width, height, Picture::Bitmap(image)), svg.size))
+}
+
 pub fn parse_svg(bytes: &[u8]) -> Result<rovar_svg::Svg> {
     let mut options = resvg::usvg::Options::default();
     options.image_href_resolver.resolve_string = Box::new(|_, _| None);
-    if bytes.windows(5).any(|w| w == b"<text") {
-        #[cfg(not(target_family = "wasm"))]
+    #[cfg(not(target_family = "wasm"))]
+    if svg_text(bytes) {
         options.fontdb_mut().load_system_fonts();
-        #[cfg(target_family = "wasm")]
-        crate::web::svg_fonts(&mut options);
     }
     rovar_svg::parse(bytes, &options).map_err(anyhow::Error::msg)
 }
@@ -299,6 +334,28 @@ impl Surface<'_> {
 
 impl Images {
     async fn decode(asset: Weak<File>) -> std::io::Result<Weak<File>> {
+        #[cfg(target_family = "wasm")]
+        if let Some(file) = asset.upgrade()
+            && file.kind() == ShapeKind::Svg
+        {
+            let result = async {
+                let bytes = file.source.bytes()?;
+                if svg_text(&bytes) {
+                    return browser_svg(&bytes).await.map(|(image, _)| image);
+                }
+                Ok((
+                    file.width,
+                    file.height,
+                    Picture::vector(parse_svg(&bytes)?).0,
+                ))
+            }
+            .await;
+            if let Err(error) = file.finish_decode(result) {
+                log::warn!("Could not decode {}: {error:#}", file.name());
+            }
+            return Ok(asset);
+        }
+
         #[cfg(target_family = "wasm")]
         use crate::storage::work;
         #[cfg(not(target_family = "wasm"))]

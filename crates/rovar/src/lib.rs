@@ -12,14 +12,10 @@ mod scene;
 mod settings;
 mod svg;
 mod ui;
-#[cfg(target_family = "wasm")]
-mod web;
 
 pub fn run() {
-    #[cfg(target_family = "wasm")]
-    web::start();
     #[cfg(any(unix, windows))]
     agent::run();
-    #[cfg(all(not(target_family = "wasm"), not(any(unix, windows))))]
+    #[cfg(not(any(unix, windows)))]
     app::start();
 }

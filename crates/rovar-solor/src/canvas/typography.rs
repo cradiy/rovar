@@ -9,13 +9,19 @@ use rovar_core::{
     geometry::{Point, Rect},
     text::{self, SYSTEM_FONT, StyledText, TextStyle},
 };
+#[cfg(not(target_family = "wasm"))]
+use solor::text::StyledParagraph;
 use solor::{
     Context, Div, PaintContext, Rgba, Signal, Styled, TextShaper, div,
     layout::Query,
     px,
     style::{FontStyle, TextAlign, TextAttributes, Typography},
-    text::{FontFamily, FontRun, InkRun, StyledParagraph, TextInputState, TextRuns, VerticalAlign},
+    text::{FontFamily, FontRun, InkRun, TextInputState, TextRuns, VerticalAlign},
 };
+#[cfg(target_family = "wasm")]
+mod browser;
+#[cfg(target_family = "wasm")]
+use browser::StyledParagraph;
 use solor_widgets::TextArea;
 use std::{cell::RefCell, collections::HashMap, rc::Rc};
 use uuid::Uuid;
@@ -37,17 +43,29 @@ pub async fn font_families() -> std::io::Result<Vec<String>> {
 }
 
 #[cfg(target_family = "wasm")]
-pub async fn font_families() -> std::io::Result<Vec<String>> {
-    Ok(crate::web::font_families())
+pub fn browser_families() -> impl Iterator<Item = String> {
+    browser::FAMILIES.iter().map(|(name, _)| (*name).into())
 }
 
-fn family(s: &TextStyle) -> FontFamily {
-    if &*s.family == SYSTEM_FONT {
-        FontFamily::default()
-    } else {
-        FontFamily::from(s.family.to_string())
-    }
+#[cfg(target_family = "wasm")]
+pub async fn font_families() -> Result<Vec<String>> {
+    let names = solor_platform::system_font_families().await?;
+    Ok(browser_families()
+        .chain(names.iter().map(ToString::to_string))
+        .collect())
 }
+
+pub(crate) fn font_family(name: &str) -> FontFamily {
+    if name == SYSTEM_FONT {
+        return FontFamily::default();
+    }
+    #[cfg(target_family = "wasm")]
+    if let Some((_, family)) = browser::FAMILIES.iter().find(|(css, _)| *css == name) {
+        return (*family).into();
+    }
+    FontFamily::from(name.to_owned())
+}
+
 fn slant(s: &TextStyle) -> FontStyle {
     if s.italic {
         FontStyle::Italic
@@ -61,7 +79,7 @@ pub(crate) fn attributes(s: &TextStyle, zoom: f32) -> Typography {
         line_height: px(s.size * s.line_height * zoom),
         letter_spacing: px(s.spacing * zoom),
         attributes: Some(Rc::new(TextAttributes {
-            font_family: Some(family(s)),
+            font_family: Some(font_family(&s.family)),
             font_style: Some(slant(s)),
             font_weight: Some(s.weight as u16),
             text_align: Some(match s.align {
@@ -87,7 +105,7 @@ pub(crate) fn runs(styles: &StyledText, zoom: f32) -> TextRuns {
         };
         runs.fonts.push(FontRun {
             range: run.range.clone(),
-            family: Some(family(s)),
+            family: Some(font_family(&s.family)),
             style: Some(slant(s)),
             weight: Some(s.weight as u16),
             letter_spacing: Some(px(s.spacing * zoom)),
@@ -171,12 +189,17 @@ impl Cache {
                 && entry.styles == t.styles
                 && entry.paragraph.paragraph().text.as_str() == t.content
         }) {
-            let styled = solor::text::StyledText::new(t.content.clone(), runs(&t.styles, zoom))?;
+            let runs = runs(&t.styles, zoom);
+            let style = attributes(&t.styles.default, zoom);
+            let width = Query::Exact(px(rect.width.max(1.)));
+            #[cfg(not(target_family = "wasm"))]
             let paragraph = cx.shape_styled_text(
-                &styled,
-                &attributes(&t.styles.default, zoom),
-                Query::Exact(px(rect.width.max(1.))),
+                &solor::text::StyledText::new(t.content.clone(), runs)?,
+                &style,
+                width,
             )?;
+            #[cfg(target_family = "wasm")]
+            let paragraph = browser::StyledParagraph::shape(&t.content, runs, &style, width)?;
             entries.insert(
                 text.uid,
                 Entry {

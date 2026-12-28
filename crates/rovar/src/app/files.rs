@@ -143,7 +143,6 @@ impl Studio {
                     if let Some(parent) = output.parent() {
                         rovar_storage::fs::create_dir_all(parent)?;
                     }
-                    crate::render::raster::prepare_preview().await;
                     document::save(&output, &bytes, &assets, &expected, &text_system)?;
                     Ok::<_, anyhow::Error>(
                         document::open_reader(&output)
@@ -202,9 +201,6 @@ impl Studio {
     }
 
     pub(super) fn open_dialog(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if !self.can_create_document(window, cx) {
-            return;
-        }
         let dialog = crate::platform::prompt_for_paths(
             cx,
             gpui::PathPromptOptions {

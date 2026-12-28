@@ -1,6 +1,4 @@
 use super::Studio;
-#[cfg(target_family = "wasm")]
-use crate::web;
 use crate::{i18n, platform, ui::assets, ui::font, ui::titlebar};
 use gpui::{AppContext, Bounds, WindowBounds, WindowOptions, px, size};
 
@@ -20,13 +18,8 @@ pub(super) fn window_options(cx: &gpui::App) -> WindowOptions {
 }
 
 pub(crate) fn start() {
-    #[cfg(not(target_family = "wasm"))]
     let _logging = rovar_storage::logging::init();
-    #[cfg(not(target_family = "wasm"))]
     let application = gpui_platform::application();
-    #[cfg(target_family = "wasm")]
-    let application =
-        gpui::Application::with_platform(std::rc::Rc::new(gpui_web::WebPlatform::new(false)));
     application.with_assets(assets::Assets).run(|cx| {
         uic::init(cx);
         if let Err(error) = crate::ui::theme::init(cx) {
@@ -34,8 +27,6 @@ pub(crate) fn start() {
             cx.quit();
             return;
         }
-        #[cfg(target_family = "wasm")]
-        web::load_fonts(cx);
         if let Err(error) = titlebar::init(cx) {
             log::error!("Could not initialize titlebar settings: {error}");
             cx.quit();

@@ -5,6 +5,10 @@ authors.workspace = true
 edition = "2024"
 publish = false
 
+[features]
+# Use the same-origin Rovar Server session instead of a local browser workspace.
+web-server = []
+
 [dependencies]
 anyhow = "1"
 jiff = { version = "1", default-features = false, features = ["std"] }
@@ -14,7 +18,7 @@ futures-util = "0.3"
 image = { version = "0.25", default-features = false, features = ["png"] }
 kurbo = "0.13"
 log = "0.4"
-resvg = { version = "0.48.1", default-features = false, features = ["text", "raster-images"] }
+resvg = { version = "0.48.1", default-features = false, features = ["raster-images"] }
 rovar-client = { path = "../rovar-client" }
 rovar-api = { path = "../rovar-api" }
 rovar-sync = { path = "../rovar-sync" }
@@ -34,7 +38,6 @@ solor-media-backend = { workspace = true, features = ["audio", "video"] }
 solor-platform = { workspace = true, features = ["gpu", "system-clipboard"] }
 solor-render-cpu.workspace = true
 solor-widgets.workspace = true
-ttf-parser = "0.25"
 uuid = { version = "1", features = ["v4"] }
 web-time = "1"
 
@@ -57,11 +60,13 @@ security-framework-sys = "2"
 
 [target.'cfg(not(target_family = "wasm"))'.dependencies]
 pollster = "0.4"
+ttf-parser = "0.25"
 resvg = { version = "0.48.1", default-features = false, features = ["system-fonts"] }
 
 [target.'cfg(target_family = "wasm")'.dependencies]
 rovar-storage = { path = "../rovar-storage", features = ["browser"] }
+solor = { workspace = true, features = ["web-split"] }
 wasm-bindgen-futures = "0.4"
 console_error_panic_hook = "0.1"
 js-sys = "0.3"
-web-sys = { version = "0.3", features = ["Document", "File", "HtmlCanvasElement", "Location", "Window"] }
+web-sys = { version = "0.3", features = ["AddEventListenerOptions", "Document", "Event", "File", "HtmlCanvasElement", "KeyboardEvent", "Location", "Navigator", "WheelEvent", "Window"] }

@@ -1,8 +1,6 @@
 use super::*;
 use gpui::{TestAppContext, VisualTestContext, size};
 
-struct LoginPage(Entity<Studio>);
-
 #[gpui::test]
 fn server_removal_requires_confirmation_and_add_form_opens_explicitly(cx: &mut TestAppContext) {
     cx.update(uic::init);
@@ -234,88 +232,53 @@ fn account_settings_validate_passwords_and_reauthentication_preserves_tabs(
         .unwrap();
 }
 
-impl Render for LoginPage {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        self.0.update(cx, |studio, cx| {
-            studio.web_login_page(cx).into_any_element()
-        })
-    }
-}
-
 #[gpui::test]
-fn web_login_shares_registration_and_language_without_server_controls(cx: &mut TestAppContext) {
+fn registration_preserves_fields_when_switching_languages(cx: &mut TestAppContext) {
     cx.update(uic::init);
     let root = tempfile::tempdir().unwrap();
     let window = cx.open_window(size(px(840.), px(720.)), |window, cx| {
-        let studio = cx.new(|cx| Studio::new(root.path().into(), window, cx));
-        studio.update(cx, |studio, cx| {
+        Studio::new(root.path().into(), window, cx)
+    });
+    window
+        .update(cx, |studio, window, cx| {
             studio.open_servers(None, window, cx);
             studio.server_view(View::Login, window, cx);
             studio.servers.as_mut().unwrap().registration = Some(rovar_api::RegistrationPolicy {
                 personal: true,
                 teams: true,
             });
-        });
-        LoginPage(studio)
-    });
-    let mut visual = VisualTestContext::from_window(window.into(), cx);
-    visual.update(|window, cx| window.draw(cx).clear());
-    assert!(visual.debug_bounds("web-login-page").is_some());
-    assert!(visual.debug_bounds("server-user").is_some());
-    assert!(visual.debug_bounds("language-menu").is_some());
-    assert!(visual.debug_bounds("server-dialog").is_none());
-    assert!(visual.debug_bounds("server-url").is_none());
-    let login_height = visual.debug_bounds("login-card").unwrap().size.height;
-    window
-        .update(&mut visual.cx, |page, window, cx| {
-            page.0.update(cx, |studio, cx| {
-                studio.registration_options(window, cx);
-                let panel = studio.servers.as_mut().unwrap();
-                panel.mode = "team";
-                panel
-                    .username
-                    .update(cx, |input, cx| input.set_value("Alice", cx));
-                panel
-                    .team_name
-                    .update(cx, |input, cx| input.set_value("Studio", cx));
-                studio.change_language(crate::i18n::Language::Chinese, window, cx);
-                let panel = studio.servers.as_ref().unwrap();
-                assert_eq!(panel.username.read(cx).value().as_ref(), "Alice");
-                assert_eq!(panel.team_name.read(cx).value().as_ref(), "Studio");
-                assert_eq!(panel.mode, "team");
-            })
-        })
-        .unwrap();
-    for _ in 0..3 {
-        visual.update(|window, cx| window.draw(cx).clear());
-    }
-    let card = visual.debug_bounds("login-card").unwrap();
-    let team = visual.debug_bounds("server-team").unwrap();
-    assert!(card.size.height > login_height);
-    assert!(card.contains(&team.bottom_right()));
-    window
-        .update(&mut visual.cx, |page, window, cx| {
-            page.0.update(cx, |studio, cx| {
-                let panel = studio.servers.as_ref().unwrap();
-                panel
-                    .password
-                    .update(cx, |input, cx| input.set_value("一二三四五", cx));
-                studio.server_login(window, cx);
-                let panel = studio.servers.as_ref().unwrap();
-                assert_eq!(panel.error.as_deref(), Some(t("server-password-short")));
-                assert!(!panel.busy);
-                assert_eq!(panel.password.read(cx).value().as_ref(), "一二三四五");
-                panel
-                    .password
-                    .update(cx, |input, cx| input.set_value("一二三四五六", cx));
-                panel
-                    .team_name
-                    .update(cx, |input, cx| input.set_value("  ", cx));
-                studio.server_login(window, cx);
-                let panel = studio.servers.as_ref().unwrap();
-                assert_eq!(panel.error.as_deref(), Some(t("server-team-required")));
-                assert!(!panel.busy);
-            });
+            studio.registration_options(window, cx);
+            let panel = studio.servers.as_mut().unwrap();
+            panel.mode = "team";
+            panel
+                .username
+                .update(cx, |input, cx| input.set_value("Alice", cx));
+            panel
+                .team_name
+                .update(cx, |input, cx| input.set_value("Studio", cx));
+            studio.change_language(crate::i18n::Language::Chinese, window, cx);
+            let panel = studio.servers.as_ref().unwrap();
+            assert_eq!(panel.username.read(cx).value().as_ref(), "Alice");
+            assert_eq!(panel.team_name.read(cx).value().as_ref(), "Studio");
+            assert_eq!(panel.mode, "team");
+            panel
+                .password
+                .update(cx, |input, cx| input.set_value("一二三四五", cx));
+            studio.server_login(window, cx);
+            let panel = studio.servers.as_ref().unwrap();
+            assert_eq!(panel.error.as_deref(), Some(t("server-password-short")));
+            assert!(!panel.busy);
+            assert_eq!(panel.password.read(cx).value().as_ref(), "一二三四五");
+            panel
+                .password
+                .update(cx, |input, cx| input.set_value("一二三四五六", cx));
+            panel
+                .team_name
+                .update(cx, |input, cx| input.set_value("  ", cx));
+            studio.server_login(window, cx);
+            let panel = studio.servers.as_ref().unwrap();
+            assert_eq!(panel.error.as_deref(), Some(t("server-team-required")));
+            assert!(!panel.busy);
         })
         .unwrap();
     crate::i18n::set_language(crate::i18n::Language::English).unwrap();

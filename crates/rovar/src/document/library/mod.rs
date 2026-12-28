@@ -68,13 +68,12 @@ impl Library {
             self.flush_colors(cx);
             return;
         }
-        self.run(|_| Ok(()), false, cx);
+        self.run(|_| Ok(()), cx);
     }
 
     fn run(
         &mut self,
         operation: impl FnOnce(&Path) -> Result<()> + Send + 'static,
-        needs_renderer: bool,
         cx: &mut Context<Self>,
     ) {
         if self.busy {
@@ -90,9 +89,6 @@ impl Library {
             let result = cx
                 .background_executor()
                 .spawn(async move {
-                    if needs_renderer {
-                        crate::render::raster::prepare_preview().await;
-                    }
                     operation(&directory)?;
                     catalog(&directory, synchronize)
                 })
@@ -140,7 +136,6 @@ impl Library {
         let text_system = cx.text_system().clone();
         self.run(
             move |directory| store(directory, &name, &json, &sources, size, &text_system),
-            true,
             cx,
         );
     }
@@ -157,7 +152,6 @@ impl Library {
                 writer.commit()?;
                 Ok(())
             },
-            false,
             cx,
         );
     }
@@ -193,7 +187,6 @@ impl Library {
                     Err(error) => Err(error.into()),
                 }
             },
-            false,
             cx,
         );
     }
@@ -204,7 +197,6 @@ impl Library {
                 rovar_storage::fs::remove_file(component_path(directory, &entry.id)?)?;
                 Ok(())
             },
-            false,
             cx,
         );
     }

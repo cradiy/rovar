@@ -1,7 +1,5 @@
 use crate::document::AssetSource;
-#[cfg(not(target_family = "wasm"))]
-use anyhow::ensure;
-use anyhow::{Context, Result};
+use anyhow::{Context, Result, ensure};
 pub(crate) use rovar_export::Output;
 #[cfg(test)]
 pub(crate) use rovar_export::glow;
@@ -16,8 +14,7 @@ impl rovar_export::Backend for Host {
         fragment: &rovar_core::text::layout::TextFragment,
     ) -> Result<rovar_export::Glyphs<'_>> {
         Ok(rovar_export::Glyphs::Text {
-            family: crate::platform::render_font_family(&fragment.style.family.clone().into())
-                .to_string(),
+            family: fragment.style.family.to_string(),
             text: &fragment.text,
         })
     }
@@ -52,12 +49,6 @@ impl rovar_export::Backend for Host {
         output.bitmap_uri(asset.width, asset.height, rgba)
     }
 }
-#[cfg(target_family = "wasm")]
-pub(crate) fn render_options(_: bool) -> Result<crate::render::raster::Options> {
-    Ok(crate::render::raster::Options)
-}
-
-#[cfg(not(target_family = "wasm"))]
 pub(crate) fn render_options(with_text: bool) -> Result<crate::render::raster::Options> {
     let mut options = resvg::usvg::Options::default();
     if with_text {

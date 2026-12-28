@@ -15,6 +15,7 @@ use rovar_core::{
     snapping::Snapping,
     text::TextBuffer,
     tools::{DrawTool, Tool},
+    viewport::Viewport,
 };
 use rovar_i18n::{message, t};
 use solor::{
@@ -22,7 +23,7 @@ use solor::{
     Styled, component, div,
     keyboard::{Key, KeyDownContext, KeyEvent, Shortcut},
     layout::{Origin, Size},
-    pointer::{Modifiers, PointerButton, PointerEvent, PointerId},
+    pointer::{Modifiers, PinchPhase, PointerButton, PointerEvent, PointerId},
     px,
     style::Cursor,
     text,
@@ -105,6 +106,48 @@ pub(super) fn split(studio: &mut Studio) -> Option<(&mut Canvas, &mut Gesture)> 
 
 fn pos(p: Origin) -> Point {
     point(p.x.get(), p.y.get())
+}
+
+pub(super) enum ViewDelta {
+    Scroll(Point),
+    Pinch(f32),
+}
+
+impl ViewDelta {
+    fn apply(self, view: &mut Viewport, pointer: &PointerEvent) {
+        let anchor = pos(pointer.content_position());
+        match self {
+            Self::Scroll(delta) => {
+                let mods = pointer.sample.modifiers;
+                view.scroll(anchor, delta, mods.control || mods.secondary());
+            }
+            Self::Pinch(scale) => view.zoom_at(anchor, view.zoom * scale),
+        }
+    }
+}
+
+pub(super) fn viewport_events(
+    surface: Div,
+    apply: impl Fn(&PointerEvent, ViewDelta, &mut Context<'_>) -> Result<()> + Copy + 'static,
+) -> Div {
+    surface
+        .on_scroll(move |event, cx| {
+            #[cfg(not(target_family = "wasm"))]
+            let y = event.delta.y.get();
+            #[cfg(target_family = "wasm")]
+            let Some(y) = crate::web::canvas_scroll_y(event) else {
+                cx.propagate();
+                return Ok(());
+            };
+            let delta = point(-event.delta.x.get(), -y);
+            apply(&event.pointer, ViewDelta::Scroll(delta), cx)
+        })
+        .on_pinch(move |event, cx| {
+            if event.phase == PinchPhase::Update && event.scale != 1. {
+                apply(&event.pointer, ViewDelta::Pinch(event.scale), cx)?;
+            }
+            Ok(())
+        })
 }
 
 pub fn shape_label(kind: ShapeKind) -> &'static str {
@@ -900,7 +943,7 @@ pub fn bind(app: App, cx: &mut Context<'_>, canvas: Div) -> Div {
             )
         })
         .expect("canvas cursor");
-    canvas
+    let canvas = canvas
         .cursor(cursor)
         .child_when_some(hint, move |&key| {
             component(move |cx| handle_hint(app, cx, key, hint_at))
@@ -1116,21 +1159,29 @@ pub fn bind(app: App, cx: &mut Context<'_>, canvas: Div) -> Div {
                     studio.reflow(false);
                 }
             })
+        });
+    viewport_events(canvas, move |pointer, delta, cx| {
+        if cx.read(s)?.gesture.drag.is_some() {
+            return Ok(());
+        }
+        cx.set(hint, None)?;
+        cx.update_in_place(s, |studio| {
+            if let Some((e, g)) = split(studio) {
+                delta.apply(&mut e.view, pointer);
+                e.vector_hover = None;
+                g.corner_hover = None;
+                g.gap_hover = None;
+                g.pointer.set(Some(pos(pointer.content_position())));
+                g.measure_target = g.measurement(e, pointer.sample.modifiers.alt);
+                studio.schedule_save();
+            }
         })
-        .on_scroll(move |event, cx| {
-            cx.set(hint, None)?;
-            let delta = point(-event.delta.x.get(), -event.delta.y.get());
-            let anchor = pos(event.pointer.content_position());
-            app.edit(cx, |e| {
-                e.view
-                    .scroll(anchor, delta, event.pointer.sample.modifiers.secondary())
-            })
-        })
+    })
 }
 
 pub(crate) fn review(app: App, cx: &mut Context<'_>) -> Div {
     let pan = cx.signal(None::<(PointerId, Point, Point)>);
-    solor::div()
+    let canvas = solor::div()
         .absolute()
         .inset(solor::px(0.))
         .overflow_hidden()
@@ -1177,17 +1228,17 @@ pub(crate) fn review(app: App, cx: &mut Context<'_>) -> Div {
             Ok(())
         })
         .on_pointer_up(move |_, cx| cx.set(pan, None))
-        .on_pointer_cancel(move |_, cx| cx.set(pan, None))
-        .on_scroll(move |event, cx| {
-            let delta = point(-event.delta.x.get(), -event.delta.y.get());
-            let anchor = pos(event.pointer.content_position());
-            cx.update_in_place(app.state, |s| {
-                if let Some(e) = s.review_editor_mut() {
-                    e.view
-                        .scroll(anchor, delta, event.pointer.sample.modifiers.secondary());
-                }
-            })
+        .on_pointer_cancel(move |_, cx| cx.set(pan, None));
+    viewport_events(canvas, move |pointer, delta, cx| {
+        if cx.read(pan)?.is_some() {
+            return Ok(());
+        }
+        cx.update_in_place(app.state, |s| {
+            if let Some(e) = s.review_editor_mut() {
+                delta.apply(&mut e.view, pointer);
+            }
         })
+    })
 }
 
 pub fn key(app: App, event: &KeyEvent, cx: &mut KeyDownContext<'_>) -> Result<()> {

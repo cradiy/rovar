@@ -1,40 +1,117 @@
 use crate::{app, storage};
 use anyhow::Result;
-use solor::{Fonts, Ui};
-use std::sync::OnceLock;
-use web_sys::{HtmlCanvasElement, wasm_bindgen::JsCast};
+use solor::{TextShaper, Ui};
+use std::cell::{Cell, OnceCell};
+use web_sys::{
+    AddEventListenerOptions, Event, HtmlCanvasElement, KeyboardEvent, WheelEvent,
+    wasm_bindgen::{JsCast, closure::Closure},
+};
 
-const FONTS: [&[u8]; 5] = [
-    include_bytes!("../../../web/fonts/IBMPlexSans-Regular.ttf"),
-    include_bytes!("../../../web/fonts/IBMPlexSans-SemiBold.ttf"),
-    include_bytes!("../../../web/fonts/Lilex-Regular.ttf"),
-    include_bytes!("../../../web/fonts/NotoSansCJKsc-Regular.otf"),
-    include_bytes!("../../../web/fonts/NotoSansSymbols2-Regular.ttf"),
-];
+thread_local! {
+    // Offscreen covers use the same browser layout engine as the mounted canvas.
+    static SHAPER: OnceCell<TextShaper> = const { OnceCell::new() };
+    static CONTROL_DOWN: Cell<bool> = const { Cell::new(false) };
+    static LINUX_CHROMIUM: bool = web_sys::window()
+        .and_then(|w| w.navigator().user_agent().ok())
+        .is_some_and(|ua| ua.contains("Linux") && ua.contains("Chrome/") && !ua.contains("Android"));
+}
 
-static FAMILIES: OnceLock<Vec<String>> = OnceLock::new();
+pub fn text_shaper() -> TextShaper {
+    SHAPER.with(|shaper| shaper.get().expect("browser UI initialized").clone())
+}
+
+pub fn supports_local_fonts() -> bool {
+    web_sys::window().is_some_and(|window| {
+        js_sys::Reflect::has(&window, &"queryLocalFonts".into()).unwrap_or(false)
+    })
+}
+
+// A browser pinch sets ctrlKey without a Control key press. Leave those events
+// unconsumed so Solor can deliver the actual pinch ratio through on_pinch.
+pub fn canvas_scroll_y(event: &solor::pointer::ScrollEvent) -> Option<f32> {
+    let delta = event.delta.y.get();
+    if !event.pointer.sample.modifiers.control {
+        return Some(delta);
+    }
+    if !CONTROL_DOWN.get() {
+        return None;
+    }
+    if LINUX_CHROMIUM.with(|&enabled| enabled)
+        && let Some(window) = web_sys::window()
+    {
+        // Convert CSS pixels back to the finger axis units used by the Wayland editor.
+        const DEVICE_PIXELS_PER_AXIS_UNIT: f32 = 12.;
+        return Some(delta * window.device_pixel_ratio() as f32 / DEVICE_PIXELS_PER_AXIS_UNIT);
+    }
+    Some(delta)
+}
+
+fn bind_gestures(canvas: &HtmlCanvasElement) -> Result<()> {
+    if let Some(window) = web_sys::window() {
+        let control = Closure::<dyn Fn(Event)>::new(|event: Event| {
+            CONTROL_DOWN.set(
+                event
+                    .dyn_ref::<KeyboardEvent>()
+                    .is_some_and(KeyboardEvent::ctrl_key),
+            );
+        })
+        .into_js_value();
+        for name in ["keydown", "keyup", "blur"] {
+            window
+                .add_event_listener_with_callback(name, control.unchecked_ref())
+                .map_err(|error| anyhow::anyhow!("Cannot register {name}: {error:?}"))?;
+        }
+    }
+    // Menus have separate event roots. Keep unhandled gestures there from
+    // zooming the browser without intercepting Solor's input routing.
+    let prevent = Closure::<dyn Fn(Event)>::new(|event: Event| {
+        if !event.default_prevented()
+            && event
+                .dyn_ref::<WheelEvent>()
+                .is_none_or(|wheel| wheel.ctrl_key())
+        {
+            event.prevent_default();
+        }
+    })
+    .into_js_value();
+    let options = AddEventListenerOptions::new();
+    options.set_passive(false);
+    for name in ["wheel", "gesturestart", "gesturechange", "gestureend"] {
+        canvas
+            .add_event_listener_with_callback_and_add_event_listener_options(
+                name,
+                prevent.unchecked_ref(),
+                &options,
+            )
+            .map_err(|error| anyhow::anyhow!("Cannot register {name}: {error:?}"))?;
+    }
+    Ok(())
+}
 
 pub async fn start() -> Result<()> {
+    let document = web_sys::window().and_then(|w| w.document());
+    if let Some(document) = &document {
+        document.set_title("Rovar");
+    }
     rovar_storage::browser::open()
         .await
         .map_err(anyhow::Error::msg)?;
     let startup = storage::Library::open().await?;
-    let mut fonts = Fonts::empty();
-    for bytes in FONTS {
-        solor_platform::register_font(&mut fonts, bytes.to_vec()).await?;
-    }
-    fonts.set_default_family("IBM Plex Sans")?;
-    let _ = FAMILIES.set(fonts.families().into_iter().map(str::to_owned).collect());
-    app::run(startup, Ui::with_fonts(fonts))?;
-    rovar_storage::browser::editor_ready();
+    let ui = Ui::new();
+    SHAPER.with(|shaper| shaper.set(ui.text_shaper()).expect("one browser UI"));
+    app::run(startup, ui)?;
     // Solor can route keys to the initial text field once the page owns focus.
-    if let Some(document) = web_sys::window().and_then(|w| w.document())
-        && document.active_element() == document.body().map(Into::into)
+    if let Some(document) = document
         && let Some(canvas) = document.get_element_by_id("solor-canvas")
         && let Some(canvas) = canvas.dyn_ref::<HtmlCanvasElement>()
-        && let Err(error) = canvas.focus()
     {
-        log::debug!("Cannot focus the editor canvas: {error:?}");
+        bind_gestures(canvas)?;
+        let _ = canvas.set_attribute("aria-label", "Rovar");
+        if document.active_element() == document.body().map(Into::into)
+            && let Err(error) = canvas.focus()
+        {
+            log::debug!("Cannot focus the editor canvas: {error:?}");
+        }
     }
     Ok(())
 }
@@ -53,33 +130,4 @@ pub async fn stage_archive(
     input.close().await?;
     out.close().await?;
     Ok(path)
-}
-
-pub fn font_families() -> Vec<String> {
-    FAMILIES.get().cloned().unwrap_or_default()
-}
-
-pub fn with_preview_ui<T>(render: impl FnOnce(&mut Ui) -> Result<T>) -> Result<T> {
-    // Keep the offscreen shaper between saves without retaining a mounted document.
-    thread_local! {
-        static PREVIEWS: std::cell::RefCell<Option<Ui>> = const { std::cell::RefCell::new(None) };
-    }
-    PREVIEWS.with_borrow_mut(|ui| {
-        if ui.is_none() {
-            let mut fonts = Fonts::empty();
-            for bytes in FONTS {
-                fonts.add_font(bytes.to_vec())?;
-            }
-            fonts.set_default_family("IBM Plex Sans")?;
-            *ui = Some(Ui::with_fonts(fonts));
-        }
-        render(ui.as_mut().expect("preview renderer"))
-    })
-}
-
-pub fn svg_fonts(options: &mut resvg::usvg::Options<'_>) {
-    options.font_family = "IBM Plex Sans".into();
-    for bytes in FONTS {
-        options.fontdb_mut().load_font_data(bytes.to_vec());
-    }
 }

@@ -1,7 +1,6 @@
 use super::{Asset, Canvas, Frame, Scene, State, Surface, Viewport, point, typography};
 use crate::media::Images;
 use anyhow::{Context, Result};
-use image::{ExtendedColorType, ImageEncoder, codecs::png::PngEncoder};
 use rovar_core::{
     document::{Document, Page},
     geometry::{center, union},
@@ -70,21 +69,12 @@ pub fn render(cover: &Page<Asset>, assets: &BTreeMap<String, Asset>) -> Result<V
             frame.draw_all(cx, items)
         })
     });
-    let record = |ui: &mut Ui| -> Result<_> {
-        let view = ui.mount(content)?;
-        let frame = ui.layout(view, size).and_then(|_| ui.record_frame(view));
-        ui.unmount(view)?;
-        frame
-    };
-    #[cfg(target_family = "wasm")]
-    let frame = crate::web::with_preview_ui(record)?;
-    #[cfg(not(target_family = "wasm"))]
-    let frame = record(&mut Ui::new())?;
+    let mut ui = Ui::new();
+    let view = ui.mount(content)?;
+    ui.layout(view, size)?;
+    let frame = ui.record_frame(view)?;
+    ui.unmount(view)?;
     let mut cpu = CpuRenderer::from(WindowBackground::Transparent);
     let frame = cpu.render(frame, size, RasterScale::ONE, false)?;
-    let mut pixels = frame.rgba.to_vec();
-    crate::media::unpremultiply(&mut pixels);
-    let mut bytes = Vec::new();
-    PngEncoder::new(&mut bytes).write_image(&pixels, WIDTH, HEIGHT, ExtendedColorType::Rgba8)?;
-    Ok(bytes)
+    crate::media::encode_png(frame.rgba.to_vec(), WIDTH, HEIGHT)
 }

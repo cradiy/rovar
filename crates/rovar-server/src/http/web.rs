@@ -2,7 +2,7 @@ use salvo::prelude::*;
 
 #[cfg(feature = "embedded-web")]
 #[derive(rust_embed::RustEmbed)]
-#[folder = "../../dist/web/"]
+#[folder = "../../dist/server-web/"]
 struct Assets;
 
 #[handler]
@@ -11,14 +11,21 @@ pub async fn serve(req: &mut Request, res: &mut Response) {
     {
         let path = req.uri().path().trim_start_matches('/');
         let path = if path.is_empty() { "index.html" } else { path };
-        if let Some(asset) = Assets::get(path) {
+        if !path.starts_with('.')
+            && let Some(asset) = Assets::get(path)
+        {
             let _ = res.add_header(
                 "content-type",
                 mime_guess::from_path(path).first_or_octet_stream().as_ref(),
                 true,
             );
             let _ = res.add_header("x-content-type-options", "nosniff", true);
-            let _ = res.add_header("cache-control", "no-cache", true);
+            let cache = if path.starts_with("bundle-") {
+                "public, max-age=31536000, immutable"
+            } else {
+                "no-cache"
+            };
+            let _ = res.add_header("cache-control", cache, true);
             let _ = res.write_body(asset.data.into_owned());
             return;
         }

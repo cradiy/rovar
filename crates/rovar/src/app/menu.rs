@@ -49,15 +49,7 @@ impl Studio {
                         ("save-document", GpuiIcons::LucideSave, "Mod+S"),
                         ("export-document", GpuiIcons::LucideDownload, "Mod+Shift+E"),
                         ("settings", GpuiIcons::LucideSettings, "Mod+,"),
-                        (
-                            if cfg!(target_family = "wasm") {
-                                "server-sign-out"
-                            } else {
-                                "server-manage"
-                            },
-                            GpuiIcons::LucideServer,
-                            "",
-                        ),
+                        ("server-manage", GpuiIcons::LucideServer, ""),
                     ]
                     .into_iter()
                     .map(|(id, glyph, shortcut)| {
@@ -115,11 +107,6 @@ impl Studio {
                                                     "settings" => this.open_settings(window, cx),
                                                     "server-manage" => {
                                                         this.open_servers(None, window, cx)
-                                                    }
-                                                    "server-sign-out" => {
-                                                        if let Some(id) = this.source.clone() {
-                                                            this.server_logout(id, window, cx);
-                                                        }
                                                     }
                                                     _ => this.save_command(window, cx),
                                                 }

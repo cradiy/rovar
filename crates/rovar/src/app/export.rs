@@ -81,11 +81,7 @@ impl Studio {
         cx.spawn_in(window, async move |this, cx| {
             let result = cx
                 .background_executor()
-                .spawn(async move {
-                    crate::render::raster::prepare_preview().await;
-                    document::save_as(&path, &json, &assets, &text_system)?;
-                    crate::platform::download(&path)
-                })
+                .spawn(async move { document::save_as(&path, &json, &assets, &text_system) })
                 .await;
             let _ = this.update_in(cx, |this, window, cx| {
                 let Some(tab) = this.tabs.iter_mut().find(|tab| tab.token == token) else {

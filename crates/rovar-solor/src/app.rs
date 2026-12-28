@@ -20,7 +20,7 @@ use async_channel::Sender;
 use rovar_core::{paint::ColorStyle, session::Recent};
 use rovar_i18n::t;
 use solor::{
-    AsyncContext, Context, Render, Signal, SignalVec, Styled, component, div,
+    AsyncContext, Context, IntoElement, Render, Signal, SignalVec, Styled, component, div,
     keyboard::{FocusHandle, Key, Shortcut},
     px,
 };
@@ -89,13 +89,14 @@ pub struct App {
     pub records: records::Prompts,
     pub imports: canvas::import::Importer,
     pub assets: assets::Panel,
+    pub settings_section: Signal<settings::Section>,
     pages: solor::NavigationStack<Page>,
 }
 
 #[derive(Clone, Copy)]
 enum Page {
-    Workspace,
-    Settings(settings::Section),
+    Workspace(FocusHandle),
+    Settings,
 }
 
 enum Request {
@@ -220,7 +221,7 @@ impl Studio {
         if self.active == Some(index) {
             self.changed();
         } else {
-            self.request(Request::Change);
+            self.schedule_save();
         }
     }
 
@@ -238,6 +239,10 @@ impl Studio {
                     .is_some_and(|(l, p)| !e.effective_layer(l, p).hidden)
             });
         }
+        self.schedule_save();
+    }
+
+    pub(crate) fn schedule_save(&self) {
         self.request(Request::Change);
     }
 
@@ -391,6 +396,27 @@ impl Studio {
 }
 
 impl App {
+    fn page(self, page: solor::LazyPage) -> solor::LazyPage {
+        #[cfg(target_family = "wasm")]
+        let page = {
+            let colors = self.colors;
+            page.loading(move || component(move |cx| ui::loading(colors, cx)))
+                .on_load_error(move |_, retry| {
+                    ui::empty(colors, "circle-alert", t("assets-load-failed"))
+                        .bg(colors.workspace)
+                        .when_some(retry, |el, retry| {
+                            el.child(
+                                ui::dialog_button("assets-retry")
+                                    .bg(colors.selected)
+                                    .text_color(colors.accent)
+                                    .on_click(move |cx| retry.retry(cx)),
+                            )
+                        })
+                })
+        };
+        page
+    }
+
     #[cfg(any(unix, windows))]
     pub(crate) fn workspace_busy(self, r: &solor::ReadContext<'_>) -> Result<bool> {
         let s = r.read(self.state)?;
@@ -523,13 +549,17 @@ impl App {
 
     pub fn preference(self, cx: &mut Context<'_>, name: &str, value: &str) -> Result<()> {
         cx.set(self.menu, None)?;
+        if cx.read(self.state)?.library.config.borrow()[name].as_str() == Some(value) {
+            return Ok(());
+        }
         cx.update_in_place(self.state, |s| s.set_preference(name, value))?;
         #[cfg(target_family = "wasm")]
-        if name == "language" && cx.read(self.state)?.source.is_none() {
+        if crate::WEB_SERVER && name == "language" && cx.read(self.state)?.source.is_none() {
             // The sign-in page translates its card without restarting authentication.
             return Ok(());
         }
-        self.pages.replace(*self.pages.current(cx)?, cx)
+        cx.read(self.state)?.request(Request::Appearance);
+        Ok(())
     }
 
     pub fn save(self, cx: &mut Context<'_>) -> Result<()> {
@@ -637,17 +667,16 @@ impl App {
             studio.cancel_gesture();
             studio.playback.clear();
         })?;
-        self.pages
-            .push(Page::Settings(settings::Section::General), cx)
-    }
-
-    pub fn settings_section(self, cx: &mut Context<'_>, section: settings::Section) -> Result<()> {
-        self.pages.replace(Page::Settings(section), cx)
+        cx.set(self.settings_section, settings::Section::General)?;
+        self.pages.push(Page::Settings, cx)
     }
 
     pub fn back(self, cx: &mut Context<'_>) -> Result<()> {
         self.pages.pop(cx)?;
-        self.pages.replace(Page::Workspace, cx)
+        if let Page::Workspace(focus) = *self.pages.current(cx)? {
+            cx.focus(focus)?;
+        }
+        Ok(())
     }
 
     pub fn history(self, cx: &mut Context<'_>, redo: bool) -> Result<()> {
@@ -1073,7 +1102,7 @@ fn workspace(
         }
         let (tx, rx) = async_channel::unbounded();
         let initial = windows.id == 1;
-        let tabs: Vec<_> = if initial && !cfg!(target_family = "wasm") {
+        let tabs: Vec<_> = if initial && !crate::WEB_SERVER {
             library
                 .session
                 .borrow()
@@ -1125,7 +1154,8 @@ fn workspace(
             server_rows,
             images,
         };
-        let pages = cx.navigation_stack(Page::Workspace);
+        let pages = cx.navigation_stack(Page::Workspace(FocusHandle::new()));
+        let settings_section = cx.signal(settings::Section::General);
         #[cfg(any(unix, windows))]
         let (endpoint, agent) = agent::start(cx, documents.clone(), window.clone());
         windows.register(
@@ -1291,43 +1321,57 @@ fn workspace(
                     records: records::Prompts::new(cx),
                     imports: canvas::import::Importer::new(cx),
                     assets: assets::Panel::new(cx, state),
+                    settings_section,
                     pages,
                     error: errors,
                     open_failed,
                     player: cx.signal(None),
-                    focus: FocusHandle::new(),
+                    focus: match page {
+                        Page::Workspace(focus) => focus,
+                        Page::Settings => FocusHandle::new(),
+                    },
                     layers: layers::Tree::new(cx),
                     picker: canvas::LayerPicker::new(cx),
                     menu: cx.signal(None),
                     paint: inspector::PaintEditor::new(cx, state),
                     prototype: inspector::Prototype::new(cx),
+                    #[cfg(not(target_family = "wasm"))]
                     fonts: cx.signal_vec([]),
+                    #[cfg(target_family = "wasm")]
+                    fonts: cx.signal_vec(canvas::typography::browser_families()),
                     typing: cx.signal(false),
                 };
                 #[cfg(any(unix, windows))]
-                endpoint.bind(cx, matches!(page, Page::Workspace).then_some(app));
+                if matches!(page, Page::Workspace(_)) {
+                    endpoint.bind(cx, app);
+                }
                 let theme = solor_widgets::WidgetThemeRuntime::new(cx, app.colors);
-                let document_view = |cx: &mut Context<'_>| {
-                    match page {
-                        Page::Workspace => shell(app, cx, &frame),
-                        Page::Settings(section) => settings::view(app, cx, &frame, section),
-                    }
-                    .child(app.open_error_dialog())
+                let document_view = || {
+                    div()
+                        .w_full()
+                        .h_full()
+                        .items_stretch()
+                        .child(app.page(match page {
+                            Page::Workspace(_) => workspace_page(app, frame.clone()),
+                            Page::Settings => settings_page(app, frame.clone()),
+                        }))
+                        .child(app.open_error_dialog())
                 };
                 #[cfg(target_family = "wasm")]
-                let view = if cx.read(state).expect("workspace").source.is_none() {
-                    crate::servers::login_page(app, cx, &frame.window)
-                } else {
-                    document_view(cx)
-                };
+                let view =
+                    if crate::WEB_SERVER && cx.read(state).expect("workspace").source.is_none() {
+                        crate::servers::login_page(app, cx, &frame.window)
+                    } else {
+                        document_view()
+                    };
                 #[cfg(not(target_family = "wasm"))]
-                let view = document_view(cx);
+                let view = document_view();
                 #[cfg(any(unix, windows))]
                 let view = view.child(updates.dialog(app));
                 let config = &cx.read(state).expect("workspace").library.config.borrow();
                 let font = settings::font(config);
                 let view = view.when(font != rovar_core::text::SYSTEM_FONT, |v| {
-                    v.font_family(solor::FontFamily::from(font.to_owned()))
+                    v.font_family(canvas::typography::font_family(font))
                 });
                 solor_widgets::provide_widget_theme(theme, view)
             })
@@ -1345,6 +1389,16 @@ fn workspace(
                 Some(pages.host(routes.clone()).w_full().h_full())
             })
     })
+}
+
+#[solor::lazy_page(settings)]
+fn settings_page(app: App, frame: chrome::Frame) -> impl Render {
+    component(move |cx| settings::view(app, cx, &frame))
+}
+
+#[solor::lazy_page(workspace)]
+fn workspace_page(app: App, frame: chrome::Frame) -> impl Render {
+    component(move |cx| shell(app, cx, &frame))
 }
 
 fn shell(app: App, cx: &mut Context<'_>, frame: &chrome::Frame) -> solor::Div {
@@ -1501,37 +1555,13 @@ fn shell(app: App, cx: &mut Context<'_>, frame: &chrome::Frame) -> solor::Div {
         .child(sync::status(app, cx))
         .child(ui::error_banner(app))
         .child_match(view, move |view| {
-            let view = view.clone();
-            Some(component(move |cx| {
-                match view {
-                    View::Home => return home::view(app, cx),
-                    View::Loading(_) => return app.load_tab(cx),
-                    View::Comparison => return comparison::view(app, cx),
-                    View::Deleted => return sync::deleted_view(app, cx),
-                    View::Editor => {}
-                }
-                div()
-                    .flex_1()
-                    .min_h(px(0.))
-                    .overflow_hidden()
-                    .child(canvas::view(app))
-                    .child(layers::sidebar(app, cx))
-                    .child(inspector::sidebar(app, cx))
-                    .child(
-                        canvas::vector::toolbar(app, cx)
-                            .display(app.nodes.map(|p| ui::show(p.is_some()))),
-                    )
-                    .child_match(state.map(|s| s.gesture.crop.is_some()), move |&cropping| {
-                        Some(component(move |cx| {
-                            if cropping {
-                                canvas::crop::overlay(app, cx)
-                            } else {
-                                canvas::toolbar(app, cx)
-                            }
-                        }))
-                    })
-                    .child(assets::drag_preview(app))
-            }))
+            Some(match view {
+                View::Home => component(move |cx| home::view(app, cx)).into_element(),
+                View::Loading(_) => component(move |cx| app.load_tab(cx)).into_element(),
+                View::Comparison => app.page(comparison_page(app)).into_element(),
+                View::Deleted => component(move |cx| sync::deleted_view(app, cx)).into_element(),
+                View::Editor => app.page(editor_page(app)).into_element(),
+            })
         })
         .child(app.imports.status(app))
         .child(app.records.rename_dialog(app))
@@ -1542,8 +1572,53 @@ fn shell(app: App, cx: &mut Context<'_>, frame: &chrome::Frame) -> solor::Div {
         .child(crate::servers::dialog(app))
         .child(crate::servers::spaces::dialog(app))
         .child_when(app.player.map(Option::is_some), move || {
-            let motion = motion.clone();
-            component(move |cx| crate::present::view(app, cx, motion))
+            div()
+                .absolute()
+                .inset(px(0.))
+                .top(px(46.))
+                .items_stretch()
+                .bg(app.colors.workspace)
+                .on_pointer_down(|_, _| Ok(()))
+                .child(app.page(presentation_page(app, motion.clone())))
         })
         .child(ui::overlay(app))
+}
+
+#[solor::lazy_page(presentation)]
+fn presentation_page(app: App, motion: solor::SnapshotTransition) -> impl Render {
+    component(move |cx| crate::present::view(app, cx, motion))
+}
+
+#[solor::lazy_page(comparison)]
+fn comparison_page(app: App) -> impl Render {
+    component(move |cx| comparison::view(app, cx))
+}
+
+#[solor::lazy_page(editor)]
+fn editor_page(app: App) -> impl Render {
+    component(move |cx| {
+        div()
+            .flex_1()
+            .min_h(px(0.))
+            .overflow_hidden()
+            .child(canvas::view(app))
+            .child(layers::sidebar(app, cx))
+            .child(inspector::sidebar(app, cx))
+            .child(
+                canvas::vector::toolbar(app, cx).display(app.nodes.map(|p| ui::show(p.is_some()))),
+            )
+            .child_match(
+                app.state.map(|s| s.gesture.crop.is_some()),
+                move |&cropping| {
+                    Some(component(move |cx| {
+                        if cropping {
+                            canvas::crop::overlay(app, cx)
+                        } else {
+                            canvas::toolbar(app, cx)
+                        }
+                    }))
+                },
+            )
+            .child(assets::drag_preview(app))
+    })
 }

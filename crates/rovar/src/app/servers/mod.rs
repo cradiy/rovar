@@ -6,8 +6,6 @@ mod account;
 mod authentication;
 mod confirmation;
 pub(super) use confirmation::PendingAction;
-#[cfg(any(target_family = "wasm", test))]
-mod login;
 mod status;
 #[cfg(test)]
 mod tests;
@@ -44,8 +42,6 @@ pub(super) struct Panel {
     mode: &'static str,
     busy: bool,
     error: Option<String>,
-    #[cfg(any(target_family = "wasm", test))]
-    motion: Rc<RefCell<login::silk::Motion>>,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -67,33 +63,25 @@ impl Panel {
 }
 
 impl Studio {
-    pub(super) fn initialize_servers(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    pub(super) fn initialize_servers(&mut self, cx: &mut Context<Self>) {
         self.update_remote_catalog(cx);
-        #[cfg(target_family = "wasm")]
-        {
-            self.initialize_web_login(window, cx);
-        }
-        #[cfg(not(target_family = "wasm"))]
-        {
-            let connections = self.remote.read(cx).connections().to_vec();
-            for connection in connections {
-                let credentials = cx.read_credentials(&format!("rovar-server/{}", connection.id));
-                cx.spawn(async move |this, cx| {
-                    if let Ok(Some((_, token))) = credentials.await {
-                        let _ = this.update(cx, |this, cx| {
-                            this.remote.update(cx, |remote, cx| {
-                                remote.restore_credentials(
-                                    &connection.id,
-                                    String::from_utf8_lossy(&token).into_owned(),
-                                    cx,
-                                );
-                            });
+        let connections = self.remote.read(cx).connections().to_vec();
+        for connection in connections {
+            let credentials = cx.read_credentials(&format!("rovar-server/{}", connection.id));
+            cx.spawn(async move |this, cx| {
+                if let Ok(Some((_, token))) = credentials.await {
+                    let _ = this.update(cx, |this, cx| {
+                        this.remote.update(cx, |remote, cx| {
+                            remote.restore_credentials(
+                                &connection.id,
+                                String::from_utf8_lossy(&token).into_owned(),
+                                cx,
+                            );
                         });
-                    }
-                })
-                .detach();
-            }
-            let _ = window;
+                    });
+                }
+            })
+            .detach();
         }
     }
 
@@ -110,18 +98,7 @@ impl Studio {
         }
     }
 
-    pub(super) fn can_create_document(
-        &mut self,
-        _window: &mut Window,
-        _cx: &mut Context<Self>,
-    ) -> bool {
-        !(cfg!(target_family = "wasm") && self.source.is_none())
-    }
-
     pub(super) fn source_matches(&self, path: &std::path::Path, cx: &gpui::App) -> bool {
-        if cfg!(target_family = "wasm") && self.source.is_none() {
-            return false;
-        }
         let link = self.remote.read(cx).link(path);
         link.is_none_or(|link| !link.object.deleted)
             && link.map(|link| &link.connection) == self.source.as_ref()
@@ -171,19 +148,6 @@ impl Studio {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        #[cfg(target_family = "wasm")]
-        self.tabs.retain(|tab| {
-            let remote = self.remote.read(cx);
-            let current = source.as_ref().and_then(|id| remote.connection(id));
-            let linked = remote
-                .link(&tab.file.path)
-                .and_then(|link| remote.connection(&link.connection));
-            current.zip(linked).is_some_and(|(a, b)| {
-                a.url == b.url
-                    && a.identity.server_id == b.identity.server_id
-                    && a.identity.user_id == b.identity.user_id
-            })
-        });
         self.source = source;
         self.source_menu
             .update(cx, |menu, cx| menu.close(window, cx));
@@ -360,8 +324,6 @@ impl Studio {
             mode: "login",
             busy: false,
             error: None,
-            #[cfg(any(target_family = "wasm", test))]
-            motion: Default::default(),
             _subscriptions: Vec::new(),
         };
         panel._subscriptions.push(cx.subscribe_in(

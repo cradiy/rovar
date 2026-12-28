@@ -344,9 +344,7 @@ fn preview(app: App, cx: &mut Context<'_>) -> Div {
     cx.spawn(move |cx| async move {
         solor_io::sleep(Duration::from_millis(150)).await?;
         let jobs = cx.read(app.state, |s| export::jobs(s, &shaper, Some(Format::Png)))?;
-        let result =
-            crate::storage::work(move || ImageAsset::from_bytes(&jobs?[0].preview()?)).await?;
-        match result {
+        match export::preview(jobs).await {
             Ok(bitmap) => cx.update_in_place(image, |old| *old = Some(bitmap))?,
             Err(error) => log::warn!("Could not render export preview: {error:#}"),
         }

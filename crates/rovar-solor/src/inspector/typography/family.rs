@@ -78,7 +78,7 @@ fn font_item(
                 .flex_1()
                 .truncate()
                 .when(family != SYSTEM_FONT, |el| {
-                    el.font_family(solor::FontFamily::from(family.clone()))
+                    el.font_family(crate::canvas::typography::font_family(&family))
                 }),
         )
         .when(active, |el| {
@@ -117,9 +117,14 @@ pub(crate) fn family_picker(
 ) -> Div {
     let c = app.colors;
     let status = cx.signal(Scan::Ready);
+    #[cfg(not(target_family = "wasm"))]
     if app.fonts.items(cx).expect("font families").is_empty() {
         scan(app, cx, status).expect("start font scan");
     }
+    #[cfg(not(target_family = "wasm"))]
+    let scan_label = Some("font-rescan");
+    #[cfg(target_family = "wasm")]
+    let scan_label = crate::web::supports_local_fonts().then_some("font-local");
     let query = cx.signal(TextInputState::new(""));
     let filter = cx
         .derived(move |r| {
@@ -212,15 +217,17 @@ pub(crate) fn family_picker(
                 .pt(px(6.))
                 .text_size(px(11.))
                 .child(text(summary).text_color(c.muted).flex_1())
-                .child(
-                    center()
-                        .h(px(24.))
-                        .cursor_pointer()
-                        .disabled(status.map(|s| *s == Scan::Scanning))
-                        .text_color(c.accent)
-                        .child(text(t("font-rescan")))
-                        .on_click(move |cx| scan(app, cx, status)),
-                ),
+                .when_some(scan_label, |row, label| {
+                    row.child(
+                        center()
+                            .h(px(24.))
+                            .cursor_pointer()
+                            .disabled(status.map(|s| *s == Scan::Scanning))
+                            .text_color(c.accent)
+                            .child(text(t(label)))
+                            .on_click(move |cx| scan(app, cx, status)),
+                    )
+                }),
         )
 }
 
@@ -243,7 +250,7 @@ pub(super) fn font(app: App, cx: &mut Context<'_>) -> Div {
     });
     let family = current.map(|name| match name.as_deref() {
         None | Some(SYSTEM_FONT) => FontFamily::default(),
-        Some(name) => FontFamily::from(name.to_owned()),
+        Some(name) => crate::canvas::typography::font_family(name),
     });
     menu_button(
         app,

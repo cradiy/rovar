@@ -10,12 +10,21 @@ use solor::{
     TextShaper,
     layout::Query,
     px,
-    text::{FontFace, Glyph},
+    text::{Glyph, Line, Paragraph},
 };
-use std::{ops::Range, sync::Arc};
-use ttf_parser::{Face, GlyphId, LineMetrics, OutlineBuilder};
+use std::ops::Range;
+#[cfg(not(target_family = "wasm"))]
+use {
+    solor::text::FontFace,
+    std::sync::Arc,
+    ttf_parser::{Face, GlyphId, LineMetrics, OutlineBuilder},
+};
+
+#[cfg(target_family = "wasm")]
+pub type Run = String;
 
 /// Keep only the positioned glyphs and font bytes needed on the export worker.
+#[cfg(not(target_family = "wasm"))]
 #[derive(Clone)]
 pub struct Run {
     face: FontFace,
@@ -71,31 +80,17 @@ pub fn fragments(shaper: &TextShaper, text: &Text) -> Result<Vec<TextFragment<Ru
                 right = right.max(g.x + g.width);
                 end += 1;
             }
-            let face = paragraph
-                .faces
-                .get(first.face)
-                .context("Missing shaped font")?;
             let mut rect = Rect {
                 x: left,
                 y: line.top,
                 width: right - left,
                 height: line.height,
             };
-            if first.vertical_align != solor::text::VerticalAlign::Baseline {
-                let font = Face::parse(face.data(), face.index())?;
-                let scale = first.font_size.get() / f32::from(font.units_per_em());
-                rect.y = line.baseline + first.y - f32::from(font.ascender()) * scale;
-                rect.height = (f32::from(font.ascender()) - f32::from(font.descender())) * scale;
-            }
+            let run = fragment_run(&paragraph, line, start..end, &mut rect)?;
             let paint = paints[index];
             if style.fill_mode == FillMode::Linear {
                 bounds[paint] = Some(bounds[paint].map_or(rect, |b| union(b, rect)));
             }
-            let run = Run {
-                face: face.clone(),
-                glyphs: line.glyphs.clone(),
-                range: start..end,
-            };
             fragments.push((
                 paint,
                 TextFragment {
@@ -119,7 +114,56 @@ pub fn fragments(shaper: &TextShaper, text: &Text) -> Result<Vec<TextFragment<Ru
         .collect())
 }
 
+#[cfg(target_family = "wasm")]
+fn fragment_run(
+    paragraph: &Paragraph,
+    line: &Line,
+    range: Range<usize>,
+    _: &mut Rect,
+) -> Result<Run> {
+    // A browser paragraph exposes source clusters, not the font files.
+    let glyphs = &line.glyphs[range];
+    let start = glyphs
+        .iter()
+        .map(|g| g.start)
+        .min()
+        .context("Empty text run")?;
+    let end = glyphs
+        .iter()
+        .map(|g| g.end)
+        .max()
+        .context("Empty text run")?;
+    let offset = line.source_start;
+    Ok(paragraph.text[offset + start..offset + end].to_owned())
+}
+
+#[cfg(not(target_family = "wasm"))]
+fn fragment_run(
+    paragraph: &Paragraph,
+    line: &Line,
+    range: Range<usize>,
+    rect: &mut Rect,
+) -> Result<Run> {
+    let first = &line.glyphs[range.start];
+    let face = paragraph
+        .faces
+        .get(first.face)
+        .context("Missing shaped font")?;
+    if first.vertical_align != solor::text::VerticalAlign::Baseline {
+        let font = Face::parse(face.data(), face.index())?;
+        let scale = first.font_size.get() / f32::from(font.units_per_em());
+        rect.y = line.baseline + first.y - f32::from(font.ascender()) * scale;
+        rect.height = (f32::from(font.ascender()) - f32::from(font.descender())) * scale;
+    }
+    Ok(Run {
+        face: face.clone(),
+        glyphs: line.glyphs.clone(),
+        range,
+    })
+}
+
 /// The SVG uses the canvas shaper's exact faces and advances, including fallback glyphs.
+#[cfg(not(target_family = "wasm"))]
 pub fn outline(fragment: &TextFragment<Run>) -> Result<String> {
     let run = &fragment.text;
     let mut face = Face::parse(run.face.data(), run.face.index())?;
@@ -161,6 +205,7 @@ pub fn outline(fragment: &TextFragment<Run>) -> Result<String> {
     Ok(pen.path.to_svg())
 }
 
+#[cfg(not(target_family = "wasm"))]
 #[derive(Default)]
 struct Pen {
     path: kurbo::BezPath,
@@ -168,6 +213,7 @@ struct Pen {
     y: f32,
     scale: f32,
 }
+#[cfg(not(target_family = "wasm"))]
 impl Pen {
     fn point(&self, x: f32, y: f32) -> kurbo::Point {
         kurbo::Point::new(
@@ -176,6 +222,7 @@ impl Pen {
         )
     }
 }
+#[cfg(not(target_family = "wasm"))]
 impl OutlineBuilder for Pen {
     fn move_to(&mut self, x: f32, y: f32) {
         self.path.move_to(self.point(x, y));

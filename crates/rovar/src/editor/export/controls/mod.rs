@@ -496,7 +496,6 @@ impl Workspace {
                 .background_executor()
                 .spawn(async move {
                     let job = job?;
-                    crate::render::raster::prepare().await?;
                     let png = job.preview()?;
                     let mut pixels = image::load_from_memory(&png)?.into_rgba8();
                     for pixel in pixels.pixels_mut() {

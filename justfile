@@ -60,7 +60,7 @@ build-macos-dmg:
 
 # Build the Web release.
 build-web:
-    nu scripts/web.nu --release
+    solor build web -p rovar-solor --locked --out-dir dist/rovar-web
 
 # Build the server with the Web editor embedded.
 build-server:
@@ -68,4 +68,4 @@ build-server:
 
 # Start the Web development server.
 serve:
-    nu scripts/web.nu --serve
+    solor run web -p rovar-solor --locked

@@ -3,7 +3,6 @@ use super::*;
 use crate::i18n::t;
 use crate::ui::theme::Color;
 use gpui::{AnyElement, uniform_list};
-#[cfg(not(target_family = "wasm"))]
 use gpui_effects::{FrostedGlass, FrostedGlassAppearance, LiquidGlass, LiquidGlassAppearance};
 use rovar_core::{editor::LayerRow as Layer, scene_index::Kind as LayerKind};
 mod state;
@@ -17,12 +16,10 @@ pub(super) struct Sidebar {
 }
 
 // Only the enclosing surfaces sample the backdrop; their contents stay sharp.
-#[cfg(not(target_family = "wasm"))]
 pub(super) fn glass_surface() -> LiquidGlass {
     glass_surface_with_tint(Color::Glass.color())
 }
 
-#[cfg(not(target_family = "wasm"))]
 pub(super) fn sidebar_surface() -> FrostedGlass {
     FrostedGlass::with_appearance(FrostedGlassAppearance {
         blur_radius: px(32.),
@@ -37,7 +34,6 @@ pub(super) fn sidebar_surface() -> FrostedGlass {
     })
 }
 
-#[cfg(not(target_family = "wasm"))]
 fn glass_surface_with_tint(tint: gpui::Rgba) -> LiquidGlass {
     LiquidGlass::with_appearance(LiquidGlassAppearance {
         blur_radius: px(16.),
@@ -55,16 +51,6 @@ fn glass_surface_with_tint(tint: gpui::Rgba) -> LiquidGlass {
         }
     })
 }
-
-// The current WebGPU backdrop shader fails browser uniformity validation.
-// Keep the same panel layout with an opaque material until GPUI fixes it.
-#[cfg(target_family = "wasm")]
-pub(super) fn glass_surface() -> Div {
-    div().bg(PANEL.color())
-}
-
-#[cfg(target_family = "wasm")]
-pub(super) use glass_surface as sidebar_surface;
 
 impl Workspace {
     fn layer_summary(&self, cx: &mut Context<Self>) -> Div {

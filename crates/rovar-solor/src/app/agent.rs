@@ -18,14 +18,14 @@ struct Ui {
     insets: (f32, f32),
 }
 
-/// The connection belongs to the window. Page-scoped controls are replaced by navigation.
+/// The workspace stays mounted behind settings and reports busy while covered.
 #[derive(Clone, Copy)]
 pub(super) struct Endpoint(Signal<Option<Signal<Ui>>>);
 
 impl Endpoint {
-    pub(super) fn bind(self, cx: &mut Context<'_>, app: Option<App>) {
-        let state = app.map(|app| {
-            cx.derived(move |r| {
+    pub(super) fn bind(self, cx: &mut Context<'_>, app: App) {
+        let state = cx
+            .derived(move |r| {
                 Ok(Ui {
                     busy: app.workspace_busy(r)? || *r.read(app.typing)?,
                     insets: canvas::panel_insets(
@@ -34,9 +34,8 @@ impl Endpoint {
                     ),
                 })
             })
-            .expect("workspace controls")
-        });
-        cx.set(self.0, state).expect("workspace route");
+            .expect("workspace controls");
+        cx.set(self.0, Some(state)).expect("workspace route");
     }
 
     fn ui(self, cx: &AsyncContext) -> Result<Ui> {

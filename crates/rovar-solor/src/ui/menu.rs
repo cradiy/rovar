@@ -310,7 +310,7 @@ fn popup(app: App, menu: Menu, cx: &mut Context<'_>) -> Div {
                         restore(cx)?;
                         return cx.set(invalid, true);
                     }
-                    cx.update_in_place(app.state, |s| s.changed())?;
+                    cx.read(app.state)?.schedule_save();
                     cx.set(app.menu, None)?;
                     cx.focus(app.focus)
                 })
@@ -488,6 +488,9 @@ fn application(app: App, cx: &mut Context<'_>, popup: Div) -> Div {
         .py(px(4.))
         .border_color(alpha(c.text, 22));
     for (id, glyph, shortcut) in file_items() {
+        if crate::LOCAL_WEB && id == "server-sign-out" {
+            continue;
+        }
         let enabled = match id {
             "save-document" => active,
             "export-document" => can_export,

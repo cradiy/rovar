@@ -49,6 +49,9 @@ fn configure_allocator() {
     unsafe { libc::mallopt(libc::M_MMAP_THRESHOLD, 4 * 1024 * 1024) };
 }
 
+const WEB_SERVER: bool = cfg!(all(target_family = "wasm", feature = "web-server"));
+const LOCAL_WEB: bool = cfg!(target_family = "wasm") && !WEB_SERVER;
+
 #[cfg(target_family = "wasm")]
 #[solor_platform::main]
 fn main() {
