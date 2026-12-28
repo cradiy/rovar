@@ -34,6 +34,7 @@ pub(super) struct Entry {
 
 pub(crate) struct Desktop {
     pub(super) windows: RefCell<BTreeMap<u64, Entry>>,
+    pub(super) quitting: Cell<bool>,
     clipboard: RefCell<Option<Rc<Clipboard>>>,
     pub(super) metadata_writer: futures_util::lock::Mutex<()>,
     #[cfg(any(unix, windows))]
@@ -72,6 +73,7 @@ impl Desktop {
     ) -> Rc<Self> {
         Rc::new_cyclic(|_desktop| Self {
             windows: Default::default(),
+            quitting: Cell::new(false),
             clipboard: Default::default(),
             metadata_writer: futures_util::lock::Mutex::new(()),
             #[cfg(any(unix, windows))]

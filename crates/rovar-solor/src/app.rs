@@ -21,7 +21,7 @@ use rovar_core::{paint::ColorStyle, session::Recent};
 use rovar_i18n::t;
 use solor::{
     AsyncContext, Context, IntoElement, Render, Signal, SignalVec, Styled, component, div,
-    keyboard::{FocusHandle, Key, Shortcut},
+    keyboard::{FocusHandle, Key, KeyEvent, Shortcut},
     px,
 };
 use solor_platform::{ColorScheme, FilePickerOptions, WindowHandle, pick_files};
@@ -387,7 +387,9 @@ impl Studio {
     }
 
     fn session(&mut self, closing: bool) -> Result<(PathBuf, Vec<u8>)> {
-        self.library.set_open_files(self.window.open_paths(closing));
+        if !self.window.desktop.quitting.get() {
+            self.library.set_open_files(self.window.open_paths(closing));
+        }
         let mut session = self.library.session.borrow_mut();
         for tab in &mut self.tabs {
             tab.sync_recent(&mut session);
@@ -422,10 +424,19 @@ impl App {
     }
 
     #[cfg(any(unix, windows))]
+    pub(crate) fn settings_open(self, r: &solor::ReadContext<'_>) -> Result<bool> {
+        Ok(r.read_prop(&self.pages.can_pop())?)
+    }
+
+    #[cfg(any(unix, windows))]
     pub(crate) fn workspace_busy(self, r: &solor::ReadContext<'_>) -> Result<bool> {
+        Ok(self.settings_open(r)? || self.busy(r)?)
+    }
+
+    #[cfg(any(unix, windows))]
+    pub(crate) fn busy(self, r: &solor::ReadContext<'_>) -> Result<bool> {
         let s = r.read(self.state)?;
         Ok(s.quitting
-            || r.read_prop(&self.pages.can_pop())?
             || *r.read(self.updates.open)?
             || s.comparison.is_some()
             || *r.read(self.open_failed)?
@@ -551,6 +562,20 @@ impl App {
         Ok(())
     }
 
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    pub(crate) fn quit(self, cx: &Context<'_>) -> Result<()> {
+        let studio = cx.read(self.state)?;
+        if !studio.window.desktop.quitting.replace(true) {
+            // Capture all tabs before individual windows finish saving and disappear.
+            studio
+                .library
+                .set_open_files(studio.window.open_paths(false));
+            studio.window.broadcast(|| Request::Quit);
+            studio.request(Request::Quit);
+        }
+        Ok(())
+    }
+
     pub fn preference(self, cx: &mut Context<'_>, name: &str, value: &str) -> Result<()> {
         cx.set(self.menu, None)?;
         if cx.read(self.state)?.library.config.borrow()[name].as_str() == Some(value) {
@@ -665,13 +690,16 @@ impl App {
         cx.set(self.server_dialog, true)
     }
 
-    pub fn settings(self, cx: &mut Context<'_>) -> Result<()> {
+    pub fn settings(self, cx: &mut Context<'_>, section: settings::Section) -> Result<()> {
         cx.set(self.menu, None)?;
+        cx.set(self.settings_section, section)?;
+        if matches!(self.pages.current(cx)?, Page::Settings) {
+            return Ok(());
+        }
         cx.update_in_place(self.state, |studio| {
             studio.cancel_gesture();
             studio.playback.clear();
         })?;
-        cx.set(self.settings_section, settings::Section::General)?;
         self.pages.push(Page::Settings, cx)
     }
 
@@ -1036,6 +1064,7 @@ impl Documents {
                     return Ok(());
                 }
                 if let Err(error) = self.save(cx, SaveScope::Quit).await {
+                    self.window.desktop.quitting.set(false);
                     cx.update_in_place(self.state, |studio| studio.quitting = false)?;
                     return Err(error);
                 }
@@ -1088,6 +1117,8 @@ fn workspace(
             warning,
         } = startup;
         let window = frame.window.clone();
+        #[cfg(any(target_os = "linux", target_os = "macos"))]
+        let native_menu = ui::NativeMenu::new(cx, &window);
         #[cfg(target_os = "linux")]
         {
             // An occluded Wayland surface can block the entire event loop in
@@ -1370,6 +1401,9 @@ fn workspace(
                     };
                 #[cfg(not(target_family = "wasm"))]
                 let view = document_view();
+                #[cfg(any(target_os = "linux", target_os = "macos"))]
+                let view =
+                    native_menu.bind(app, cx, &frame.window, view, matches!(page, Page::Settings));
                 #[cfg(any(unix, windows))]
                 let view = view.child(updates.dialog(app));
                 let config = &cx.read(state).expect("workspace").library.config.borrow();
@@ -1405,6 +1439,54 @@ fn workspace_page(app: App, frame: chrome::Frame) -> impl Render {
     component(move |cx| shell(app, cx, &frame))
 }
 
+/// Commands that remain available when a popup owns keyboard focus.
+pub(crate) enum WorkspaceShortcut {
+    New,
+    CycleTab { reverse: bool },
+    Open,
+    Save,
+    Export,
+    Settings,
+    Close { window: bool },
+}
+
+impl WorkspaceShortcut {
+    pub fn from_key(event: &KeyEvent) -> Option<Self> {
+        if !event.modifiers.secondary() {
+            return None;
+        }
+        let shift = event.modifiers.shift;
+        Some(match *Shortcut::from(event.key.clone()).key() {
+            Key::N | Key::T => Self::New,
+            Key::Tab => Self::CycleTab { reverse: shift },
+            Key::O => Self::Open,
+            Key::S => Self::Save,
+            Key::E if shift => Self::Export,
+            Key::Comma => Self::Settings,
+            Key::W => Self::Close {
+                window: shift && cfg!(any(target_os = "linux", target_os = "macos")),
+            },
+            _ => return None,
+        })
+    }
+
+    fn run(self, app: App, cx: &mut Context<'_>) -> Result<()> {
+        match self {
+            Self::New => app.new_tab(cx),
+            Self::CycleTab { reverse } => {
+                cx.set(app.menu, None)?;
+                cx.focus(app.focus)?;
+                cx.update_in_place(app.state, |s| s.cycle_tab(reverse))
+            }
+            Self::Open => app.choose_file(cx),
+            Self::Save => app.save(cx),
+            Self::Export => app.export(cx),
+            Self::Settings => app.settings(cx, settings::Section::General),
+            Self::Close { window } => app.close_current(cx, window),
+        }
+    }
+}
+
 fn shell(app: App, cx: &mut Context<'_>, frame: &chrome::Frame) -> solor::Div {
     #[derive(Clone, PartialEq)]
     enum View {
@@ -1427,8 +1509,6 @@ fn shell(app: App, cx: &mut Context<'_>, frame: &chrome::Frame) -> solor::Div {
     let motion = solor::SnapshotTransition::new(cx);
     let escape_motion = motion.clone();
     let root = div();
-    #[cfg(any(target_os = "macos", target_os = "linux"))]
-    let root = ui::native_menu(app, cx, &frame.window, root);
     #[cfg(target_os = "linux")]
     let root = root.on_hover(move |inside, cx| {
         if !inside {
@@ -1496,10 +1576,15 @@ fn shell(app: App, cx: &mut Context<'_>, frame: &chrome::Frame) -> solor::Div {
                 cx.prevent_default();
                 return Ok(());
             }
-            if event.key == Key::Escape && cx.read(app.menu)?.is_some() {
+            let menu_open = cx.read(app.menu)?.is_some();
+            if menu_open && event.key == Key::Escape {
                 app.paint.cancel(app, cx)?;
                 app.paint.dismiss(app, cx)?;
                 cx.prevent_default();
+                return Ok(());
+            }
+            let command = WorkspaceShortcut::from_key(event);
+            if menu_open && command.is_none() {
                 return Ok(());
             }
             if cx.read(state)?.gesture.crop.is_some() {
@@ -1512,32 +1597,18 @@ fn shell(app: App, cx: &mut Context<'_>, frame: &chrome::Frame) -> solor::Div {
                 return Ok(());
             }
             canvas::modifiers(app, event, cx)?;
-            let modifiers = event.modifiers;
-            if modifiers.secondary() {
-                match *Shortcut::from(event.key.clone()).key() {
-                    Key::N | Key::T => app.new_tab(cx)?,
-                    Key::Tab => {
-                        cx.set(app.menu, None)?;
-                        cx.focus(app.focus)?;
-                        cx.update_in_place(state, |s| s.cycle_tab(modifiers.shift))?;
-                    }
-                    Key::O => app.choose_file(cx)?,
-                    Key::S => app.save(cx)?,
-                    Key::E if modifiers.shift => app.export(cx)?,
-                    Key::Comma => app.settings(cx)?,
-                    Key::W => app.close_current(
-                        cx,
-                        modifiers.shift && cfg!(any(target_os = "linux", target_os = "macos")),
-                    )?,
-                    Key::Z if !*cx.read(app.typing)? => app.history(cx, modifiers.shift)?,
-                    Key::Y if !*cx.read(app.typing)? => app.history(cx, true)?,
-                    _ if cx.read(state)?.tab().is_some_and(|t| t.deleted) => {
-                        return comparison::review_key(app, event, cx);
-                    }
-                    _ => return canvas::key(app, event, cx),
-                }
+            if let Some(command) = command {
+                command.run(app, cx)?;
                 cx.prevent_default();
                 return Ok(());
+            }
+            if event.modifiers.secondary() && !*cx.read(app.typing)? {
+                let key = Shortcut::from(event.key.clone());
+                if matches!(*key.key(), Key::Z | Key::Y) {
+                    app.history(cx, event.modifiers.shift || *key.key() == Key::Y)?;
+                    cx.prevent_default();
+                    return Ok(());
+                }
             }
             if cx.read(state)?.tab().is_some_and(|t| t.deleted) {
                 return comparison::review_key(app, event, cx);

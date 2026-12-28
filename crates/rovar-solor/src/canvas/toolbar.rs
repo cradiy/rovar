@@ -135,32 +135,31 @@ impl ToolGroup {
         let selected = self.selection(app, cx);
         let width = if self == Self::Shapes { 304. } else { 216. };
         let mut popup = popup.w(px(width)).bg(c.input).text_size(px(13.));
+        let mut choices = ui::Choices::new(app, cx, 36., None);
         for &tool in self.items() {
             let item = info(tool);
             let check = icon("check", 15.)
                 .opacity(selected.map(move |value| if *value == tool { 1. } else { 0. }));
-            let hover = cx.signal(false);
             popup = popup.child(
-                row()
-                    .h(px(36.))
-                    .flex_shrink(0.)
-                    .px(px(8.))
-                    .gap(px(10.))
-                    .rounded(px(6.))
-                    .cursor_pointer()
-                    .bg(hover.map(move |over| if *over { c.hover } else { rgba(0) }))
-                    .on_hover(move |over, cx| cx.set(hover, over))
-                    .child(center().w(px(16.)).flex_shrink(0.).child(check))
-                    .child(icon(item.icon, 19.))
-                    .child(text(item.title()).flex_1().min_w(px(0.)).truncate())
-                    .children(
-                        item.shortcut
-                            .map(|keys| text(shortcut_label(keys)).text_color(c.muted)),
-                    )
-                    .on_click(move |cx| choose(app, cx, tool)),
+                choices.item(
+                    row()
+                        .px(px(8.))
+                        .gap(px(10.))
+                        .rounded(px(6.))
+                        .cursor_pointer()
+                        .child(center().w(px(16.)).flex_shrink(0.).child(check))
+                        .child(icon(item.icon, 19.))
+                        .child(text(item.title()).flex_1().min_w(px(0.)).truncate())
+                        .children(
+                            item.shortcut
+                                .map(|keys| text(shortcut_label(keys)).text_color(c.muted)),
+                        ),
+                    false,
+                    move |cx| choose(app, cx, tool),
+                ),
             );
         }
-        popup
+        choices.bind(popup, 6.)
     }
 }
 

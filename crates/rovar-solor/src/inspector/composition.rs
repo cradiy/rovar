@@ -82,47 +82,32 @@ pub fn boolean_button(app: App, cx: &mut Context<'_>, toolbar: bool) -> Div {
 
 pub fn boolean_menu(app: App, cx: &mut Context<'_>, popup: Div) -> Div {
     let c = app.colors;
-    let mut popup = popup.w(px(210.)).p(px(5.)).rounded(px(10.)).bg(c.input);
+    let mut popup = popup.w(px(210.)).px(px(5.)).rounded(px(10.)).bg(c.input);
+    let mut choices = crate::ui::Choices::new(app, cx, 28., None);
     for op in Operation::ALL {
-        let hover = cx.signal(false);
         let selected = app
             .composition
             .derived(cx, move |s| s.operation == Some(op))
             .expect("selected operation");
-        let background = cx
-            .derived(move |r| {
-                Ok(if *r.read(hover)? {
-                    c.hover
-                } else if *r.read(selected)? {
-                    c.selected
-                } else {
-                    rgba(0)
-                })
-            })
-            .expect("operation background");
         popup = popup.child(
-            row()
-                .h(px(28.))
-                .flex_shrink(0.)
-                .px(px(8.))
-                .gap(px(8.))
-                .rounded(px(5.))
-                .cursor_pointer()
-                .bg(background)
-                .text_color(selected.map(move |&on| if on { c.accent } else { c.text }))
-                .on_hover(move |over, cx| cx.set(hover, over))
-                .child(center().w(px(14.)).child(
-                    icon("check", 13.).opacity(selected.map(|&on| if on { 1. } else { 0. })),
-                ))
-                .child(text(t(op.key())))
-                .on_click(move |cx| {
-                    cx.set(app.menu, None)?;
-                    cx.focus(app.focus)?;
-                    Edit::Boolean(op).run(app, cx)
-                }),
+            choices.item(
+                row()
+                    .px(px(8.))
+                    .gap(px(8.))
+                    .rounded(px(5.))
+                    .cursor_pointer()
+                    .bg(selected.map(move |&on| if on { c.selected } else { rgba(0) }))
+                    .text_color(selected.map(move |&on| if on { c.accent } else { c.text }))
+                    .child(center().w(px(14.)).child(
+                        icon("check", 13.).opacity(selected.map(|&on| if on { 1. } else { 0. })),
+                    ))
+                    .child(text(t(op.key()))),
+                false,
+                move |cx| Edit::Boolean(op).run(app, cx),
+            ),
         );
     }
-    popup
+    choices.bind(popup, 5.)
 }
 
 pub(super) fn controls(app: App, cx: &mut Context<'_>) -> Div {

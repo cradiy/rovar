@@ -6781,6 +6781,8 @@ dependencies = [
  "kurbo",
  "libc",
  "log",
+ "objc2 0.6.5",
+ "objc2-app-kit 0.3.2",
  "oo7",
  "pollster 0.4.0",
  "resvg 0.48.1",
@@ -7625,7 +7627,7 @@ dependencies = [
 [[package]]
 name = "solor"
 version = "0.1.0"
-source = "git+https://github.com/cradiy/solor.git?rev=095e2012e2409235952268ebafabaf5ec7085f2c#095e2012e2409235952268ebafabaf5ec7085f2c"
+source = "git+https://github.com/cradiy/solor.git?rev=ba6e7433e0484b43b0d48d55f3e9ba54adb0eb84#ba6e7433e0484b43b0d48d55f3e9ba54adb0eb84"
 dependencies = [
  "anyhow",
  "async-channel",
@@ -7671,7 +7673,7 @@ dependencies = [
 [[package]]
 name = "solor-android"
 version = "0.1.0"
-source = "git+https://github.com/cradiy/solor.git?rev=095e2012e2409235952268ebafabaf5ec7085f2c#095e2012e2409235952268ebafabaf5ec7085f2c"
+source = "git+https://github.com/cradiy/solor.git?rev=ba6e7433e0484b43b0d48d55f3e9ba54adb0eb84#ba6e7433e0484b43b0d48d55f3e9ba54adb0eb84"
 dependencies = [
  "android_logger",
  "anyhow",
@@ -7691,7 +7693,7 @@ dependencies = [
 [[package]]
 name = "solor-base"
 version = "0.1.0"
-source = "git+https://github.com/cradiy/solor.git?rev=095e2012e2409235952268ebafabaf5ec7085f2c#095e2012e2409235952268ebafabaf5ec7085f2c"
+source = "git+https://github.com/cradiy/solor.git?rev=ba6e7433e0484b43b0d48d55f3e9ba54adb0eb84#ba6e7433e0484b43b0d48d55f3e9ba54adb0eb84"
 dependencies = [
  "web-time",
 ]
@@ -7699,7 +7701,7 @@ dependencies = [
 [[package]]
 name = "solor-effects"
 version = "0.1.0"
-source = "git+https://github.com/cradiy/solor.git?rev=095e2012e2409235952268ebafabaf5ec7085f2c#095e2012e2409235952268ebafabaf5ec7085f2c"
+source = "git+https://github.com/cradiy/solor.git?rev=ba6e7433e0484b43b0d48d55f3e9ba54adb0eb84#ba6e7433e0484b43b0d48d55f3e9ba54adb0eb84"
 dependencies = [
  "anyhow",
  "kurbo",
@@ -7709,7 +7711,7 @@ dependencies = [
 [[package]]
 name = "solor-io"
 version = "0.1.0"
-source = "git+https://github.com/cradiy/solor.git?rev=095e2012e2409235952268ebafabaf5ec7085f2c#095e2012e2409235952268ebafabaf5ec7085f2c"
+source = "git+https://github.com/cradiy/solor.git?rev=ba6e7433e0484b43b0d48d55f3e9ba54adb0eb84#ba6e7433e0484b43b0d48d55f3e9ba54adb0eb84"
 dependencies = [
  "anyhow",
  "async-channel",
@@ -7735,7 +7737,7 @@ dependencies = [
 [[package]]
 name = "solor-linux"
 version = "0.1.0"
-source = "git+https://github.com/cradiy/solor.git?rev=095e2012e2409235952268ebafabaf5ec7085f2c#095e2012e2409235952268ebafabaf5ec7085f2c"
+source = "git+https://github.com/cradiy/solor.git?rev=ba6e7433e0484b43b0d48d55f3e9ba54adb0eb84#ba6e7433e0484b43b0d48d55f3e9ba54adb0eb84"
 dependencies = [
  "accesskit 0.25.2",
  "accesskit_unix 0.24.2",
@@ -7766,7 +7768,7 @@ dependencies = [
 [[package]]
 name = "solor-macos"
 version = "0.1.0"
-source = "git+https://github.com/cradiy/solor.git?rev=095e2012e2409235952268ebafabaf5ec7085f2c#095e2012e2409235952268ebafabaf5ec7085f2c"
+source = "git+https://github.com/cradiy/solor.git?rev=ba6e7433e0484b43b0d48d55f3e9ba54adb0eb84#ba6e7433e0484b43b0d48d55f3e9ba54adb0eb84"
 dependencies = [
  "anyhow",
  "block2 0.6.2",
@@ -7793,7 +7795,7 @@ dependencies = [
 [[package]]
 name = "solor-macros"
 version = "0.1.0"
-source = "git+https://github.com/cradiy/solor.git?rev=095e2012e2409235952268ebafabaf5ec7085f2c#095e2012e2409235952268ebafabaf5ec7085f2c"
+source = "git+https://github.com/cradiy/solor.git?rev=ba6e7433e0484b43b0d48d55f3e9ba54adb0eb84#ba6e7433e0484b43b0d48d55f3e9ba54adb0eb84"
 dependencies = [
  "proc-macro-crate",
  "proc-macro2",
@@ -7804,7 +7806,7 @@ dependencies = [
 [[package]]
 name = "solor-media"
 version = "0.1.0"
-source = "git+https://github.com/cradiy/solor.git?rev=095e2012e2409235952268ebafabaf5ec7085f2c#095e2012e2409235952268ebafabaf5ec7085f2c"
+source = "git+https://github.com/cradiy/solor.git?rev=ba6e7433e0484b43b0d48d55f3e9ba54adb0eb84#ba6e7433e0484b43b0d48d55f3e9ba54adb0eb84"
 dependencies = [
  "anyhow",
  "event-listener",
@@ -7821,7 +7823,7 @@ dependencies = [
 [[package]]
 name = "solor-media-backend"
 version = "0.1.0"
-source = "git+https://github.com/cradiy/solor.git?rev=095e2012e2409235952268ebafabaf5ec7085f2c#095e2012e2409235952268ebafabaf5ec7085f2c"
+source = "git+https://github.com/cradiy/solor.git?rev=ba6e7433e0484b43b0d48d55f3e9ba54adb0eb84#ba6e7433e0484b43b0d48d55f3e9ba54adb0eb84"
 dependencies = [
  "anyhow",
  "block2 0.6.2",
@@ -7855,7 +7857,7 @@ dependencies = [
 [[package]]
 name = "solor-media-core"
 version = "0.1.0"
-source = "git+https://github.com/cradiy/solor.git?rev=095e2012e2409235952268ebafabaf5ec7085f2c#095e2012e2409235952268ebafabaf5ec7085f2c"
+source = "git+https://github.com/cradiy/solor.git?rev=ba6e7433e0484b43b0d48d55f3e9ba54adb0eb84#ba6e7433e0484b43b0d48d55f3e9ba54adb0eb84"
 dependencies = [
  "anyhow",
  "bytes",
@@ -7869,7 +7871,7 @@ dependencies = [
 [[package]]
 name = "solor-platform"
 version = "0.1.0"
-source = "git+https://github.com/cradiy/solor.git?rev=095e2012e2409235952268ebafabaf5ec7085f2c#095e2012e2409235952268ebafabaf5ec7085f2c"
+source = "git+https://github.com/cradiy/solor.git?rev=ba6e7433e0484b43b0d48d55f3e9ba54adb0eb84#ba6e7433e0484b43b0d48d55f3e9ba54adb0eb84"
 dependencies = [
  "anyhow",
  "log",
@@ -7888,7 +7890,7 @@ dependencies = [
 [[package]]
 name = "solor-render-cpu"
 version = "0.1.0"
-source = "git+https://github.com/cradiy/solor.git?rev=095e2012e2409235952268ebafabaf5ec7085f2c#095e2012e2409235952268ebafabaf5ec7085f2c"
+source = "git+https://github.com/cradiy/solor.git?rev=ba6e7433e0484b43b0d48d55f3e9ba54adb0eb84#ba6e7433e0484b43b0d48d55f3e9ba54adb0eb84"
 dependencies = [
  "anyhow",
  "log",
@@ -7900,7 +7902,7 @@ dependencies = [
 [[package]]
 name = "solor-render-gpu"
 version = "0.1.0"
-source = "git+https://github.com/cradiy/solor.git?rev=095e2012e2409235952268ebafabaf5ec7085f2c#095e2012e2409235952268ebafabaf5ec7085f2c"
+source = "git+https://github.com/cradiy/solor.git?rev=ba6e7433e0484b43b0d48d55f3e9ba54adb0eb84#ba6e7433e0484b43b0d48d55f3e9ba54adb0eb84"
 dependencies = [
  "anyhow",
  "ash",
@@ -7926,7 +7928,7 @@ dependencies = [
 [[package]]
 name = "solor-shader"
 version = "0.1.0"
-source = "git+https://github.com/cradiy/solor.git?rev=095e2012e2409235952268ebafabaf5ec7085f2c#095e2012e2409235952268ebafabaf5ec7085f2c"
+source = "git+https://github.com/cradiy/solor.git?rev=ba6e7433e0484b43b0d48d55f3e9ba54adb0eb84#ba6e7433e0484b43b0d48d55f3e9ba54adb0eb84"
 dependencies = [
  "anyhow",
  "naga",
@@ -7935,7 +7937,7 @@ dependencies = [
 [[package]]
 name = "solor-web"
 version = "0.1.0"
-source = "git+https://github.com/cradiy/solor.git?rev=095e2012e2409235952268ebafabaf5ec7085f2c#095e2012e2409235952268ebafabaf5ec7085f2c"
+source = "git+https://github.com/cradiy/solor.git?rev=ba6e7433e0484b43b0d48d55f3e9ba54adb0eb84#ba6e7433e0484b43b0d48d55f3e9ba54adb0eb84"
 dependencies = [
  "anyhow",
  "async-channel",
@@ -7958,7 +7960,7 @@ dependencies = [
 [[package]]
 name = "solor-widgets"
 version = "0.1.0"
-source = "git+https://github.com/cradiy/solor.git?rev=095e2012e2409235952268ebafabaf5ec7085f2c#095e2012e2409235952268ebafabaf5ec7085f2c"
+source = "git+https://github.com/cradiy/solor.git?rev=ba6e7433e0484b43b0d48d55f3e9ba54adb0eb84#ba6e7433e0484b43b0d48d55f3e9ba54adb0eb84"
 dependencies = [
  "anyhow",
  "jiff 0.2.46",

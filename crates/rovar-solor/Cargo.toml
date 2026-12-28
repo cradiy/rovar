@@ -60,6 +60,8 @@ windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_Securit
 
 [target.'cfg(target_os = "macos")'.dependencies]
 core-foundation = "0.10"
+objc2 = "0.6.5"
+objc2-app-kit = { version = "0.3.2", default-features = false, features = ["NSApplication"] }
 security-framework-sys = "2"
 
 [target.'cfg(not(target_family = "wasm"))'.dependencies]

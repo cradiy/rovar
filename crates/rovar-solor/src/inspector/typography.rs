@@ -9,7 +9,7 @@ use rovar_core::{
     text::{StyleChange, TextAlign, TextBuffer, TextFormat, VerticalAlign},
 };
 use rovar_i18n::t;
-use solor::{Context, Div, SharedString, Styled, px, text};
+use solor::{Context, Div, SharedString, Styled, div, px, text};
 
 fn style_options<T: Copy + 'static>(
     app: App,
@@ -18,7 +18,7 @@ fn style_options<T: Copy + 'static>(
     selected: fn(&TextBuffer, T) -> bool,
     change: fn(T, bool) -> StyleChange,
 ) -> Div {
-    let mut buttons = row().gap(px(6.));
+    let mut buttons = row().gap(px(4.));
     for (name, label, item) in items {
         let active = app
             .state
@@ -112,22 +112,36 @@ pub(super) fn view(app: App, cx: &mut Context<'_>) -> Div {
     section(app)
         .gap(px(10.))
         .child(heading("typography"))
-        .child(text(hint).text_color(c.muted))
-        .child(text(t("font")).text_color(c.muted))
-        .child(ui::hint(t("font-choose"), family::font(app, cx).w_full()))
+        .child(text(hint).text_size(px(11.)).text_color(c.muted))
+        .child(
+            div()
+                .items_stretch()
+                .gap(px(7.))
+                .child(text(t("font")).text_size(px(11.)).text_color(c.muted))
+                .child(
+                    ui::hint(t("font-choose"), family::font(app, cx).w_full())
+                        .disabled(app.menu.map(Option::is_some)),
+                ),
+        )
         .child(formats)
-        .child(field::pair(
-            app,
-            FontSize,
-            FontWeight,
-            [t("font-size"), t("font-weight")],
-        ))
-        .child(field::pair(
-            app,
-            LineHeight,
-            LetterSpacing,
-            [t("line-height-short"), t("letter-spacing-short")],
-        ))
+        .child(
+            field::pair(
+                app,
+                FontSize,
+                FontWeight,
+                [t("font-size"), t("font-weight")],
+            )
+            .gap(px(10.)),
+        )
+        .child(
+            field::pair(
+                app,
+                LineHeight,
+                LetterSpacing,
+                [t("line-height-short"), t("letter-spacing-short")],
+            )
+            .gap(px(10.)),
+        )
         .child(align)
         .child(
             text(app.state.map(|s| {
@@ -141,6 +155,7 @@ pub(super) fn view(app: App, cx: &mut Context<'_>) -> Div {
                     "inline-alignment"
                 }))
             }))
+            .text_size(px(11.))
             .text_color(c.muted),
         )
         .child(inline)

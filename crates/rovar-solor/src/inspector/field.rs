@@ -1,7 +1,7 @@
 mod mixed;
 use super::properties::{self, Field, selected};
 use crate::{
-    app::{App, Studio},
+    app::{App, Studio, WorkspaceShortcut},
     document::Canvas,
     ui::{self, row},
 };
@@ -12,6 +12,7 @@ use solor::{
     text::TextInputState,
 };
 use solor_widgets::{IntoSelectionValue, NumberInput, Select, SelectOption, Switch};
+use std::{cell::Cell, rc::Rc};
 
 pub use crate::ui::input_frame as frame;
 
@@ -110,7 +111,26 @@ fn styled_select(
     plain: bool,
 ) -> Select {
     let c = app.colors;
+    let open = Rc::new(Cell::new(false));
     Select::new(value, options)
+        .on_open_change({
+            let open = open.clone();
+            move |visible, _| {
+                open.set(visible);
+                Ok(())
+            }
+        })
+        .decorate(move |trigger, _| {
+            trigger.on_key_down({
+                let open = open.clone();
+                move |event, cx| {
+                    if open.get() && WorkspaceShortcut::from_key(event).is_none() {
+                        cx.prevent_default();
+                    }
+                    Ok(())
+                }
+            })
+        })
         .full_width()
         .popup_style_with(move |s| {
             s.padding = solor::Edges::all(px(5.));

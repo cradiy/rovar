@@ -44,14 +44,14 @@ fn section(app: App) -> Div {
         .gap(px(8.))
         .p(px(12.))
         .flex_shrink(0.)
-        .rounded(px(12.))
+        .rounded(px(13.))
         .bg(alpha(c.text, 6))
         .border(px(1.))
-        .border_color(alpha(c.text, 15))
+        .border_color(alpha(c.text, 12))
 }
 fn heading(label: &'static str) -> Div {
     row()
-        .h(px(20.))
+        .h(px(16.))
         .gap(px(8.))
         .font_weight(600)
         .child(text(t(label)))
@@ -112,21 +112,24 @@ fn title(app: App, cx: &mut Context<'_>, count: solor::Signal<usize>) -> Div {
                 .flex_1()
                 .truncate(),
         )
-        .child(menu_button(
-            app,
-            Menu::FramePresets,
+        .child(
             row()
                 .flex_1()
-                .h(px(30.))
-                .rounded(px(6.))
-                .px(px(6.))
-                .gap(px(8.))
                 .display(selection.map(|s| show(s.2)))
-                .on_hover(move |v, cx| cx.set(hover, v))
-                .bg(hover.map(move |&over| if over { c.hover } else { solor::rgba(0) }))
-                .child(text(t("artboard")).text_size(px(13.)).font_weight(600))
-                .child(icon("chevron-down", 12.).text_color(c.muted)),
-        ))
+                .child(menu_button(
+                    app,
+                    Menu::FramePresets,
+                    row()
+                        .h(px(30.))
+                        .rounded(px(6.))
+                        .px(px(6.))
+                        .gap(px(8.))
+                        .on_hover(move |v, cx| cx.set(hover, v))
+                        .bg(hover.map(move |&over| if over { c.border } else { solor::rgba(0) }))
+                        .child(text(t("artboard")).text_size(px(13.)).font_weight(600))
+                        .child(icon("chevron-down", 12.).text_color(c.muted)),
+                )),
+        )
         .child(
             text(count.map(|n| SharedString::from(n.to_string())))
                 .display(count.map(|&n| show(n > 1)))
@@ -186,35 +189,42 @@ fn alignments(app: App, cx: &mut Context<'_>) -> Div {
 }
 
 fn size_fields(app: App, cx: &mut Context<'_>) -> Div {
-    let link = app
+    let c = app.colors;
+    let locked = app
         .state
         .derived(cx, |s| {
-            if s.editor()
+            s.editor()
                 .and_then(|e| e.layer_info(selected(e)?))
                 .is_some_and(|(l, _)| l.aspect_locked)
-            {
-                "link"
-            } else {
-                "unlink"
-            }
         })
         .expect("aspect lock");
+    let hover = cx.signal(false);
     row()
         .gap(px(8.))
         .child(layout::dimension(app, cx, 0))
         .child(layout::dimension(app, cx, 1))
         .child(ui::hint(
-            link.map(|icon| {
-                SharedString::from(t(if *icon == "link" {
+            locked.map(|&locked| {
+                SharedString::from(t(if locked {
                     "unlock-aspect"
                 } else {
                     "lock-aspect"
                 }))
             }),
             center()
-                .size(px(24.))
+                .w(px(26.))
+                .h(px(30.))
+                .rounded(px(5.))
                 .cursor_pointer()
-                .child(icon(link, 14.))
+                .on_hover(move |over, cx| cx.set(hover, over))
+                .bg(locked.map(move |&on| alpha(c.accent, if on { 40 } else { 0 })))
+                .bind_style(hover, false, move |&over, style| {
+                    style.when(over, |s| s.bg(alpha(c.accent, 51)))
+                })
+                .child(icon(
+                    locked.map(|&on| if on { "link" } else { "unlink" }),
+                    14.,
+                ))
                 .on_click(move |cx| {
                     app.edit(cx, |e| {
                         if let Some(id) = selected(e) {
@@ -255,10 +265,9 @@ fn layout(app: App, cx: &mut Context<'_>) -> Div {
             })
         })
         .child(size_fields(app, cx).display(line.map(|&line| show(!line))))
-        .child(layout::position(app, cx))
         .child(
             row()
-                .w(px(123.))
+                .w(solor::percent(50.))
                 .display(app.state.map(|s| {
                     show(
                         s.editor().is_some_and(|e| {
@@ -268,6 +277,7 @@ fn layout(app: App, cx: &mut Context<'_>) -> Div {
                 }))
                 .child(number(app, Rotation, t("rotation"))),
         )
+        .child(layout::position(app, cx))
 }
 fn corners(app: App, cx: &mut Context<'_>) -> Div {
     use rovar_core::property::Corner::*;
@@ -414,6 +424,7 @@ fn appearance(app: App, cx: &mut Context<'_>) -> Div {
         .derived(cx, Option::is_some)
         .expect("selection opacity");
     section(app)
+        .gap(px(10.))
         .child(heading("appearance"))
         .child(
             row()
@@ -534,6 +545,12 @@ fn design(app: App, cx: &mut Context<'_>) -> Div {
 fn properties(app: App, cx: &mut Context<'_>, grouped: bool) -> Div {
     let c = app.colors;
     let scroll = solor::ScrollHandle::new();
+    let text_layer = app
+        .state
+        .derived(cx, |s| {
+            s.editor().is_some_and(|e| e.selected_text.is_some())
+        })
+        .expect("text selection");
     let count = app
         .state
         .derived(cx, |s| s.editor().map_or(0, |e| e.multi_selection.len()))
@@ -562,8 +579,10 @@ fn properties(app: App, cx: &mut Context<'_>, grouped: bool) -> Div {
             })
     } else {
         properties
+            .pt(text_layer.map(|&is_text| px(if is_text { 4. } else { 0. })))
             .child(
                 field::frame(app, cx)
+                    .display(text_layer.map(|&is_text| show(!is_text)))
                     .flex_shrink(0.)
                     .mx(px(12.))
                     .mt(px(2.))
@@ -585,12 +604,7 @@ fn properties(app: App, cx: &mut Context<'_>, grouped: bool) -> Div {
                     let (id, file) = (*id, file.clone());
                     component(move |cx| media::source(app, cx, id, &file))
                 })
-                .child(
-                    typography::view(app, cx).display(
-                        app.state
-                            .map(|s| show(s.editor().is_some_and(|e| e.selected_text.is_some()))),
-                    ),
-                )
+                .child(typography::view(app, cx).display(text_layer.map(|&is_text| show(is_text))))
         })
         .child(paints::section(app, cx, false))
         .child_match(batch, move |&enabled| enabled.then(|| batch::color(app)))
@@ -612,38 +626,27 @@ pub fn sidebar(app: App, cx: &mut Context<'_>) -> Div {
     let open = app.assets.inspector;
     let proto = app.prototype.enabled;
     let designing = proto.derived(cx, |v| !*v).expect("design");
+    let presentable = app
+        .state
+        .derived(cx, |s| {
+            s.editor()
+                .is_some_and(|e| e.boards.iter().any(|b| !b.layer.hidden))
+        })
+        .expect("visible frame");
+    let present_hover = cx.signal(false);
     let mode_tab = |cx: &mut Context<'_>, is_proto| {
         let active = if is_proto { proto } else { designing };
-        let hover = cx.signal(false);
-        let background = cx
-            .derived(move |r| {
-                Ok(if *r.read(hover)? {
-                    c.hover
-                } else if !*r.read(proto)? && !is_proto {
-                    c.surface
-                } else {
-                    solor::rgba(0)
+        let label = t(if is_proto { "prototype" } else { "design" });
+        ui::segment(cx, c, active, "", label)
+            .bind_style(proto, true, move |&on, style| {
+                style.when(on, |s| {
+                    s.h(px(38.))
+                        .rounded(px(0.))
+                        .bg(solor::rgba(0))
+                        .border(px(0.))
+                        .when(is_proto, |s| s.border_b(px(2.)).border_color(c.accent))
                 })
             })
-            .expect("inspector tab");
-        let edge = proto.map(move |on| if *on { px(0.) } else { px(1.) });
-        center()
-            .flex_1()
-            .h(px(32.))
-            .cursor_pointer()
-            .rounded(proto.map(|on| if *on { px(0.) } else { px(9.) }))
-            .border(edge)
-            .border_b(proto.map(move |on| if *on { px(2.) } else { px(1.) }))
-            .border_color(active.map(move |selected| match (*selected, is_proto) {
-                (true, true) => c.accent,
-                (true, false) => alpha(c.accent, 54),
-                _ => solor::rgba(0),
-            }))
-            .text_color(active.map(move |on| if *on { c.accent } else { c.muted }))
-            .font_weight(500)
-            .bg(background)
-            .child(text(t(if is_proto { "prototype" } else { "design" })))
-            .on_hover(move |v, cx| cx.set(hover, v))
             .on_click(move |cx| cx.set(proto, is_proto))
     };
     ui::floating_layer()
@@ -654,8 +657,9 @@ pub fn sidebar(app: App, cx: &mut Context<'_>) -> Div {
                 .child(
                     row()
                         .gap(px(6.))
-                        .px(px(4.))
-                        .h(px(42.))
+                        .mx(proto.map(|&on| px(if on { 8. } else { 0. })))
+                        .px(proto.map(|&on| px(if on { 0. } else { 4. })))
+                        .h(px(44.))
                         .flex_shrink(0.)
                         .border_b(px(1.))
                         .border_color(
@@ -664,7 +668,7 @@ pub fn sidebar(app: App, cx: &mut Context<'_>) -> Div {
                         .child(
                             row()
                                 .flex_1()
-                                .p(px(3.))
+                                .p(proto.map(|&on| px(if on { 0. } else { 3. })))
                                 .gap(px(2.))
                                 .bg(proto.map(move |on| {
                                     if *on {
@@ -687,7 +691,7 @@ pub fn sidebar(app: App, cx: &mut Context<'_>) -> Div {
                 .child(
                     row()
                         .px(px(8.))
-                        .mt(px(10.))
+                        .mt(proto.map(|&on| px(if on { 12. } else { 8. })))
                         .mb(proto.map(|&on| px(if on { 10. } else { 4. })))
                         .h(px(30.))
                         .flex_shrink(0.)
@@ -697,19 +701,16 @@ pub fn sidebar(app: App, cx: &mut Context<'_>) -> Div {
                             row()
                                 .gap(px(6.))
                                 .cursor_pointer()
+                                .disabled(presentable.map(|&ready| !ready))
                                 .h(px(28.))
                                 .px(px(8.))
                                 .rounded(px(8.))
-                                .bg(alpha(c.accent, 20))
+                                .on_hover(move |over, cx| cx.set(present_hover, over))
+                                .bg(present_hover
+                                    .map(move |&over| alpha(c.accent, if over { 38 } else { 20 })))
                                 .text_color(c.accent)
-                                .opacity(app.state.map(|s| {
-                                    if s.editor().is_some_and(|e| !e.boards.is_empty()) {
-                                        1.
-                                    } else {
-                                        0.4
-                                    }
-                                }))
-                                .child(icon("play", 14.))
+                                .opacity(presentable.map(|&ready| if ready { 1. } else { 0.4 }))
+                                .child(icon("play", 13.))
                                 .child(text(t("present")).text_size(px(11.)))
                                 .on_click(move |cx| crate::present::start(app, cx)),
                         ),

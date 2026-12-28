@@ -533,7 +533,8 @@ assets-load-failed = 加载失败
 assets-unreadable-component = 无法读取的组件
 assets-remove = 移出
 
-# macOS native menu bar
+# Native application menu
+menu-about = 关于 Rovar
 menu-file = 文件
 menu-edit = 编辑
 menu-window = 窗口

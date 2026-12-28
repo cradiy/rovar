@@ -2,8 +2,9 @@ mod icons;
 mod menu;
 use crate::app::App;
 pub use icons::Icons;
+pub(crate) use menu::Choices;
 #[cfg(any(target_os = "macos", target_os = "linux"))]
-pub use menu::native_menu;
+pub use menu::NativeMenu;
 pub use menu::{
     Menu, bind_menu, context_menu, context_panel, menu_button, shortcut_label, styled_menu,
 };

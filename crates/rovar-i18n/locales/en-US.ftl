@@ -548,7 +548,8 @@ assets-load-failed = Failed to load
 assets-unreadable-component = Unreadable component
 assets-remove = Remove
 
-# macOS native menu bar
+# Native application menu
+menu-about = About Rovar
 menu-file = File
 menu-edit = Edit
 menu-window = Window

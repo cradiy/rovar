@@ -1,10 +1,15 @@
+mod choices;
 #[cfg(any(target_os = "macos", target_os = "linux"))]
 mod native;
+pub(crate) use choices::Choices;
 #[cfg(any(target_os = "macos", target_os = "linux"))]
-pub use native::native_menu;
+pub use native::NativeMenu;
 
-use super::{alpha, center, icon, row};
-use crate::{app::App, canvas::ToolGroup};
+use super::{Palette, alpha, center, icon, row};
+use crate::{
+    app::{App, WorkspaceShortcut},
+    canvas::ToolGroup,
+};
 use rovar_i18n::{Language, t};
 use solor::{
     AnchorHandle, AnchorOptions, Context, Div, Edges, IntoElement, Overlay, OverlayAlignment,
@@ -30,12 +35,10 @@ pub fn context_panel(panel: Div, open: Signal<bool>) -> Div {
         .backdrop_blur(px(20.))
         .on_key_down(move |event, cx| {
             // Workspace shortcuts can switch documents without unmounting the trigger.
-            if !cx.is_default_prevented()
-                && (matches!(event.key, Key::F2 | Key::Delete | Key::Backspace)
-                    || event.modifiers.secondary()
-                        && matches!(event.key, Key::Character(_) | Key::Tab))
-            {
+            if WorkspaceShortcut::from_key(event).is_some() {
                 cx.set(open, false)?;
+            } else {
+                cx.prevent_default();
             }
             Ok(())
         })
@@ -156,71 +159,60 @@ pub fn menu_button(app: App, menu: Menu, button: Div) -> Div {
 fn popup(app: App, menu: Menu, cx: &mut Context<'_>) -> Div {
     let c = app.colors;
     let mut popup = super::popup(c).p(px(6.)).w(px(188.));
-    if menu == Menu::Application {
-        return application(app, cx, popup);
-    }
-    if menu == Menu::Source {
-        return popup.w(px(284.)).pt(px(0.)).child_match(
+    let item = |label: &str, selected: bool| {
+        row()
+            .rounded(px(5.))
+            .px(px(8.))
+            .gap(px(8.))
+            .cursor_pointer()
+            .child(center().w(px(16.)).when(selected, |d| {
+                d.child(icon("check", 14.).text_color(if menu == Menu::Sort {
+                    c.accent
+                } else {
+                    c.text
+                }))
+            }))
+            .child(text(label).flex_1().min_w(px(0.)).truncate())
+    };
+
+    match menu {
+        Menu::Application => application(app, cx, popup),
+        Menu::Source => popup.w(px(284.)).pt(px(0.)).child_match(
             app.state.map(|s| s.source.clone()),
             move |source| {
                 let selected = source.clone();
                 Some(component(move |cx| source_menu(app, cx, selected)))
             },
-        );
-    }
-    if menu == Menu::Sync {
-        return crate::servers::details(app, popup);
-    }
-    let item = |cx: &mut Context<'_>, label: String, selected: bool| {
-        let hover = cx.signal(false);
-        row()
-            .h(px(32.))
-            .rounded(px(6.))
-            .px(px(10.))
-            .justify_between()
-            .cursor_pointer()
-            .bg(hover.map(move |active| if *active { c.hover } else { rgba(0) }))
-            .on_hover(move |active, cx| cx.set(hover, active))
-            .text_color(if selected { c.accent } else { c.text })
-            .child(text(label))
-            .when(selected, |row| row.child(icon("check", 14.)))
-    };
-
-    match menu {
-        Menu::Export(i) => return crate::inspector::export::options(app, cx, i),
-        Menu::FramePresets => return frame_presets(app, cx, popup),
-        Menu::Application
-        | Menu::Source
-        | Menu::Sync
-        | Menu::Picker(_)
-        | Menu::Styles(_)
-        | Menu::Prototype(..) => unreachable!(),
-        Menu::Boolean | Menu::BooleanTool => {
-            return crate::inspector::boolean_menu(app, cx, popup);
-        }
-        Menu::Font => return crate::inspector::typography::font_menu(app, cx, popup),
-        Menu::InterfaceFont => {
-            return crate::inspector::typography::family_picker(
-                app,
-                cx,
-                popup,
-                |s, family| crate::settings::font(&s.library.config.borrow()) == family,
-                move |name, cx| app.preference(cx, "ui_font", name),
-            );
-        }
+        ),
+        Menu::Sync => crate::servers::details(app, popup),
+        Menu::Export(i) => crate::inspector::export::options(app, cx, i),
+        Menu::FramePresets => frame_presets(app, cx, popup),
+        Menu::Picker(_) | Menu::Styles(_) | Menu::Prototype(..) => unreachable!(),
+        Menu::Boolean | Menu::BooleanTool => crate::inspector::boolean_menu(app, cx, popup),
+        Menu::Font => crate::inspector::typography::font_menu(app, cx, popup),
+        Menu::InterfaceFont => crate::inspector::typography::family_picker(
+            app,
+            cx,
+            popup,
+            |s, family| crate::settings::font(&s.library.config.borrow()) == family,
+            move |name, cx| app.preference(cx, "ui_font", name),
+        ),
         Menu::Language => {
+            let mut choices = Choices::new(app, cx, 32., None).highlight(c.selected);
+            popup = popup.w(px(192.)).px(px(4.)).rounded(px(8.));
             for lang in Language::available() {
-                popup = popup.child(
-                    item(cx, lang.label().into(), lang == rovar_i18n::preference()).on_click(
-                        move |cx| {
-                            rovar_i18n::set_language(lang);
-                            app.preference(cx, "language", lang.id())
-                        },
-                    ),
-                );
+                popup = popup.child(choices.item(
+                    item(lang.label(), lang == rovar_i18n::preference()),
+                    false,
+                    move |cx| {
+                        rovar_i18n::set_language(lang);
+                        app.preference(cx, "language", lang.id())
+                    },
+                ));
             }
+            choices.bind(popup, 4.)
         }
-        Menu::Tools(group) => return group.menu(app, cx, popup),
+        Menu::Tools(group) => group.menu(app, cx, popup),
         Menu::Sizing(axis) => {
             use rovar_core::auto_layout::Mode;
             let Some(e) = cx.read(app.state).ok().and_then(|s| s.editor()) else {
@@ -230,53 +222,78 @@ fn popup(app: App, menu: Menu, cx: &mut Context<'_>) -> Div {
                 return popup;
             };
             let current = e.sizing(id).mode(axis);
-            let choices = [
+            let modes = [
                 (Mode::Fixed, "layout-fixed"),
                 (Mode::Hug, "layout-hug"),
                 (Mode::Fill, "layout-fill"),
             ]
             .map(|(mode, label)| (mode, label, e.sizing_enabled(id, axis, mode)));
-            for (mode, label, enabled) in choices {
+            let mut choices = Choices::new(app, cx, 28., None).highlight(alpha(c.accent, 40));
+            popup = inspector_menu(popup, c).w(px(170.));
+            for (mode, label, enabled) in modes {
                 popup = popup.child(
-                    item(cx, t(label).into(), current == mode)
-                        .disabled(!enabled)
-                        .opacity(if enabled { 1. } else { 0.4 })
-                        .on_click(move |cx| {
-                            cx.set(app.menu, None)?;
-                            cx.focus(app.focus)?;
+                    choices.item(
+                        row()
+                            .px(px(10.))
+                            .gap(px(8.))
+                            .rounded(px(6.))
+                            .cursor_pointer()
+                            .opacity(if enabled { 1. } else { 0.4 })
+                            .child(text(t(label)).flex_1().min_w(px(0.)).truncate())
+                            .when(current == mode, |row| row.child(icon("check", 13.))),
+                        !enabled,
+                        move |cx| {
                             app.edit(cx, |e| {
                                 if e.layout_target() == Some(id) {
                                     e.choose_sizing(id, axis, mode);
                                 }
                             })
-                        }),
+                        },
+                    ),
                 );
             }
+            choices.bind(popup, 5.)
         }
-        Menu::Zoom => return crate::inspector::zoom::menu(app, cx, popup),
+        Menu::Zoom => crate::inspector::zoom::menu(app, cx, popup),
         Menu::Sort => {
             use rovar_core::session::FileSort::*;
 
+            let current = *cx.read(app.home.sort).expect("file order");
+            let mut choices = Choices::new(app, cx, 32., None).highlight(alpha(c.accent, 40));
+            popup = popup
+                .w(px(232.))
+                .px(px(4.))
+                .rounded(px(9.))
+                .border_color(alpha(c.text, 22));
             for (sort, label) in [
                 (CreatedNewest, "sort-created-newest"),
                 (CreatedOldest, "sort-created-oldest"),
                 (ModifiedNewest, "sort-modified-newest"),
                 (ModifiedOldest, "sort-modified-oldest"),
             ] {
-                popup = popup.child(item(cx, t(label).into(), false).on_click(move |cx| {
-                    cx.set(app.menu, None)?;
-                    app.home.sort(app, cx, sort)
-                }));
+                popup = popup.child(choices.item(
+                    item(t(label), sort == current),
+                    false,
+                    move |cx| app.home.sort(app, cx, sort),
+                ));
             }
+            choices.bind(popup, 4.)
         }
     }
+}
+
+fn inspector_menu(popup: Div, c: Palette) -> Div {
     popup
+        .px(px(5.))
+        .bg(alpha(c.panel, 222))
+        .backdrop_blur(px(20.))
+        .border_color(alpha(c.accent, 69))
 }
 
 fn frame_presets(app: App, cx: &mut Context<'_>, popup: Div) -> Div {
     use rovar_core::frame_presets::{GROUPS, matching};
     let c = app.colors;
-    let mut list = popup.w(px(320.)).h(px(520.));
+    let mut list = inspector_menu(popup, c).w(px(320.)).h(px(520.));
     let studio = cx.read(app.state).expect("workspace");
     let Some(editor) = studio.editor() else {
         return list;
@@ -290,63 +307,62 @@ fn frame_presets(app: App, cx: &mut Context<'_>, popup: Div) -> Div {
     let uid = frame.uid;
     let enabled = editor.layer_editable(id);
     let selected = matching([frame.rect.width, frame.rect.height]);
+    let mut choices =
+        Choices::new(app, cx, 28., enabled.then_some(0)).highlight(alpha(c.accent, 40));
     for (index, group) in GROUPS.iter().enumerate() {
         if index > 0 {
-            list = list.child(div().h(px(1.)).flex_shrink(0.).my(px(5.)).bg(c.border));
+            list = list.child(choices.separator(div().bg(alpha(c.accent, 40))));
         }
         list = list.child(
-            row()
-                .px(px(10.))
-                .h(px(20.))
-                .flex_shrink(0.)
-                .child(text(t(&group.label)).text_color(c.muted)),
+            choices.header(
+                row()
+                    .px(px(10.))
+                    .child(text(t(&group.label)).text_color(c.muted)),
+            ),
         );
         for preset in &group.presets {
-            let hover = cx.signal(false);
             let [width, height] = preset.dimensions();
             let checked = selected.is_some_and(|current| current.name == preset.name);
             list = list.child(
-                row()
-                    .h(px(28.))
-                    .px(px(10.))
-                    .gap(px(8.))
-                    .flex_shrink(0.)
-                    .rounded(px(6.))
-                    .cursor_pointer()
-                    .disabled(!enabled)
-                    .on_hover(move |on, cx| cx.set(hover, on))
-                    .bg(hover.map(move |&over| if over { c.hover } else { rgba(0) }))
-                    .child(
-                        center()
-                            .w(px(14.))
-                            .when(checked, |d| d.child(icon("check", 13.))),
-                    )
-                    .child(text(preset.name.as_str()).min_w(px(0.)).flex_1().truncate())
-                    .child(text(format!("{width} × {height}")).text_color(c.muted))
-                    .on_click(move |cx| {
-                        cx.set(app.menu, None)?;
-                        cx.focus(app.focus)?;
+                choices.item(
+                    row()
+                        .px(px(10.))
+                        .gap(px(8.))
+                        .rounded(px(6.))
+                        .cursor_pointer()
+                        .child(
+                            center()
+                                .w(px(14.))
+                                .when(checked, |d| d.child(icon("check", 13.))),
+                        )
+                        .child(text(preset.name.as_str()).min_w(px(0.)).flex_1().truncate())
+                        .child(text(format!("{width} × {height}")).text_color(c.muted)),
+                    !enabled,
+                    move |cx| {
                         app.edit(cx, |e| {
                             if e.board_by_id(id).is_some_and(|b| b.uid == uid) {
                                 e.apply_frame_preset(id, [width, height], e.current_checkpoint());
                             }
                         })
-                    }),
+                    },
+                ),
             );
         }
     }
-    list
+    choices.bind(list, 5.)
 }
 
 pub fn shortcut_label(keys: solor::keyboard::Shortcut) -> String {
     keys.to_string().replace("Cmd+", "⌘+")
 }
 
-fn file_items() -> [(
+type MenuCommand = (
     &'static str,
     &'static str,
     Option<solor::keyboard::Shortcut>,
-); 6] {
+);
+
+fn file_items() -> [MenuCommand; 4] {
     use solor::keyboard::Modifier::{Secondary, Shift};
     [
         ("new-document", "file-plus", Some(Key::N.with(Secondary))),
@@ -357,6 +373,12 @@ fn file_items() -> [(
             "download",
             Some(Key::E.with(Secondary).with(Shift)),
         ),
+    ]
+}
+
+fn app_items() -> [MenuCommand; 2] {
+    use solor::keyboard::Modifier::Secondary;
+    [
         ("settings", "settings", Some(Key::Comma.with(Secondary))),
         (server_action(), "server", None),
     ]
@@ -369,7 +391,7 @@ fn file_action(app: App, id: &str, cx: &mut Context<'_>) -> anyhow::Result<()> {
         "open-document" => app.choose_file(cx),
         "save-document" => app.save(cx),
         "export-document" => app.export(cx),
-        "settings" => app.settings(cx),
+        "settings" => app.settings(cx, crate::settings::Section::General),
         "server-manage" | "server-sign-out" => app.servers(cx),
         _ => Ok(()),
     }
@@ -389,12 +411,9 @@ fn application(app: App, cx: &mut Context<'_>, popup: Div) -> Div {
                 .is_some_and(|tab| tab.editor().is_some() && !tab.exporting)
         })
         .expect("export available");
-    let mut popup = popup
-        .w(px(264.))
-        .px(px(5.))
-        .py(px(4.))
-        .border_color(alpha(c.text, 22));
-    for (id, glyph, shortcut) in file_items() {
+    let mut popup = popup.w(px(264.)).px(px(5.)).border_color(alpha(c.text, 22));
+    let mut choices = Choices::new(app, cx, 34., None);
+    for (id, glyph, shortcut) in file_items().into_iter().chain(app_items()) {
         if crate::LOCAL_WEB && id == "server-sign-out" {
             continue;
         }
@@ -404,15 +423,12 @@ fn application(app: App, cx: &mut Context<'_>, popup: Div) -> Div {
             _ => always,
         };
         if matches!(id, "save-document" | "settings") {
-            popup = popup.child(div().mx(px(8.)).my(px(5.)).h(px(1.)).bg(alpha(c.text, 18)));
+            popup = popup.child(choices.separator(div().mx(px(8.)).bg(alpha(c.text, 18))));
         }
-        let hover = cx.signal(false);
         let item = row()
-            .h(px(34.))
             .px(px(10.))
             .gap(px(10.))
             .rounded(px(7.))
-            .disabled(enabled.map(|enabled| !*enabled))
             .cursor(enabled.map(|enabled| {
                 if *enabled {
                     Cursor::Pointer
@@ -427,13 +443,14 @@ fn application(app: App, cx: &mut Context<'_>, popup: Div) -> Div {
                 text(shortcut_label(keys))
                     .text_size(px(10.))
                     .text_color(c.muted)
-            }))
-            .bg(hover.map(move |over| if *over { c.hover } else { rgba(0) }))
-            .on_hover(move |over, cx| cx.set(hover, over && *cx.read(enabled)?))
-            .on_click(move |cx| file_action(app, id, cx));
-        popup = popup.child(item);
+            }));
+        popup = popup.child(
+            choices.item(item, enabled.map(|enabled| !*enabled), move |cx| {
+                file_action(app, id, cx)
+            }),
+        );
     }
-    popup
+    choices.bind(popup, 4.)
 }
 
 fn server_action() -> &'static str {

@@ -412,7 +412,7 @@ pub struct Files {
     cards: SignalVec<Recent>,
     page: Signal<usize>,
     total: Signal<usize>,
-    sort: Signal<FileSort>,
+    pub(crate) sort: Signal<FileSort>,
     all: Signal<bool>,
     query: Signal<TextInputState>,
 }
