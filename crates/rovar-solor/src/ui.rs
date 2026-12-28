@@ -148,10 +148,15 @@ pub fn row() -> Div {
     div().flex_row().items_center()
 }
 
-pub fn floating_toolbar(c: Palette, radius: f32) -> Div {
-    use solor_effects::{GlassLight, LiquidGlass};
-
-    let glass = LiquidGlass::regular()
+pub fn floating_toolbar(c: Palette, radius: f32, tools: Div) -> Div {
+    // Paint the full surface, including the space around the buttons.
+    let tools = tools
+        .gap(px(6.))
+        .rounded(px(radius))
+        .border(px(1.))
+        .border_color(c.border)
+        .on_pointer_down(|_, _| Ok(()));
+    let glass = solor_effects::LiquidGlass::regular()
         .dark(c.dark)
         .tint(c.glass)
         .radius(px(radius))
@@ -159,18 +164,17 @@ pub fn floating_toolbar(c: Palette, radius: f32) -> Div {
         .frost(0.88)
         .refraction(px(3.))
         .dispersion(0.)
-        .rim_light(0.24);
-    row()
-        .gap(px(6.))
-        .rounded(px(radius))
-        .border(px(1.))
-        .border_color(c.border)
-        .shadow(LiquidGlass::elevation_shadows(c.dark))
-        .paint(move |cx| {
-            glass.paint(cx, GlassLight::studio());
-            Ok(())
-        })
-        .on_pointer_down(|_, _| Ok(()))
+        .rim_light(0.24)
+        .apply(tools)
+        .w_auto()
+        .h_auto();
+    div()
+        .absolute()
+        .inset_x(px(0.))
+        .flex_row()
+        .justify_center()
+        .pointer_events(solor::style::PointerEvents::None)
+        .child(glass)
 }
 
 pub fn center() -> Div {

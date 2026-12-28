@@ -287,7 +287,7 @@ pub(super) fn menu(app: App) -> MenuItem {
 
 pub fn toolbar(app: App, cx: &mut Context<'_>) -> Div {
     let c = app.colors;
-    let mut bar = ui::floating_toolbar(c, 12.).p(px(6.));
+    let mut bar = row().p(px(6.));
     for (mode, title, glyph, hint) in [
         (Some(false), "nodes", "mouse-pointer-2", "nodes-hint"),
         (Some(true), "bend", "spline", "bend-hint"),
@@ -337,12 +337,5 @@ pub fn toolbar(app: App, cx: &mut Context<'_>) -> Div {
             });
         bar = bar.child(crate::ui::hint(t(hint), button));
     }
-    div()
-        .absolute()
-        .inset_x(px(0.))
-        .bottom(px(94.))
-        .flex_row()
-        .justify_center()
-        .pointer_events(solor::style::PointerEvents::None)
-        .child(bar)
+    ui::floating_toolbar(c, 12., bar).bottom(px(94.))
 }

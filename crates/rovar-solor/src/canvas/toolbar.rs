@@ -225,7 +225,7 @@ pub fn toolbar(app: App, cx: &mut Context<'_>) -> Div {
             .child(button(group.selection(app, cx), cx))
             .child(menu_button(app, menu, trigger))
     };
-    let bar = ui::floating_toolbar(c, 14.)
+    let bar = row()
         .h(px(56.))
         .p(px(7.))
         .child(group(ToolGroup::Navigation, cx))
@@ -233,13 +233,7 @@ pub fn toolbar(app: App, cx: &mut Context<'_>) -> Div {
         .child(button(cx.signal(Tool::Board), cx))
         .child(group(ToolGroup::Shapes, cx))
         .child(group(ToolGroup::Pen, cx))
-        .child(button(cx.signal(Tool::Text), cx));
-    div()
-        .absolute()
-        .inset_x(px(0.))
-        .pointer_events(solor::style::PointerEvents::None)
-        .bottom(px(18.))
-        .flex_row()
-        .justify_center()
-        .child(bar.child(crate::inspector::boolean_button(app, cx, true)))
+        .child(button(cx.signal(Tool::Text), cx))
+        .child(crate::inspector::boolean_button(app, cx, true));
+    ui::floating_toolbar(c, 14., bar).bottom(px(18.))
 }
