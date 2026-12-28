@@ -7,6 +7,7 @@ use crate::{
 use rovar_core::text::SYSTEM_FONT;
 use rovar_i18n::{Language, t};
 use solor::{Context, Div, Styled, component, div, percent, px, rgba, text};
+use solor_platform::ColorScheme;
 use solor_widgets::SelectOption;
 
 #[cfg(any(unix, windows))]
@@ -46,6 +47,14 @@ impl Section {
             ),
             Self::About => ("info", "settings-about", "settings-about-description"),
         }
+    }
+}
+
+pub fn dark_theme(config: &serde_json::Value, system: Option<ColorScheme>) -> bool {
+    match config["theme"].as_str() {
+        Some("dark") => true,
+        Some("light") => false,
+        _ => system == Some(ColorScheme::Dark),
     }
 }
 

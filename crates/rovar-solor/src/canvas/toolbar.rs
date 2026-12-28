@@ -197,6 +197,7 @@ pub fn toolbar(app: App, cx: &mut Context<'_>) -> Div {
             .on_click(move |cx| choose(app, cx, *cx.read(current)?))
             .child(icon(item.map(|i| i.icon), 23.));
         ui::hint(item.map(|i| SharedString::from(i.title())), target)
+            .whitespace_nowrap()
             .shortcut(item.map(|i| {
                 i.shortcut
                     .clone()

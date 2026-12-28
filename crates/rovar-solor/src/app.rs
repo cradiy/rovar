@@ -24,7 +24,7 @@ use solor::{
     keyboard::{FocusHandle, Key, KeyEvent, Shortcut},
     px,
 };
-use solor_platform::{ColorScheme, FilePickerOptions, WindowHandle, pick_files};
+use solor_platform::{FilePickerOptions, WindowHandle, pick_files};
 use solor_widgets::TabItem;
 
 use crate::{
@@ -1134,6 +1134,19 @@ fn workspace(
                 .bind_to(cx);
         }
         let (tx, rx) = async_channel::unbounded();
+        let preferences = library.config.clone();
+        let refresh = tx.clone();
+        let mut previous = window.color_scheme();
+        window
+            .observe_color_scheme(move |scheme| {
+                let config = preferences.borrow();
+                if settings::dark_theme(&config, previous) != settings::dark_theme(&config, scheme)
+                {
+                    let _ = refresh.try_send(Request::Appearance);
+                }
+                previous = scheme;
+            })
+            .bind_to(cx);
         let initial = windows.id == 1;
         let tabs: Vec<_> = if initial && !crate::WEB_SERVER {
             library
@@ -1305,13 +1318,10 @@ fn workspace(
             let page = *page;
             let frame = frame.clone();
             component(move |cx| {
-                let dark = match cx.read(state).expect("workspace").library.config.borrow()["theme"]
-                    .as_str()
-                {
-                    Some("dark") => true,
-                    Some("light") => false,
-                    _ => frame.window.color_scheme() != Some(ColorScheme::Light),
-                };
+                let dark = settings::dark_theme(
+                    &cx.read(state).expect("workspace").library.config.borrow(),
+                    frame.window.color_scheme(),
+                );
                 let app = App {
                     colors: Palette::new(dark),
                     state,

@@ -123,6 +123,22 @@ impl solor_widgets::WidgetTheme for Palette {
             ..Default::default()
         }
     }
+
+    fn tooltip_style(&self, spec: solor_widgets::TooltipSpec<'_>) -> solor_widgets::TooltipStyle {
+        let mut style =
+            solor_widgets::TooltipStyle::from_palette(self.palette(), self.mode(), spec);
+        style.padding.top = px(7.);
+        style.padding.bottom = px(7.);
+        style.radius = px(7.);
+        style.gap = px(6.);
+        style.bg = self.input.into();
+        style.border_color = self.border;
+        style.text_color = self.text;
+        style.font_size = px(12.);
+        style.shortcut_color = self.text;
+        style.shortcut_font_size = style.font_size;
+        style
+    }
 }
 
 pub fn alpha(color: Rgba, alpha: u8) -> Rgba {
