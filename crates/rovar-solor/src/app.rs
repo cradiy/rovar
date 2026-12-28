@@ -110,6 +110,8 @@ enum Request {
     Receive,
     #[cfg(any(target_os = "linux", target_os = "macos"))]
     Transferred,
+    #[cfg(target_os = "linux")]
+    RestoreDraggedTab(PathBuf),
     Activate(PathBuf),
     Renamed(PathBuf),
     Refresh,
@@ -933,6 +935,8 @@ impl Documents {
                 target,
                 index,
             } => self.transfer(cx, &path, target, index),
+            #[cfg(target_os = "linux")]
+            Request::RestoreDraggedTab(path) => self.restore_dragged_tab(cx, window, &path).await,
             #[cfg(any(target_os = "linux", target_os = "macos"))]
             Request::Receive => self.receive(cx, window),
             #[cfg(any(target_os = "linux", target_os = "macos"))]

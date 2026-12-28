@@ -1,5 +1,5 @@
 use super::{Edit, Zoom, choose, commands::context_target, vector, zoom};
-use super::{Inline, corners, shape_label, spacing};
+use super::{Inline, corners, shape_label, spacing, typography::Label};
 use anyhow::Result;
 use rovar_core::{
     drawing::{BezierDraft, Draft},
@@ -504,14 +504,7 @@ impl Gesture {
             .iter()
             .rev()
             .find(|board| {
-                let at = editor.view.project(board.rect.origin());
-                screen.y >= at.y - 24.
-                    && screen.y < at.y
-                    && screen.x >= at.x
-                    && screen.x
-                        <= at.x
-                            + (board.rect.width * editor.view.zoom)
-                                .min(board.name.chars().count() as f32 * 8. + 8.)
+                Label::board(editor.view, board.rect).hit(screen, &board.name)
                     && editor.layer_editable(board.id)
             })
             .map(|board| board.id);

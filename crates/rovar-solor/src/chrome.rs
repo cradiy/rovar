@@ -169,6 +169,10 @@ pub fn titlebar(app: App, cx: &mut Context<'_>) -> Div {
         .min_w(count.map(|n| px(*n as f32 * (TAB_MIN + GAP) + ADD)))
         .active(active)
         .on_select(move |id, cx| {
+            #[cfg(target_os = "linux")]
+            if *cx.read(count)? == 1 {
+                cx.read(app.state)?.window.prepare_tab_detach();
+            }
             let now = Instant::now();
             let double = last
                 .replace(Some((id.clone(), now)))

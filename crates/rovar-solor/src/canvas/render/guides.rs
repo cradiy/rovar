@@ -63,7 +63,7 @@ pub(super) fn paint(
                     point(width + 5., 8.)
                 };
                 let at = screen((start + end.min(limit)) / 2., lo) - shift;
-                typography::label(cx, &label, at, width + 4., accent)?;
+                typography::Label::new(at, width + 4., 1.).paint(cx, &label, accent)?;
             }
         }
     }

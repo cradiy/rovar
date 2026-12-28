@@ -447,21 +447,16 @@ fn decoration(
     resize: Option<super::ResizeFrame>,
     c: Palette,
 ) -> Result<()> {
+    let screen = screen(cx.size);
     for board in &e.boards {
         if !index.included.contains(&board.id) {
             continue;
         }
-        let r = project(e.view, board.rect);
-        if r.y >= 0.
-            && r.y < cx.size.height.get() + 24.
-            && r.x < cx.size.width.get()
-            && r.x + r.width.max(100.) > 0.
-        {
-            typography::label(
+        let label = typography::Label::board(e.view, board.rect);
+        if label.visible(screen) {
+            label.paint(
                 cx,
                 &board.name,
-                point(r.x, r.y - 20.),
-                r.width.max(24.),
                 if e.is_selected(board.id) {
                     c.accent
                 } else {
@@ -473,24 +468,12 @@ fn decoration(
     for id in e.selection_ids() {
         if let Some(r) = e.indexed_world_rect(id, index) {
             let rect = project(e.view, r);
-            let label = project(
+            let label = typography::Label::selection(
                 e.view,
                 rovar_core::geometry::bounds(r, e.object_rotation(id)),
             );
-            if e.board_by_id(id).is_none()
-                && label.y > 0.
-                && label.y < cx.size.height.get() + 24.
-                && label.x < cx.size.width.get()
-                && label.x + label.width.max(100.) > 0.
-            {
-                let name = crate::layers::label(e, id);
-                typography::label(
-                    cx,
-                    &name,
-                    point(label.x, label.y - 22.),
-                    label.width.clamp(100., 240.),
-                    c.accent,
-                )?;
+            if e.board_by_id(id).is_none() && label.visible(screen) {
+                label.paint(cx, &crate::layers::label(e, id), c.accent)?;
             }
             if let Some(shape) = e
                 .selected_shape()

@@ -12,6 +12,8 @@ use solor::{
     style::ObjectFit,
     text,
 };
+#[cfg(target_os = "linux")]
+use solor_platform::WaylandWindowExt;
 use solor_platform::{
     DragSourceWindowPolicy, SystemDragEnd, SystemDragEvent, SystemDragOptions, SystemDragResponse,
     WindowHandle,
@@ -39,6 +41,18 @@ pub(super) struct Delivery {
 }
 
 impl Window {
+    #[cfg(target_os = "linux")]
+    pub(crate) fn prepare_tab_detach(&self) {
+        // Only the original press carries the Wayland serial needed to restore a cancelled drag.
+        let windows = self.desktop.windows.borrow();
+        let entry = &windows[&self.id];
+        let token = entry.drag_token.clone();
+        token.take();
+        entry
+            .handle
+            .request_activation_token(move |value| token.set(value));
+    }
+
     pub(crate) fn bind_tabs(&self, app: App, cx: &mut Context<'_>, strip: TabStrip) -> TabStrip {
         let (handle, track) = {
             let windows = self.desktop.windows.borrow();
@@ -74,7 +88,11 @@ impl Window {
             let colors = app.colors;
             let icon = component(move |_| drag_card(title, preview, colors));
             let options = SystemDragOptions::new()
-                .source_window(DragSourceWindowPolicy::KeepVisible)
+                .source_window(if request.is_last_tab {
+                    DragSourceWindowPolicy::HideWhileNative
+                } else {
+                    DragSourceWindowPolicy::KeepVisible
+                })
                 .icon_size(Size {
                     width: px(302.),
                     height: px(208.),
@@ -96,7 +114,13 @@ impl Window {
                 &handle,
                 options,
                 Some((Ui::new().with_assets(ui::Icons), icon)),
-                move |end| window.finish_drag(path, end),
+                move |end| {
+                    #[cfg(target_os = "linux")]
+                    if request.is_last_tab && matches!(end, SystemDragEnd::Cancelled) {
+                        window.send(window.id, Request::RestoreDraggedTab(path.clone()));
+                    }
+                    window.finish_drag(path, end);
+                },
             );
             match drag {
                 Ok(session) => {
@@ -300,6 +324,46 @@ impl App {
 }
 
 impl Documents {
+    #[cfg(target_os = "linux")]
+    pub(in crate::app) async fn restore_dragged_tab(
+        &self,
+        cx: &AsyncContext,
+        handle: &WindowHandle,
+        path: &Path,
+    ) -> Result<()> {
+        use futures_util::FutureExt;
+
+        if handle.state().is_none_or(|s| s.active) {
+            return Ok(());
+        }
+        let (tx, rx) = async_channel::bounded(1);
+        let _activation = handle.observe_state(move |state| {
+            if state.active {
+                let _ = tx.try_send(());
+            }
+        });
+        let token = self.window.desktop.windows.borrow()[&self.window.id]
+            .drag_token
+            .take();
+        if let Some(token) = token {
+            handle.activate_with_token(token);
+        } else {
+            handle.activate();
+        }
+        // Wayland restores the input region but may refuse an expired activation token.
+        // In that case use the same editor transfer as a drop on the desktop.
+        futures_util::select_biased! {
+            _ = rx.recv().fuse() => return Ok(()),
+            result = solor_io::sleep(std::time::Duration::from_millis(500)).fuse() => result?,
+        }
+        if !self.window.transferring()
+            && cx.read(self.state, |s| !s.quitting && s.tabs.len() == 1)?
+        {
+            self.transfer(cx, path, None, None)?;
+        }
+        Ok(())
+    }
+
     pub(in crate::app) fn transfer(
         &self,
         cx: &AsyncContext,

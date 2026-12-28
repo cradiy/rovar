@@ -6,8 +6,9 @@ use crate::{app::App, ui::input_style};
 use anyhow::Result;
 use rovar_core::{
     document::Text,
-    geometry::{Point, Rect},
+    geometry::{Point, Rect, point},
     text::{self, SYSTEM_FONT, StyledText, TextStyle},
+    viewport::Viewport,
 };
 #[cfg(not(target_family = "wasm"))]
 use solor::text::StyledParagraph;
@@ -234,10 +235,12 @@ impl Cache {
     }
 }
 
-fn label_style() -> Typography {
+const LABEL_HEIGHT: f32 = 16.;
+
+fn label_style(scale: f32) -> Typography {
     Typography {
-        size: px(11.),
-        line_height: px(16.),
+        size: px(11. * scale),
+        line_height: px(LABEL_HEIGHT * scale),
         ..Default::default()
     }
 }
@@ -248,15 +251,12 @@ pub(super) fn centered(
     at: Point,
     text: Rgba,
 ) -> Result<()> {
-    let paragraph = cx.shape_text(label, &label_style(), Query::Natural)?;
+    let paragraph = cx.shape_text(label, &label_style(1.), Query::Natural)?;
     let width = paragraph.content.width.get().ceil();
-    cx.with_offset(
-        origin(at - rovar_core::geometry::point(width / 2., 0.)),
-        |cx| {
-            cx.draw_paragraph(paragraph, size(width, 16.), text);
-            Ok(())
-        },
-    )
+    cx.with_offset(origin(at - point(width / 2., 0.)), |cx| {
+        cx.draw_paragraph(paragraph, size(width, LABEL_HEIGHT), text);
+        Ok(())
+    })
 }
 
 pub(super) fn badge(
@@ -266,31 +266,71 @@ pub(super) fn badge(
     background: Rgba,
     place: impl FnOnce(f32) -> Point,
 ) -> Result<()> {
-    let paragraph = cx.shape_text(label, &label_style(), Query::Natural)?;
+    let paragraph = cx.shape_text(label, &label_style(1.), Query::Natural)?;
     let width = paragraph.content.width.get().ceil();
     let at = place(width + 10.);
     cx.fill_rounded_rect(origin(at), size(width + 10., 20.), px(4.), background)?;
-    cx.with_offset(origin(at + rovar_core::geometry::point(5., 2.)), |cx| {
-        cx.draw_paragraph(paragraph, size(width, 16.), text);
+    cx.with_offset(origin(at + point(5., 2.)), |cx| {
+        cx.draw_paragraph(paragraph, size(width, LABEL_HEIGHT), text);
         Ok(())
     })
 }
 
-pub fn label(
-    cx: &mut PaintContext<'_>,
-    name: &str,
-    at: Point,
-    width: f32,
-    color: Rgba,
-) -> Result<()> {
-    let paragraph = cx.shape_text(name.to_owned(), &label_style(), Query::Natural)?;
-    let area = size(width, 16.);
-    cx.with_clip(origin(at), area, |cx| {
-        cx.with_offset(origin(at), |cx| {
-            cx.draw_paragraph(paragraph, area, color);
-            Ok(())
+pub(super) struct Label {
+    bounds: Rect,
+    scale: f32,
+}
+
+impl Label {
+    pub fn new(at: Point, width: f32, scale: f32) -> Self {
+        Self {
+            bounds: Rect {
+                x: at.x,
+                y: at.y,
+                width,
+                height: LABEL_HEIGHT * scale,
+            },
+            scale,
+        }
+    }
+
+    pub fn board(view: Viewport, rect: Rect) -> Self {
+        let r = project(view, rect);
+        let scale = view.zoom.min(1.);
+        let at = point(r.x, r.y - (LABEL_HEIGHT + 4.) * scale);
+        Self::new(at, r.width.max(24. * scale), scale)
+    }
+
+    pub fn selection(view: Viewport, rect: Rect) -> Self {
+        let r = project(view, rect);
+        let scale = view.zoom.min(1.);
+        let at = point(r.x, r.y - (LABEL_HEIGHT + 6.) * scale);
+        Self::new(at, r.width.clamp(100. * scale, 240. * scale), scale)
+    }
+
+    pub fn visible(&self, screen: Rect) -> bool {
+        !self.bounds.intersect(screen).is_empty()
+    }
+
+    pub fn hit(&self, p: Point, name: &str) -> bool {
+        let pad = 4. * self.scale;
+        let mut hit = self.bounds;
+        hit.y -= pad;
+        hit.height += 2. * pad;
+        hit.contains(p) && p.x - hit.x < (name.chars().count() + 1) as f32 * 8. * self.scale
+    }
+
+    pub fn paint(&self, cx: &mut PaintContext<'_>, name: &str, color: Rgba) -> Result<()> {
+        let paragraph = cx.shape_text(name.to_owned(), &label_style(self.scale), Query::Natural)?;
+        let at = origin(self.bounds.origin());
+        let area = size(self.bounds.width, self.bounds.height);
+        cx.with_clip(at, area, |cx| {
+            cx.with_offset(at, |cx| {
+                cx.draw_paragraph(paragraph, area, color);
+                Ok(())
+            })
         })
-    })
+    }
 }
 
 fn sync(
