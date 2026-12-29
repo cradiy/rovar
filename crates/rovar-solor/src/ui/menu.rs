@@ -1,8 +1,8 @@
 mod choices;
-#[cfg(any(target_os = "macos", target_os = "linux"))]
+#[cfg(any(target_os = "linux", target_os = "macos", windows))]
 mod native;
 pub(crate) use choices::Choices;
-#[cfg(any(target_os = "macos", target_os = "linux"))]
+#[cfg(any(target_os = "linux", target_os = "macos", windows))]
 pub use native::NativeMenu;
 
 use super::{Palette, alpha, center, icon, row};

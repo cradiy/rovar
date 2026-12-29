@@ -102,17 +102,17 @@ enum Page {
 type FocusAction = Box<dyn FnOnce(&mut Context<'_>) -> Result<()>>;
 
 enum Request {
-    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    #[cfg(any(target_os = "linux", target_os = "macos", windows))]
     DetachTab(uuid::Uuid),
-    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    #[cfg(any(target_os = "linux", target_os = "macos", windows))]
     Transfer {
         tab: uuid::Uuid,
         target: Option<u64>,
         index: Option<usize>,
     },
-    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    #[cfg(any(target_os = "linux", target_os = "macos", windows))]
     Receive,
-    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    #[cfg(any(target_os = "linux", target_os = "macos", windows))]
     Transferred,
     Activate(PathBuf),
     Renamed(PathBuf),
@@ -590,7 +590,7 @@ impl App {
         Ok(())
     }
 
-    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    #[cfg(any(target_os = "linux", target_os = "macos", windows))]
     pub(crate) fn quit(self, cx: &Context<'_>) -> Result<()> {
         let studio = cx.read(self.state)?;
         if !studio.window.desktop.quitting.replace(true) {
@@ -970,13 +970,13 @@ impl Documents {
         window: &WindowHandle,
     ) -> Result<()> {
         match request {
-            #[cfg(any(target_os = "linux", target_os = "macos"))]
+            #[cfg(any(target_os = "linux", target_os = "macos", windows))]
             Request::DetachTab(tab) => self.detach_tab(cx, tab),
-            #[cfg(any(target_os = "linux", target_os = "macos"))]
+            #[cfg(any(target_os = "linux", target_os = "macos", windows))]
             Request::Transfer { tab, target, index } => self.transfer(cx, tab, target, index),
-            #[cfg(any(target_os = "linux", target_os = "macos"))]
+            #[cfg(any(target_os = "linux", target_os = "macos", windows))]
             Request::Receive => self.receive(cx, window),
-            #[cfg(any(target_os = "linux", target_os = "macos"))]
+            #[cfg(any(target_os = "linux", target_os = "macos", windows))]
             Request::Transferred => {
                 if cx.read(self.state, |s| s.quitting || s.tabs.is_empty())? {
                     cx.read(self.state, |s| s.request(Request::Quit))?;
@@ -1095,7 +1095,7 @@ impl Documents {
                 result
             }
             Request::Quit => {
-                #[cfg(any(target_os = "linux", target_os = "macos"))]
+                #[cfg(any(target_os = "linux", target_os = "macos", windows))]
                 self.window.cancel_drag();
                 if cx.update_in_place(self.state, |studio| {
                     studio.cancel_gesture();
@@ -1158,7 +1158,7 @@ fn workspace(
             warning,
         } = startup;
         let window = frame.window.clone();
-        #[cfg(any(target_os = "linux", target_os = "macos"))]
+        #[cfg(any(target_os = "linux", target_os = "macos", windows))]
         let native_menu = ui::NativeMenu::new(cx, &window);
         #[cfg(target_os = "linux")]
         {
@@ -1455,7 +1455,7 @@ fn workspace(
                     };
                 #[cfg(not(target_family = "wasm"))]
                 let view = document_view();
-                #[cfg(any(target_os = "linux", target_os = "macos"))]
+                #[cfg(any(target_os = "linux", target_os = "macos", windows))]
                 let view =
                     native_menu.bind(app, cx, &frame.window, view, matches!(page, Page::Settings));
                 #[cfg(any(unix, windows))]
@@ -1518,7 +1518,7 @@ impl WorkspaceShortcut {
             Key::E if shift => Self::Export,
             Key::Comma => Self::Settings,
             Key::W => Self::Close {
-                window: shift && cfg!(any(target_os = "linux", target_os = "macos")),
+                window: shift && cfg!(any(target_os = "linux", target_os = "macos", windows)),
             },
             _ => return None,
         })
@@ -1593,7 +1593,7 @@ fn shell(app: App, cx: &mut Context<'_>, frame: &chrome::Frame) -> solor::Div {
             Ok(())
         })
         .on_key_down(move |event, cx| {
-            #[cfg(any(target_os = "linux", target_os = "macos"))]
+            #[cfg(any(target_os = "linux", target_os = "macos", windows))]
             if event.key == Key::Escape && cx.read(state)?.window.cancel_drag() {
                 cx.prevent_default();
                 return Ok(());

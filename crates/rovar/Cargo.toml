@@ -1,5 +1,6 @@
 [package]
 name = "rovar"
+build = "../../packaging/windows/build.rs"
 version.workspace = true
 edition = "2024"
 authors.workspace = true
@@ -50,9 +51,6 @@ unicode-segmentation = "1.12"
 rovar-agent = { path = "../rovar-agent" }
 tempfile = "3"
 
-[target.'cfg(windows)'.dependencies]
-windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_Security", "Win32_Security_Authorization", "Win32_Storage_FileSystem", "Win32_System_Console", "Win32_System_Threading"] }
-
 [target.'cfg(all(target_os = "windows", target_arch = "x86_64", target_env = "msvc"))'.dependencies]
 wgpu = { version = "30", default-features = false, features = ["static-dxc"] }
 
@@ -80,7 +78,7 @@ rovar-agent = { path = "../rovar-agent", features = ["test-support"] }
 [target.'cfg(not(target_family = "wasm"))'.dev-dependencies]
 gpui_wgpu = { git = "https://github.com/cradiy/gpui-fusion.git", rev = "38dc856387eeb9e7540cb92351da95d0dd541081" }
 
-[target.'cfg(windows)'.build-dependencies]
+[build-dependencies]
 embed-resource = "3"
 
 [dev-dependencies]

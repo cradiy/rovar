@@ -4,7 +4,7 @@ pub mod panels;
 use crate::app::App;
 pub use icons::Icons;
 pub(crate) use menu::Choices;
-#[cfg(any(target_os = "macos", target_os = "linux"))]
+#[cfg(any(target_os = "linux", target_os = "macos", windows))]
 pub use menu::NativeMenu;
 pub use menu::{ContextKind, Menu, menu_button, shortcut_label};
 use rovar_i18n::t;

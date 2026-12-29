@@ -9,7 +9,7 @@ use std::{cell::RefCell, path::PathBuf, rc::Rc};
 
 const LAYERS: &str = "application/x-rovar-objects";
 // Solor's text-only providers publish just the plain representation.
-const CUSTOM_FORMAT: bool = cfg!(any(target_os = "linux", target_os = "macos"));
+const CUSTOM_FORMAT: bool = cfg!(any(target_os = "linux", target_os = "macos", windows));
 
 pub struct Clipboard {
     layers: RefCell<LayerClipboard<Asset, PathBuf>>,

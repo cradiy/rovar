@@ -1,6 +1,8 @@
 //! Local editor protocol. The transport never edits persisted document files.
 #![cfg(any(unix, windows))]
 
+#[cfg(windows)]
+mod console;
 pub mod editor;
 pub mod imports;
 pub mod protocol;
@@ -27,6 +29,10 @@ struct Options {
 
 /// Returns false when the caller should launch its editor window.
 pub fn run_cli() -> anyhow::Result<bool> {
+    #[cfg(windows)]
+    if std::env::args_os().nth(1).is_some() {
+        console::attach_parent_console();
+    }
     let options = Options::parse();
     if options.list_sessions {
         println!("{}", transport::discover(&transport::directory())?);

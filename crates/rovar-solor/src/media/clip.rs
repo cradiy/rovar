@@ -96,7 +96,7 @@ mod native {
         if asset::kind(name) == ShapeKind::Audio {
             return Ok(audio(clip.open()?, clip, dimensions));
         }
-        #[cfg(any(target_os = "linux", target_os = "macos"))]
+        #[cfg(any(target_os = "linux", target_os = "macos", windows))]
         match pollster::block_on(video_frame(&clip)) {
             Ok(frame) => return Ok(video(clip, frame, dimensions)),
             Err(error) if dimensions.is_none() => return Err(error),
@@ -183,7 +183,12 @@ fn audio(
     (width, height, Picture::Media { clip, poster })
 }
 
-#[cfg(any(target_family = "wasm", target_os = "linux", target_os = "macos"))]
+#[cfg(any(
+    target_family = "wasm",
+    target_os = "linux",
+    target_os = "macos",
+    windows
+))]
 fn video(clip: Arc<Clip>, frame: ImageAsset, dimensions: Option<[u32; 2]>) -> (u32, u32, Picture) {
     let pixels = frame.dimensions();
     let [width, height] = dimensions.unwrap_or([pixels.width, pixels.height]);
@@ -191,7 +196,12 @@ fn video(clip: Arc<Clip>, frame: ImageAsset, dimensions: Option<[u32; 2]>) -> (u
     (width, height, Picture::Media { clip, poster })
 }
 
-#[cfg(any(target_family = "wasm", target_os = "linux", target_os = "macos"))]
+#[cfg(any(
+    target_family = "wasm",
+    target_os = "linux",
+    target_os = "macos",
+    windows
+))]
 pub(super) async fn video_frame(clip: &Clip) -> Result<ImageAsset> {
     use solor_media::{SeekMode, VideoBackend};
     use solor_media_backend::SystemVideoBackend;

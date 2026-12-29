@@ -1,5 +1,6 @@
 [package]
 name = "rovar-solor"
+build = "../../packaging/windows/build.rs"
 version.workspace = true
 authors.workspace = true
 edition = "2024"
@@ -12,6 +13,9 @@ apple-touch-icon = "../../assets/rovar-icon.png"
 [features]
 # Use the same-origin Rovar Server session instead of a local browser workspace.
 web-server = []
+
+[build-dependencies]
+embed-resource = "3"
 
 [dependencies]
 anyhow = "1"

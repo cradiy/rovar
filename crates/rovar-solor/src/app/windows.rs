@@ -3,7 +3,7 @@ use crate::{canvas::Clipboard, chrome, storage::Startup, ui};
 use anyhow::Result;
 use async_channel::Sender;
 use solor::{Ui, px};
-use solor_platform::{Renderer, WindowHandle, WindowOptions};
+use solor_platform::{WindowHandle, WindowOptions};
 use std::{
     cell::{Cell, RefCell},
     collections::BTreeMap,
@@ -11,7 +11,7 @@ use std::{
     rc::Rc,
 };
 
-#[cfg(any(target_os = "linux", target_os = "macos"))]
+#[cfg(any(target_os = "linux", target_os = "macos", windows))]
 mod drag;
 
 struct OpenFile {
@@ -28,7 +28,7 @@ pub(super) struct Entry {
     files: Vec<OpenFile>,
     #[cfg(any(unix, windows))]
     pub(super) agent: Sender<super::agent::Call>,
-    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    #[cfg(any(target_os = "linux", target_os = "macos", windows))]
     strip: solor_widgets::TabStripHandle,
 }
 
@@ -39,11 +39,11 @@ pub(crate) struct Desktop {
     pub(super) metadata_writer: futures_util::lock::Mutex<()>,
     #[cfg(any(unix, windows))]
     pub(super) agent: super::agent::Service,
-    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    #[cfg(any(target_os = "linux", target_os = "macos", windows))]
     platform: solor_platform::Application,
-    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    #[cfg(any(target_os = "linux", target_os = "macos", windows))]
     drag: RefCell<Option<drag::Drag>>,
-    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    #[cfg(any(target_os = "linux", target_os = "macos", windows))]
     delivery: RefCell<Option<drag::Delivery>>,
     next: Cell<u64>,
 }
@@ -55,13 +55,13 @@ pub(crate) struct Window {
 }
 
 pub fn run(startup: Startup, ui: Ui) -> Result<()> {
-    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    #[cfg(any(target_os = "linux", target_os = "macos", windows))]
     {
         solor_platform::current_platform()?
             .with_gpu_memory_policy(solor_platform::GpuMemoryPolicy::MemoryUsage)
             .run(move |platform| Desktop::new(platform).open(startup, ui).map(|_| ()))
     }
-    #[cfg(not(any(target_os = "linux", target_os = "macos")))]
+    #[cfg(not(any(target_os = "linux", target_os = "macos", windows)))]
     {
         Desktop::new().open(startup, ui).map(|_| ())
     }
@@ -69,7 +69,8 @@ pub fn run(startup: Startup, ui: Ui) -> Result<()> {
 
 impl Desktop {
     fn new(
-        #[cfg(any(target_os = "linux", target_os = "macos"))] platform: solor_platform::Application,
+        #[cfg(any(target_os = "linux", target_os = "macos", windows))]
+        platform: solor_platform::Application,
     ) -> Rc<Self> {
         Rc::new_cyclic(|_desktop| Self {
             windows: Default::default(),
@@ -78,11 +79,11 @@ impl Desktop {
             metadata_writer: futures_util::lock::Mutex::new(()),
             #[cfg(any(unix, windows))]
             agent: super::agent::service(_desktop.clone()),
-            #[cfg(any(target_os = "linux", target_os = "macos"))]
+            #[cfg(any(target_os = "linux", target_os = "macos", windows))]
             platform,
-            #[cfg(any(target_os = "linux", target_os = "macos"))]
+            #[cfg(any(target_os = "linux", target_os = "macos", windows))]
             drag: RefCell::new(None),
-            #[cfg(any(target_os = "linux", target_os = "macos"))]
+            #[cfg(any(target_os = "linux", target_os = "macos", windows))]
             delivery: RefCell::new(None),
             next: Cell::new(1),
         })
@@ -96,23 +97,38 @@ impl Desktop {
             .app_id("rovar")
             .size(px(1280.), px(800.))
             .min_size(px(840.), px(520.))
-            .decorations(mode == chrome::Mode::System)
-            .renderer(Renderer::Gpu);
+            .decorations(mode == chrome::Mode::System);
+        // On Windows, let Solor select its native renderer. Forcing DX12 can select WARP.
+        #[cfg(not(windows))]
+        let options = options.renderer(solor_platform::Renderer::Gpu);
         let ui = ui.with_assets(ui::Icons);
         let key = Window {
             desktop: self.clone(),
             id,
         };
-        let root = move |window| workspace(chrome::Frame { window, mode }, key, startup);
-        #[cfg(any(target_os = "linux", target_os = "macos"))]
+        let root = move |window: WindowHandle| {
+            #[cfg(windows)]
+            if let Ok(display) = window.display() {
+                let area = display.work_area;
+                let scale = display.scale_factor;
+                if (f64::from(options.size.width) * scale > (area.right - area.left) as f64
+                    || f64::from(options.size.height) * scale > (area.bottom - area.top) as f64)
+                    && let Err(error) = window.set_maximized(true)
+                {
+                    log::warn!("Could not maximize the editor window: {error}");
+                }
+            }
+            workspace(chrome::Frame { window, mode }, key, startup)
+        };
+        #[cfg(any(target_os = "linux", target_os = "macos", windows))]
         self.platform.open_window_with(options, ui, root)?;
-        #[cfg(not(any(target_os = "linux", target_os = "macos")))]
+        #[cfg(not(any(target_os = "linux", target_os = "macos", windows)))]
         solor_platform::run_window_with(options, ui, root)?;
         Ok(id)
     }
 
     pub(super) fn owner(&self, path: &Path) -> Option<u64> {
-        #[cfg(any(target_os = "linux", target_os = "macos"))]
+        #[cfg(any(target_os = "linux", target_os = "macos", windows))]
         if let Some(moving) = self.delivery.borrow().as_ref()
             && moving.tab.matches_path(path)
         {
@@ -135,7 +151,7 @@ impl Desktop {
                 .filter(|f| f.protected)
                 .map(|f| f.path.clone())
         });
-        #[cfg(any(target_os = "linux", target_os = "macos"))]
+        #[cfg(any(target_os = "linux", target_os = "macos", windows))]
         let paths = paths.chain(
             self.delivery
                 .borrow()
@@ -190,11 +206,11 @@ impl Window {
                 files: Vec::new(),
                 #[cfg(any(unix, windows))]
                 agent,
-                #[cfg(any(target_os = "linux", target_os = "macos"))]
+                #[cfg(any(target_os = "linux", target_os = "macos", windows))]
                 strip: solor_widgets::TabStripHandle::new(),
             },
         );
-        #[cfg(any(target_os = "linux", target_os = "macos"))]
+        #[cfg(any(target_os = "linux", target_os = "macos", windows))]
         if self
             .desktop
             .delivery
@@ -240,7 +256,7 @@ impl Window {
         }
     }
 
-    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    #[cfg(any(target_os = "linux", target_os = "macos", windows))]
     pub(super) fn send(&self, id: u64, request: Request) -> bool {
         self.desktop
             .windows
@@ -250,7 +266,7 @@ impl Window {
     }
 
     pub(super) fn transferring(&self) -> bool {
-        #[cfg(any(target_os = "linux", target_os = "macos"))]
+        #[cfg(any(target_os = "linux", target_os = "macos", windows))]
         {
             let desktop = &self.desktop;
             desktop
@@ -264,7 +280,7 @@ impl Window {
                     .as_ref()
                     .is_some_and(|d| d.source == self.id || d.target == self.id)
         }
-        #[cfg(not(any(target_os = "linux", target_os = "macos")))]
+        #[cfg(not(any(target_os = "linux", target_os = "macos", windows)))]
         false
     }
 
@@ -282,7 +298,7 @@ impl Window {
             .iter()
             .filter(|(id, w)| w.handle.is_open() && !(exclude_self && **id == self.id))
             .flat_map(|(_, w)| w.files.iter().map(|file| file.path.clone()));
-        #[cfg(any(target_os = "linux", target_os = "macos"))]
+        #[cfg(any(target_os = "linux", target_os = "macos", windows))]
         let open = open.chain(
             self.desktop
                 .delivery
@@ -294,7 +310,7 @@ impl Window {
     }
 
     pub(super) fn activate_owner(&self, path: &Path) -> bool {
-        #[cfg(any(target_os = "linux", target_os = "macos"))]
+        #[cfg(any(target_os = "linux", target_os = "macos", windows))]
         if self
             .desktop
             .delivery
@@ -335,7 +351,7 @@ impl Drop for Studio {
             .windows
             .borrow_mut()
             .remove(&self.window.id);
-        #[cfg(any(target_os = "linux", target_os = "macos"))]
+        #[cfg(any(target_os = "linux", target_os = "macos", windows))]
         self.window.return_delivery(self.window.id);
     }
 }

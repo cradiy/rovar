@@ -1,11 +1,13 @@
 use super::{Pending, serve};
 use anyhow::{Context, ensure};
-use futures_channel::mpsc;
+use futures_channel::{mpsc, oneshot};
+use futures_util::future::{Either, select};
 use solor_base::Instant;
 use std::{
     io::{self, Read, Write},
     os::windows::io::{FromRawHandle, OwnedHandle},
     path::{Path, PathBuf},
+    pin::pin,
     sync::{
         Arc,
         atomic::{AtomicBool, AtomicUsize, Ordering},
@@ -32,6 +34,7 @@ const PREFIX: &str = r"\\.\pipe\rovar-";
 
 pub struct Server {
     pub stop: Arc<AtomicBool>,
+    shutdown: Option<oneshot::Sender<()>>,
     worker: Option<std::thread::JoinHandle<()>>,
     _directory: tempfile::TempDir,
 }
@@ -39,6 +42,8 @@ pub struct Server {
 impl Drop for Server {
     fn drop(&mut self) {
         self.stop.store(true, Ordering::Release);
+        // Wake a pending ConnectNamedPipe before joining the listener.
+        drop(self.shutdown.take());
         if let Some(worker) = self.worker.take() {
             let _ = worker.join();
         }
@@ -219,23 +224,22 @@ pub fn listen(base: &Path) -> anyhow::Result<(Server, mpsc::Receiver<Pending>)> 
     };
     let directory = super::register(base, &endpoint)?;
     let stop = Arc::new(AtomicBool::new(false));
-    let stopping = stop.clone();
+    let (shutdown, mut closed) = oneshot::channel();
     let (sender, receiver) = mpsc::channel(8);
     let worker = std::thread::Builder::new()
         .name("rovar-agent".into())
         .spawn(move || {
             let connections = Arc::new(AtomicUsize::new(0));
-            while !stopping.load(Ordering::Acquire) && !sender.is_closed() {
-                let accepted = runtime.block_on(async {
-                    tokio::time::timeout(Duration::from_millis(20), listener.connect()).await
-                });
-                let connected = match accepted {
-                    Err(_) => continue,
+            while !sender.is_closed() {
+                let connected = match runtime
+                    .block_on(select(&mut closed, pin!(listener.connect())))
+                {
+                    Either::Left(_) => break,
                     // Discovery can close its probe before ConnectNamedPipe runs.
                     // ERROR_NO_DATA belongs to that client, not to the listener.
-                    Ok(Err(error)) if error.raw_os_error() == Some(232) => false,
-                    Ok(Err(_)) => break,
-                    Ok(Ok(())) => true,
+                    Either::Right((Err(error), _)) if error.raw_os_error() == Some(232) => false,
+                    Either::Right((Err(_), _)) => break,
+                    Either::Right((Ok(()), _)) => true,
                 };
                 // Create the next instance before handing off the connected one, so
                 // the name remains reserved and concurrent clients can keep connecting.
@@ -277,6 +281,7 @@ pub fn listen(base: &Path) -> anyhow::Result<(Server, mpsc::Receiver<Pending>)> 
     Ok((
         Server {
             stop,
+            shutdown: Some(shutdown),
             worker: Some(worker),
             _directory: directory,
         },

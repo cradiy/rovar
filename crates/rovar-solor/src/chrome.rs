@@ -262,7 +262,7 @@ pub fn titlebar(app: App, cx: &mut Context<'_>) -> Div {
             s.preview_bg = c.surface.into();
             s.preview_border_color = c.border;
         });
-    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    #[cfg(any(target_os = "linux", target_os = "macos", windows))]
     let strip = {
         let window = cx.read(app.state).expect("workspace").window.clone();
         window.bind_tabs(app, cx, strip)

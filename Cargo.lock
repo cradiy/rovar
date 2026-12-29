@@ -138,6 +138,20 @@ dependencies = [
 ]
 
 [[package]]
+name = "accesskit_windows"
+version = "0.35.3"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "2cf48dbd04039df6029473f97881c7302010896ff48fa1d967422f312f44a12c"
+dependencies = [
+ "accesskit 0.25.2",
+ "accesskit_consumer 0.39.3",
+ "hashbrown 0.17.1",
+ "static_assertions",
+ "windows 0.62.2",
+ "windows-core 0.62.2",
+]
+
+[[package]]
 name = "addr2line"
 version = "0.25.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -3174,7 +3188,7 @@ version = "0.1.0"
 source = "git+https://github.com/cradiy/gpui-fusion.git?rev=38dc856387eeb9e7540cb92351da95d0dd541081#38dc856387eeb9e7540cb92351da95d0dd541081"
 dependencies = [
  "accesskit 0.25.1",
- "accesskit_windows",
+ "accesskit_windows 0.35.1",
  "anyhow",
  "collections",
  "dunce",
@@ -6612,7 +6626,6 @@ dependencies = [
  "uuid",
  "web-time",
  "wgpu",
- "windows-sys 0.61.2",
 ]
 
 [[package]]
@@ -6774,6 +6787,7 @@ dependencies = [
  "bytes",
  "console_error_panic_hook",
  "core-foundation 0.10.1",
+ "embed-resource",
  "futures-util",
  "image",
  "jiff 1.1.1",
@@ -7627,7 +7641,7 @@ dependencies = [
 [[package]]
 name = "solor"
 version = "0.1.0"
-source = "git+https://github.com/cradiy/solor.git?rev=e4a9a1770daf37edc24ae9fafa54146b459c9bd1#e4a9a1770daf37edc24ae9fafa54146b459c9bd1"
+source = "git+https://github.com/cradiy/solor.git?rev=3ca239f0cc1e56feadca04e0101b71007c4fd909#3ca239f0cc1e56feadca04e0101b71007c4fd909"
 dependencies = [
  "anyhow",
  "async-channel",
@@ -7671,9 +7685,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "solor-accesskit"
+version = "0.1.0"
+source = "git+https://github.com/cradiy/solor.git?rev=3ca239f0cc1e56feadca04e0101b71007c4fd909#3ca239f0cc1e56feadca04e0101b71007c4fd909"
+dependencies = [
+ "accesskit 0.25.2",
+ "solor",
+]
+
+[[package]]
 name = "solor-android"
 version = "0.1.0"
-source = "git+https://github.com/cradiy/solor.git?rev=e4a9a1770daf37edc24ae9fafa54146b459c9bd1#e4a9a1770daf37edc24ae9fafa54146b459c9bd1"
+source = "git+https://github.com/cradiy/solor.git?rev=3ca239f0cc1e56feadca04e0101b71007c4fd909#3ca239f0cc1e56feadca04e0101b71007c4fd909"
 dependencies = [
  "android_logger",
  "anyhow",
@@ -7693,7 +7716,7 @@ dependencies = [
 [[package]]
 name = "solor-base"
 version = "0.1.0"
-source = "git+https://github.com/cradiy/solor.git?rev=e4a9a1770daf37edc24ae9fafa54146b459c9bd1#e4a9a1770daf37edc24ae9fafa54146b459c9bd1"
+source = "git+https://github.com/cradiy/solor.git?rev=3ca239f0cc1e56feadca04e0101b71007c4fd909#3ca239f0cc1e56feadca04e0101b71007c4fd909"
 dependencies = [
  "web-time",
 ]
@@ -7701,7 +7724,7 @@ dependencies = [
 [[package]]
 name = "solor-effects"
 version = "0.1.0"
-source = "git+https://github.com/cradiy/solor.git?rev=e4a9a1770daf37edc24ae9fafa54146b459c9bd1#e4a9a1770daf37edc24ae9fafa54146b459c9bd1"
+source = "git+https://github.com/cradiy/solor.git?rev=3ca239f0cc1e56feadca04e0101b71007c4fd909#3ca239f0cc1e56feadca04e0101b71007c4fd909"
 dependencies = [
  "anyhow",
  "kurbo",
@@ -7711,7 +7734,7 @@ dependencies = [
 [[package]]
 name = "solor-io"
 version = "0.1.0"
-source = "git+https://github.com/cradiy/solor.git?rev=e4a9a1770daf37edc24ae9fafa54146b459c9bd1#e4a9a1770daf37edc24ae9fafa54146b459c9bd1"
+source = "git+https://github.com/cradiy/solor.git?rev=3ca239f0cc1e56feadca04e0101b71007c4fd909#3ca239f0cc1e56feadca04e0101b71007c4fd909"
 dependencies = [
  "anyhow",
  "async-channel",
@@ -7737,7 +7760,7 @@ dependencies = [
 [[package]]
 name = "solor-linux"
 version = "0.1.0"
-source = "git+https://github.com/cradiy/solor.git?rev=e4a9a1770daf37edc24ae9fafa54146b459c9bd1#e4a9a1770daf37edc24ae9fafa54146b459c9bd1"
+source = "git+https://github.com/cradiy/solor.git?rev=3ca239f0cc1e56feadca04e0101b71007c4fd909#3ca239f0cc1e56feadca04e0101b71007c4fd909"
 dependencies = [
  "accesskit 0.25.2",
  "accesskit_unix 0.24.2",
@@ -7753,6 +7776,7 @@ dependencies = [
  "rustix 1.1.5",
  "smallvec",
  "solor",
+ "solor-accesskit",
  "solor-io",
  "solor-render-gpu",
  "wayland-client",
@@ -7768,7 +7792,7 @@ dependencies = [
 [[package]]
 name = "solor-macos"
 version = "0.1.0"
-source = "git+https://github.com/cradiy/solor.git?rev=e4a9a1770daf37edc24ae9fafa54146b459c9bd1#e4a9a1770daf37edc24ae9fafa54146b459c9bd1"
+source = "git+https://github.com/cradiy/solor.git?rev=3ca239f0cc1e56feadca04e0101b71007c4fd909#3ca239f0cc1e56feadca04e0101b71007c4fd909"
 dependencies = [
  "anyhow",
  "block2 0.6.2",
@@ -7795,7 +7819,7 @@ dependencies = [
 [[package]]
 name = "solor-macros"
 version = "0.1.0"
-source = "git+https://github.com/cradiy/solor.git?rev=e4a9a1770daf37edc24ae9fafa54146b459c9bd1#e4a9a1770daf37edc24ae9fafa54146b459c9bd1"
+source = "git+https://github.com/cradiy/solor.git?rev=3ca239f0cc1e56feadca04e0101b71007c4fd909#3ca239f0cc1e56feadca04e0101b71007c4fd909"
 dependencies = [
  "proc-macro-crate",
  "proc-macro2",
@@ -7806,7 +7830,7 @@ dependencies = [
 [[package]]
 name = "solor-media"
 version = "0.1.0"
-source = "git+https://github.com/cradiy/solor.git?rev=e4a9a1770daf37edc24ae9fafa54146b459c9bd1#e4a9a1770daf37edc24ae9fafa54146b459c9bd1"
+source = "git+https://github.com/cradiy/solor.git?rev=3ca239f0cc1e56feadca04e0101b71007c4fd909#3ca239f0cc1e56feadca04e0101b71007c4fd909"
 dependencies = [
  "anyhow",
  "event-listener",
@@ -7823,7 +7847,7 @@ dependencies = [
 [[package]]
 name = "solor-media-backend"
 version = "0.1.0"
-source = "git+https://github.com/cradiy/solor.git?rev=e4a9a1770daf37edc24ae9fafa54146b459c9bd1#e4a9a1770daf37edc24ae9fafa54146b459c9bd1"
+source = "git+https://github.com/cradiy/solor.git?rev=3ca239f0cc1e56feadca04e0101b71007c4fd909#3ca239f0cc1e56feadca04e0101b71007c4fd909"
 dependencies = [
  "anyhow",
  "block2 0.6.2",
@@ -7852,12 +7876,14 @@ dependencies = [
  "wasm-bindgen",
  "wasm-bindgen-futures",
  "web-sys",
+ "windows 0.61.3",
+ "windows-core 0.61.2",
 ]
 
 [[package]]
 name = "solor-media-core"
 version = "0.1.0"
-source = "git+https://github.com/cradiy/solor.git?rev=e4a9a1770daf37edc24ae9fafa54146b459c9bd1#e4a9a1770daf37edc24ae9fafa54146b459c9bd1"
+source = "git+https://github.com/cradiy/solor.git?rev=3ca239f0cc1e56feadca04e0101b71007c4fd909#3ca239f0cc1e56feadca04e0101b71007c4fd909"
 dependencies = [
  "anyhow",
  "bytes",
@@ -7871,7 +7897,7 @@ dependencies = [
 [[package]]
 name = "solor-platform"
 version = "0.1.0"
-source = "git+https://github.com/cradiy/solor.git?rev=e4a9a1770daf37edc24ae9fafa54146b459c9bd1#e4a9a1770daf37edc24ae9fafa54146b459c9bd1"
+source = "git+https://github.com/cradiy/solor.git?rev=3ca239f0cc1e56feadca04e0101b71007c4fd909#3ca239f0cc1e56feadca04e0101b71007c4fd909"
 dependencies = [
  "anyhow",
  "log",
@@ -7884,13 +7910,14 @@ dependencies = [
  "solor-render-cpu",
  "solor-render-gpu",
  "solor-web",
+ "solor-windows",
  "url",
 ]
 
 [[package]]
 name = "solor-render-cpu"
 version = "0.1.0"
-source = "git+https://github.com/cradiy/solor.git?rev=e4a9a1770daf37edc24ae9fafa54146b459c9bd1#e4a9a1770daf37edc24ae9fafa54146b459c9bd1"
+source = "git+https://github.com/cradiy/solor.git?rev=3ca239f0cc1e56feadca04e0101b71007c4fd909#3ca239f0cc1e56feadca04e0101b71007c4fd909"
 dependencies = [
  "anyhow",
  "log",
@@ -7902,7 +7929,7 @@ dependencies = [
 [[package]]
 name = "solor-render-gpu"
 version = "0.1.0"
-source = "git+https://github.com/cradiy/solor.git?rev=e4a9a1770daf37edc24ae9fafa54146b459c9bd1#e4a9a1770daf37edc24ae9fafa54146b459c9bd1"
+source = "git+https://github.com/cradiy/solor.git?rev=3ca239f0cc1e56feadca04e0101b71007c4fd909#3ca239f0cc1e56feadca04e0101b71007c4fd909"
 dependencies = [
  "anyhow",
  "ash",
@@ -7923,12 +7950,13 @@ dependencies = [
  "wasm-bindgen",
  "web-sys",
  "wgpu",
+ "windows 0.62.2",
 ]
 
 [[package]]
 name = "solor-shader"
 version = "0.1.0"
-source = "git+https://github.com/cradiy/solor.git?rev=e4a9a1770daf37edc24ae9fafa54146b459c9bd1#e4a9a1770daf37edc24ae9fafa54146b459c9bd1"
+source = "git+https://github.com/cradiy/solor.git?rev=3ca239f0cc1e56feadca04e0101b71007c4fd909#3ca239f0cc1e56feadca04e0101b71007c4fd909"
 dependencies = [
  "anyhow",
  "naga",
@@ -7937,7 +7965,7 @@ dependencies = [
 [[package]]
 name = "solor-web"
 version = "0.1.0"
-source = "git+https://github.com/cradiy/solor.git?rev=e4a9a1770daf37edc24ae9fafa54146b459c9bd1#e4a9a1770daf37edc24ae9fafa54146b459c9bd1"
+source = "git+https://github.com/cradiy/solor.git?rev=3ca239f0cc1e56feadca04e0101b71007c4fd909#3ca239f0cc1e56feadca04e0101b71007c4fd909"
 dependencies = [
  "anyhow",
  "async-channel",
@@ -7960,13 +7988,35 @@ dependencies = [
 [[package]]
 name = "solor-widgets"
 version = "0.1.0"
-source = "git+https://github.com/cradiy/solor.git?rev=e4a9a1770daf37edc24ae9fafa54146b459c9bd1#e4a9a1770daf37edc24ae9fafa54146b459c9bd1"
+source = "git+https://github.com/cradiy/solor.git?rev=3ca239f0cc1e56feadca04e0101b71007c4fd909#3ca239f0cc1e56feadca04e0101b71007c4fd909"
 dependencies = [
  "anyhow",
  "jiff 0.2.46",
  "log",
  "smallvec",
  "solor",
+]
+
+[[package]]
+name = "solor-windows"
+version = "0.1.0"
+source = "git+https://github.com/cradiy/solor.git?rev=3ca239f0cc1e56feadca04e0101b71007c4fd909#3ca239f0cc1e56feadca04e0101b71007c4fd909"
+dependencies = [
+ "accesskit 0.25.2",
+ "accesskit_windows 0.35.3",
+ "anyhow",
+ "futures-channel",
+ "log",
+ "pollster 0.4.0",
+ "raw-window-handle",
+ "solor",
+ "solor-accesskit",
+ "solor-render-gpu",
+ "url",
+ "wgpu",
+ "windows 0.61.3",
+ "windows-core 0.61.2",
+ "windows-sys 0.101.0",
 ]
 
 [[package]]
@@ -10178,6 +10228,12 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "f0805222e57f7521d6a62e36fa9163bc891acd422f971defe97d64e70d0a4fe5"
 
 [[package]]
+name = "windows-link"
+version = "0.101.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "f4e57b2aae53a240c62b65069a63eaf8d5fa747f5d0d8e670c5210a98847bce4"
+
+[[package]]
 name = "windows-numerics"
 version = "0.2.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -10278,6 +10334,15 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "ae137229bcbd6cdf0f7b80a31df61766145077ddf49416a728b02cb3921ff3fc"
 dependencies = [
  "windows-link 0.2.1",
+]
+
+[[package]]
+name = "windows-sys"
+version = "0.101.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "eed2df9f5f458664c87437f6758f0d93085b06433bf66b2b84c23c19f3d2012c"
+dependencies = [
+ "windows-link 0.101.0",
 ]
 
 [[package]]

@@ -37,7 +37,7 @@ rustix = { version = "1", features = ["event"] }
 
 [target.'cfg(windows)'.dependencies]
 tokio = { version = "1", features = ["rt-multi-thread", "time", "net", "io-util"] }
-windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_Security", "Win32_Security_Authorization", "Win32_Storage_FileSystem", "Win32_System_Threading"] }
+windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_Security", "Win32_Security_Authorization", "Win32_Storage_FileSystem", "Win32_System_Console", "Win32_System_Threading"] }
 
 [target.'cfg(unix)'.dev-dependencies]
 tokio = { version = "1", features = ["rt", "time"] }
