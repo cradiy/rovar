@@ -7,7 +7,7 @@ use anyhow::Result;
 use rovar_core::{
     drawing::gradient::{self, Track},
     geometry::point,
-    paint::{FillMode, GradientKind, LinearGradient, default_seam_width},
+    paint::{FillMode, GradientKind, GradientStop, LinearGradient, default_seam_width},
     property::Property::GradientSeam,
 };
 use rovar_i18n::t;
@@ -22,6 +22,21 @@ use solor::{
 use std::{cell::Cell, rc::Rc};
 
 const INSET: f32 = 9.;
+const RAMP_TOP: f32 = 17.;
+const STOP_TOP: f32 = 37.;
+const HEIGHT: f32 = 22.;
+const STOP_HALF_WIDTH: f32 = 8.;
+
+fn painted_stops(
+    gradient: &LinearGradient,
+    active: Option<usize>,
+) -> impl DoubleEndedIterator<Item = &GradientStop> {
+    gradient
+        .stops()
+        .iter()
+        .filter(move |s| Some(s.id) != active)
+        .chain(active.and_then(|id| gradient.stop(id)))
+}
 
 #[derive(Clone, Copy, PartialEq)]
 enum Handle {
@@ -358,8 +373,8 @@ pub(in crate::inspector) fn track(app: App, cx: &mut Context<'_>, source: Target
             g.kind = GradientKind::Linear;
             g.angle = 90.;
             let active = *cx.read(active)?;
-            let offset = origin(point(INSET, 17.));
-            let extent = size(width, 22.);
+            let offset = origin(point(INSET, RAMP_TOP));
+            let extent = size(width, HEIGHT);
             cx.fill_rounded_rect(
                 offset,
                 extent,
@@ -372,29 +387,26 @@ pub(in crate::inspector) fn track(app: App, cx: &mut Context<'_>, source: Target
                 px(5.),
                 color::fill(FillMode::Linear, g.stops()[0].color, &g, 1.),
             )?;
-            for stop in g
-                .stops()
-                .iter()
-                .filter(|s| Some(s.id) != active)
-                .chain(active.and_then(|id| g.stop(id)))
-            {
+            for stop in painted_stops(&g, active) {
                 let x = INSET + width * stop.position;
-                if Some(stop.id) == active {
-                    cx.fill_rounded_rect(
-                        origin(point(x - 8., 37.)),
-                        size(16., 22.),
-                        px(5.),
-                        c.accent,
-                    )?;
-                }
                 cx.fill_rounded_rect(
-                    origin(point(x - 6., 39.)),
+                    origin(point(x - STOP_HALF_WIDTH, STOP_TOP)),
+                    size(STOP_HALF_WIDTH * 2., HEIGHT),
+                    px(5.),
+                    if Some(stop.id) == active {
+                        c.accent
+                    } else {
+                        c.border
+                    },
+                )?;
+                cx.fill_rounded_rect(
+                    origin(point(x - 6., STOP_TOP + 2.)),
                     size(12., 18.),
                     px(3.),
                     c.workspace,
                 )?;
                 cx.fill_rect(
-                    origin(point(x - 4., 41.)),
+                    origin(point(x - 4., STOP_TOP + 4.)),
                     size(8., 14.),
                     color::rgba(stop.color),
                 )?;
@@ -408,7 +420,8 @@ pub(in crate::inspector) fn track(app: App, cx: &mut Context<'_>, source: Target
             }
             let pos = event.content_position();
             let width = event.content_size().width.get() - 2. * INSET;
-            if width <= 0. || pos.y.get() < 16. {
+            let y = pos.y.get();
+            if width <= 0. || !(RAMP_TOP..STOP_TOP + HEIGHT).contains(&y) {
                 return Ok(());
             }
             let x = pos.x.get() - INSET;
@@ -421,7 +434,13 @@ pub(in crate::inspector) fn track(app: App, cx: &mut Context<'_>, source: Target
                 }
                 Target::Style => (cx.read(editor.gradient)?.clone(), Track::Style),
             };
-            let Some(stop) = track.press(&mut g, None, x, width) else {
+            let handle = painted_stops(&g, *cx.read(active)?)
+                .rfind(|s| y >= STOP_TOP && (x - width * s.position).abs() < STOP_HALF_WIDTH)
+                .map(|s| s.id);
+            if handle.is_none() && (y >= RAMP_TOP + HEIGHT || !(0.0..width).contains(&x)) {
+                return Ok(());
+            }
+            let Some(stop) = track.press(&mut g, handle, x, width) else {
                 return Ok(());
             };
             controls.start(
