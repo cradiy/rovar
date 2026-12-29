@@ -1,5 +1,6 @@
 use std::{
     path::{Path, PathBuf},
+    rc::Rc,
     sync::Arc,
 };
 
@@ -21,6 +22,8 @@ pub type Canvas = Editor<Asset>;
 
 pub struct Tab {
     pub token: Uuid,
+    pub panels: crate::ui::panels::State,
+    pub panel_cache: Rc<crate::ui::panels::Cache>,
     pub file: Recent,
     pub imported_from: Option<PathBuf>,
     #[cfg(any(unix, windows))]
@@ -72,6 +75,8 @@ impl Tab {
     pub fn restored(file: Recent) -> Self {
         Self {
             token: Uuid::new_v4(),
+            panels: Default::default(),
+            panel_cache: Default::default(),
             file,
             imported_from: None,
             #[cfg(any(unix, windows))]
@@ -166,6 +171,8 @@ impl Tab {
             editor.reveal_selected_layer();
         }
         next.token = self.token;
+        next.panels = self.panels.clone();
+        next.panel_cache = self.panel_cache.clone();
         next.imported_from = self.imported_from.take();
         *self = next;
     }

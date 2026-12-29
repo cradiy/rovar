@@ -426,7 +426,11 @@ fn value_row(app: App, cx: &mut Context<'_>, field: Field, kind: Row) -> Div {
         row().h(px(30.))
     };
     let preview = swatch(app, field, inspector);
-    let entry = entry.flex_1().min_w(px(0.)).px(px(7.)).gap(px(9.));
+    let entry = entry
+        .flex_1()
+        .min_w(px(0.))
+        .px(px(7.))
+        .gap(px(if inspector { 6. } else { 9. }));
     let entry = if inspector {
         entry.child(hint(
             t("edit-color"),
@@ -488,7 +492,8 @@ fn value_row(app: App, cx: &mut Context<'_>, field: Field, kind: Row) -> Div {
         .child(value)
         .child(
             row()
-                .w(px(if inspector { 76. } else { 82. }))
+                .w(px(82.))
+                .when(inspector, |d| d.w(solor::percent(38.)).max_w(px(76.)))
                 .flex_shrink(0.)
                 .child(opacity),
         )

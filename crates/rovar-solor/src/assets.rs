@@ -25,8 +25,9 @@ use rovar_i18n::{message, t};
 use solor::{Context, Signal, text::TextInputState};
 use solor_widgets::MenuItem;
 
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Clone, Copy, Default, PartialEq, Eq)]
 pub enum Scope {
+    #[default]
     Document,
     Library,
 }
@@ -48,14 +49,10 @@ impl Scope {
 
 #[derive(Clone, Copy)]
 pub struct Panel {
-    pub sidebar: Signal<bool>,
-    pub visible: Signal<bool>,
-    pub scope: Signal<Scope>,
     pub query: Signal<TextInputState>,
     pub styles: crate::inspector::StyleEditor,
     pub can_create: Signal<bool>,
     pub can_save: Signal<bool>,
-    pub inspector: Signal<bool>,
     prompt: Signal<Prompt>,
     open: Signal<bool>,
     name: Signal<TextInputState>,
@@ -70,12 +67,8 @@ impl Panel {
 
     pub fn new(cx: &mut Context<'_>, state: Signal<Studio>) -> Self {
         Self {
-            sidebar: cx.signal(true),
-            visible: cx.signal(false),
-            scope: cx.signal(Scope::Document),
             query: cx.signal(TextInputState::new("")),
             styles: crate::inspector::StyleEditor::new(cx),
-            inspector: cx.signal(true),
             can_create: state
                 .derived(cx, |s| {
                     s.gesture.idle() && s.editor().is_some_and(Canvas::can_create_component)
@@ -103,10 +96,16 @@ impl Panel {
         Ok(*cx.read(self.open)? || *cx.read(self.styles.open)?)
     }
 
-    pub fn show(self, cx: &mut Context<'_>, scope: Scope) -> Result<()> {
-        cx.set(self.sidebar, true)?;
-        cx.set(self.scope, scope)?;
-        cx.set(self.visible, true)
+    pub fn dragging(self, cx: &Context<'_>) -> Result<bool> {
+        Ok(cx.read(self.drag)?.is_some())
+    }
+
+    pub fn cancel_drag(self, cx: &mut Context<'_>) -> Result<bool> {
+        if !self.dragging(cx)? {
+            return Ok(false);
+        }
+        cx.set(self.drag, None)?;
+        Ok(true)
     }
 }
 
@@ -133,7 +132,7 @@ pub fn create(app: App, cx: &mut Context<'_>) -> Result<()> {
         e.reveal_selected_layer();
         Ok(true)
     })?;
-    app.assets.show(cx, Scope::Document)
+    app.show_scope(cx, Scope::Document)
 }
 
 fn center(app: App, cx: &Context<'_>) -> Result<Option<Point>> {
@@ -158,7 +157,7 @@ pub fn edit_main(app: App, cx: &mut Context<'_>, id: &str) -> Result<()> {
     let Some(center) = center(app, cx)? else {
         return Ok(());
     };
-    cx.set(app.assets.visible, false)?;
+    app.show_assets(cx, false)?;
     layers::edit(app, cx, |e, shaper| {
         if let Some((page, root)) = e.component_master(id) {
             e.switch_page(&page, canvas::measure(shaper))?;
@@ -257,7 +256,7 @@ pub fn save_selection(app: App, cx: &mut Context<'_>) -> Result<()> {
             (ids.len() == 1).then(|| layers::label(e, *ids.first().unwrap()))
         })
         .unwrap_or_else(|| t("asset-default-name").to_owned());
-    app.assets.show(cx, Scope::Library)?;
+    app.show_scope(cx, Scope::Library)?;
     prompt::begin(app, cx, Prompt::Save(None), name)
 }
 

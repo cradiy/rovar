@@ -35,10 +35,12 @@ pub(crate) struct Prototype {
 }
 
 impl Prototype {
-    pub fn new(cx: &mut Context<'_>) -> Self {
+    pub fn new(cx: &mut Context<'_>, panels: Signal<ui::panels::State>) -> Self {
         Self {
-            enabled: cx.signal(false),
-            trigger: cx.signal(Trigger::Click),
+            enabled: panels.derived(cx, |s| s.prototype).expect("prototype mode"),
+            trigger: panels
+                .derived(cx, |s| s.trigger)
+                .expect("prototype trigger"),
             selected: cx.signal(None),
         }
     }
@@ -375,7 +377,7 @@ fn interaction(app: App, cx: &mut Context<'_>, source: usize, trigger: Signal<Tr
                 )
                 .on_click(move |cx| {
                     p.close(cx)?;
-                    cx.set(trigger, kind)
+                    app.update_panels(cx, |s| s.trigger = kind)
                 }),
         );
     }
@@ -468,7 +470,7 @@ pub fn view(app: App, cx: &mut Context<'_>) -> Div {
                 .items_stretch()
                 .flex_shrink(0.)
                 .gap(px(6.))
-                .pt(px(4.))
+                .pt(px(12.))
                 .pb(px(18.))
                 .child(caption(app, "prototype-start"))
                 .child_match(frames, move |_| {

@@ -15,12 +15,38 @@ use rovar_core::tools::Tool;
 use rovar_i18n::{count, message, t};
 use solor::{
     Context, Div, ListScrollHandle, ScrollAlignment, SharedString, Signal, Styled, component, div,
-    px, rgba, style::Cursor, text, uniform_list,
+    layout::Origin, pointer::PointerEvent, px, rgba, style::Cursor, text, uniform_list,
 };
 use solor_widgets::Tooltip;
 use std::rc::Rc;
 
 const ROW: f32 = 36.;
+
+fn moved(start: Origin, event: &PointerEvent) -> bool {
+    let at = event.sample.position;
+    (at.x - start.x).get().abs() + (at.y - start.y).get().abs() >= 4.
+}
+
+// Captured events stay relative to the source row even outside the list.
+fn drop_row(
+    event: &PointerEvent,
+    index: usize,
+    stride: f32,
+    scroll: &ListScrollHandle,
+) -> Option<(usize, bool)> {
+    let local = event.local_position();
+    let size = event.bounds().size;
+    let view = scroll.position()?;
+    let y = index as f32 * stride + local.y.get();
+    let offset = y - view.offset_px as f32;
+    if !(0.0..size.width.get()).contains(&local.x.get())
+        || !(0.0..view.viewport_height.get()).contains(&offset)
+        || y % stride >= size.height.get()
+    {
+        return None;
+    }
+    Some(((y / stride) as usize, y % stride < size.height.get() * 0.5))
+}
 
 pub fn label(editor: &Canvas, id: usize) -> String {
     if let Some(name) = editor.hierarchy.names.get(&id) {
@@ -407,7 +433,7 @@ fn layer(
     app.layers.row(app, cx, item, model, index, scroll)
 }
 
-fn list(app: App, cx: &mut Context<'_>) -> Div {
+fn list(app: App, cx: &mut Context<'_>, cache: Rc<ui::panels::Cache>) -> Div {
     let c = app.colors;
     let hovered = cx.signal(None);
     let scene = app
@@ -422,7 +448,16 @@ fn list(app: App, cx: &mut Context<'_>) -> Div {
             })
         })
         .expect("layer count");
-    let scroll = ListScrollHandle::new();
+    let (scroll, position) = ListScrollHandle::with_position_signal(cx);
+    scroll
+        .scroll_to_offset_px(cache.layer_offset.get())
+        .expect("layer offset");
+    cx.subscribe(position, move |position| {
+        if let Some(position) = position {
+            cache.layer_offset.set(position.offset_px);
+        }
+    })
+    .expect("layer scroll position");
     let reveal = scroll.clone();
     cx.subscribe(app.state, move |s| {
         if let Some(e) = s.editor()
@@ -438,8 +473,8 @@ fn list(app: App, cx: &mut Context<'_>) -> Div {
         .h(px(36.))
         .flex_shrink(0.)
         .mx(px(4.))
-        .gap(px(3.))
-        .p(px(3.))
+        .gap(px(4.))
+        .px(px(4.))
         .rounded(px(10.))
         .bg(alpha(c.text, 6));
     for (name, label, command) in [
@@ -451,10 +486,12 @@ fn list(app: App, cx: &mut Context<'_>) -> Div {
     ] {
         actions = actions.child(ui::hint(
             t(label),
-            button(cx, c, name, 14.)
+            button(cx, c, name, 15.)
+                .size(px(28.))
+                .rounded(px(8.))
                 .opacity(
                     app.state
-                        .map(move |s| if command.enabled(s) { 1. } else { 0.32 }),
+                        .map(move |s| if command.enabled(s) { 1. } else { 0.3 }),
                 )
                 .on_click(move |cx| command.run(app, cx)),
         ));
@@ -470,6 +507,7 @@ fn list(app: App, cx: &mut Context<'_>) -> Div {
             row()
                 .px(px(8.))
                 .h(px(26.))
+                .text_size(px(11.))
                 .flex_shrink(0.)
                 .gap(px(6.))
                 .child(icon("frame", 14.))
@@ -532,14 +570,29 @@ fn list(app: App, cx: &mut Context<'_>) -> Div {
             .display(rows.map(|n| ui::show(*n > 0)))
             .flex_1()
             .min_h(px(0.))
-            .mt(px(6.)),
+            .mt(px(8.)),
         )
 }
 
+fn content(app: App, cx: &mut Context<'_>) -> Div {
+    let Some(tab) = cx.read(app.state).expect("workspace").tab() else {
+        return div();
+    };
+    let cache = tab.panel_cache.clone();
+    let assets = app.panels.assets;
+    div()
+        .items_stretch()
+        .flex_1()
+        .min_h(px(0.))
+        .child(crate::assets::view(app, cx, cache.clone()).display(assets.map(|v| ui::show(*v))))
+        .child(list(app, cx, cache).display(assets.map(|v| ui::show(!*v))))
+}
+
 pub fn sidebar(app: App, cx: &mut Context<'_>) -> Div {
+    use rovar_core::panels::Side;
+
     let c = app.colors;
-    let open = app.assets.sidebar;
-    let assets = app.assets.visible;
+    let assets = app.panels.assets;
     let layers = assets.derived(cx, |v| !*v).expect("layer tab");
     ui::floating_layer()
         .child({
@@ -553,30 +606,30 @@ pub fn sidebar(app: App, cx: &mut Context<'_>) -> Div {
                         .flex_1()
                         .p(px(3.))
                         .gap(px(2.))
-                        .bg(alpha(c.workspace, 118))
+                        .bg(alpha(c.workspace, 128))
                         .rounded(px(12.))
                         .child(
                             segment(cx, c, layers, "layers", t("layers"))
-                                .on_click(move |cx| cx.set(assets, false)),
+                                .on_click(move |cx| app.show_assets(cx, false)),
                         )
                         .child(
                             segment(cx, c, assets, "box", t("assets"))
-                                .on_click(move |cx| cx.set(assets, true)),
+                                .on_click(move |cx| app.show_assets(cx, true)),
                         ),
                 )
                 .child(ui::hint(
                     t("collapse-sidebar"),
                     button(cx, c, "chevrons-left", 16.)
                         .text_color(c.muted)
-                        .on_click(move |cx| cx.set(open, false)),
+                        .on_click(move |cx| app.toggle_panel(Side::Left, cx)),
                 ));
-            ui::sidebar(app, 280.)
-                .display(open.map(|v| ui::show(*v)))
-                .left(px(14.))
+            ui::panels::sidebar(app, cx, Side::Left)
                 .gap(px(10.))
                 .child(header)
-                .child(crate::assets::view(app, cx).display(assets.map(|v| ui::show(*v))))
-                .child(list(app, cx).display(layers.map(|v| ui::show(*v))))
+                .child_when_some(app.state.map(|s| s.tab().map(|tab| tab.token)), move |_| {
+                    component(move |cx| content(app, cx))
+                })
         })
-        .child(ui::expand_sidebar(cx, c, open, true))
+        .child(ui::panels::expand(app, cx, Side::Left))
+        .child(pages::drag_preview(app, cx))
 }

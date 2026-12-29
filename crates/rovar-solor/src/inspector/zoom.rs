@@ -8,6 +8,49 @@ use rovar_i18n::t;
 use solor::{Context, Div, SharedString, Styled, div, keyboard::Key, px, rgba, text};
 use solor_widgets::NumberInputHandle;
 
+fn percent(app: App) -> impl solor::IntoElement {
+    text(app.state.map(|s| {
+        SharedString::from(format!(
+            "{:.0}%",
+            100. * s.editor().map_or(1., |e| e.view.zoom)
+        ))
+    }))
+}
+
+pub(super) fn floating(app: App, cx: &mut Context<'_>) -> Div {
+    use rovar_core::panels::Side;
+
+    let c = app.colors;
+    let mut button = |action| {
+        let hover = cx.signal(false);
+        row()
+            .h(px(28.))
+            .px(px(10.))
+            .rounded(px(5.))
+            .cursor_pointer()
+            .on_hover(move |v, cx| cx.set(hover, v))
+            .bg(hover.map(move |v| if *v { c.border } else { rgba(0) }))
+            .on_click(move |cx| canvas::zoom(app, cx, action))
+    };
+    row()
+        .absolute()
+        .top(px(16.))
+        .right(app.panels.insets.map(|&(_, right)| px(right)))
+        .display(app.panels.view.map(|s| show(s.collapsed(Side::Right))))
+        .p(px(4.))
+        .rounded(px(8.))
+        .bg(c.panel)
+        .border(px(1.))
+        .border_color(c.border)
+        .text_size(px(11.))
+        .gap(px(2.))
+        .on_pointer_down(|_, _| Ok(()))
+        .child(button(Zoom::Out).child(text("−")))
+        .child(button(Zoom::Scale(1.)).child(percent(app)))
+        .child(button(Zoom::In).child(text("+")))
+        .child(button(Zoom::Fit).child(text(t("zoom-fit"))))
+}
+
 pub(super) fn trigger(app: App, cx: &mut Context<'_>) -> Div {
     let c = app.colors;
     let hover = cx.signal(false);
@@ -32,12 +75,7 @@ pub(super) fn trigger(app: App, cx: &mut Context<'_>) -> Div {
             .rounded(px(6.))
             .on_hover(move |v, cx| cx.set(hover, v))
             .bg(bg)
-            .child(text(app.state.map(|s| {
-                SharedString::from(format!(
-                    "{:.0}%",
-                    100. * s.editor().map_or(1., |e| e.view.zoom)
-                ))
-            })))
+            .child(percent(app))
             .child(icon("chevron-down", 12.).text_color(c.muted)),
     )
 }

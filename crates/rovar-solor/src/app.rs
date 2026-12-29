@@ -67,6 +67,7 @@ pub struct App {
     pub images: Signal<crate::media::Images>,
     pub player: Signal<Option<crate::present::Player>>,
     pub focus: FocusHandle,
+    pub panels: ui::panels::Controls,
     pub layers: layers::Tree,
     pub picker: canvas::LayerPicker,
     pub menu: Signal<Option<ui::Menu>>,
@@ -448,6 +449,7 @@ impl App {
             || *r.read(self.picker.open)?
             || r.read(self.menu)?.is_some()
             || r.read(self.player)?.is_some()
+            || *r.read(self.panels.resizing)?
             || self.layers.busy(r)?
             || self.assets.busy(r)?)
     }
@@ -711,7 +713,22 @@ impl App {
         Ok(())
     }
 
+    pub fn sidebar_dragging(self, cx: &Context<'_>) -> Result<bool> {
+        Ok(*cx.read(self.panels.resizing)?
+            || self.layers.sorting(cx)?
+            || self.assets.dragging(cx)?)
+    }
+
+    fn cancel_sidebar_drag(self, cx: &mut Context<'_>) -> Result<bool> {
+        Ok(self.panels.cancel(cx)?
+            || self.layers.cancel_sort(cx)?
+            || self.assets.cancel_drag(cx)?)
+    }
+
     pub fn history(self, cx: &mut Context<'_>, redo: bool) -> Result<()> {
+        if self.cancel_sidebar_drag(cx)? {
+            return Ok(());
+        }
         if !cx.read(self.state)?.gesture.idle() {
             return cx.update_in_place(self.state, |studio| {
                 if let Some(pen) = studio.gesture.pen.as_mut() {
@@ -1322,7 +1339,9 @@ fn workspace(
                     &cx.read(state).expect("workspace").library.config.borrow(),
                     frame.window.color_scheme(),
                 );
+                let (panels, viewport) = ui::panels::Controls::new(cx, state);
                 let app = App {
+                    panels,
                     colors: Palette::new(dark),
                     state,
                     page_count: state
@@ -1375,7 +1394,7 @@ fn workspace(
                     picker: canvas::LayerPicker::new(cx),
                     menu: cx.signal(None),
                     paint: inspector::PaintEditor::new(cx, state),
-                    prototype: inspector::Prototype::new(cx),
+                    prototype: inspector::Prototype::new(cx, panels.view),
                     #[cfg(not(target_family = "wasm"))]
                     fonts: cx.signal_vec([]),
                     #[cfg(target_family = "wasm")]
@@ -1391,6 +1410,8 @@ fn workspace(
                     div()
                         .w_full()
                         .h_full()
+                        .overflow_x_auto()
+                        .track_scroll(&viewport)
                         .items_stretch()
                         .child(app.page(match page {
                             Page::Workspace(_) => workspace_page(app, frame.clone()),
@@ -1534,6 +1555,7 @@ fn shell(app: App, cx: &mut Context<'_>, frame: &chrome::Frame) -> solor::Div {
         .auto_focus()
         .on_focus_within(move |within, cx| {
             if !within {
+                app.cancel_sidebar_drag(cx)?;
                 cx.update_in_place(state, |s| s.gesture.release_modifiers())?;
             }
             Ok(())
@@ -1578,7 +1600,7 @@ fn shell(app: App, cx: &mut Context<'_>, frame: &chrome::Frame) -> solor::Div {
                 }
                 app.picker.finish(cx)?;
             }
-            if app.layers.cancel_sort(event, cx)? {
+            if event.key == Key::Escape && app.cancel_sidebar_drag(cx)? {
                 cx.prevent_default();
                 return Ok(());
             }
@@ -1604,6 +1626,7 @@ fn shell(app: App, cx: &mut Context<'_>, frame: &chrome::Frame) -> solor::Div {
             }
             canvas::modifiers(app, event, cx)?;
             if let Some(command) = command {
+                app.cancel_sidebar_drag(cx)?;
                 command.run(app, cx)?;
                 cx.prevent_default();
                 return Ok(());
@@ -1706,6 +1729,6 @@ fn editor_page(app: App) -> impl Render {
                     }))
                 },
             )
-            .child(assets::drag_preview(app))
+            .child(assets::drag_preview(app, cx))
     })
 }

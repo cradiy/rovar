@@ -53,14 +53,7 @@ pub fn choose(app: App, cx: &mut Context<'_>, tool: Tool) -> Result<()> {
 }
 
 pub fn insets(app: App, cx: &Context<'_>) -> Result<(f32, f32)> {
-    Ok(panel_insets(
-        *cx.read(app.assets.sidebar)?,
-        *cx.read(app.assets.inspector)?,
-    ))
-}
-
-pub fn panel_insets(left: bool, right: bool) -> (f32, f32) {
-    (if left { 294. } else { 0. }, if right { 302. } else { 0. })
+    Ok(*cx.read(app.panels.insets)?)
 }
 
 #[derive(Clone, Copy)]

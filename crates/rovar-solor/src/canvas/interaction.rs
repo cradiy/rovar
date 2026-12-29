@@ -1296,8 +1296,9 @@ pub fn key(app: App, event: &KeyEvent, cx: &mut KeyDownContext<'_>) -> Result<()
     {
         return Ok(());
     }
-    let dragging = studio.gesture.drag.is_some();
-    let selecting = studio.gesture.selection_shortcuts(editor);
+    let sidebar_drag = app.sidebar_dragging(cx)?;
+    let dragging = sidebar_drag || studio.gesture.drag.is_some();
+    let selecting = !sidebar_drag && studio.gesture.selection_shortcuts(editor);
     let pen_tool = editor.tools.drawing == Some(DrawTool::Shape(ShapeKind::Bezier));
     let shortcut = Shortcut::from(event.key.clone());
     if let Some(format) = typography::format_shortcut(event)

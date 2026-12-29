@@ -104,7 +104,7 @@ impl Colors {
                                 e.set_document_color(key.clone(), Some(style.clone()))
                             })?;
                             cx.set(editor.selected, Some((Scope::Document, key)))?;
-                            cx.set(app.assets.scope, Scope::Document)
+                            app.show_scope(cx, Scope::Document)
                         }),
                 )
             })

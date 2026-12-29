@@ -52,7 +52,7 @@ fn add(app: App, cx: &mut Context<'_>) -> Result<()> {
         )?;
         Ok(true)
     })?;
-    cx.set(app.assets.visible, false)
+    app.show_assets(cx, false)
 }
 
 fn rename(app: App, cx: &mut Context<'_>, renaming: Signal<Option<bool>>, set_name: bool) -> Div {

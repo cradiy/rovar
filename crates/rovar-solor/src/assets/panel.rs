@@ -8,20 +8,15 @@ use crate::{
     canvas, chrome, document, inspector,
     ui::{self, alpha, button, center, icon, row, show},
 };
-use rovar_core::{
-    document::METADATA_LIMIT,
-    geometry::{Point, point},
-};
+use rovar_core::{document::METADATA_LIMIT, geometry::point};
 use rovar_i18n::t;
 use solor::{
     Context, Div, ImageAsset, Instant, SharedString, Signal, Styled, component, div,
-    pointer::{PointerEvent, PointerId},
-    px,
-    style::ObjectFit,
-    text, uniform_list,
+    layout::Origin, pointer::PointerId, px, style::ObjectFit, text, text::TextInputState,
+    uniform_list,
 };
 use solor_widgets::MenuItem;
-use std::time::Duration;
+use std::{rc::Rc, time::Duration};
 
 #[derive(Clone, PartialEq)]
 struct Card {
@@ -84,36 +79,34 @@ impl Card {
 pub(super) struct Drag {
     pointer: PointerId,
     card: Card,
-    start: Point,
-    position: Option<Point>,
+    preview: Option<ImageAsset>,
+    start: Origin,
+    position: Option<Origin>,
 }
 
-fn position(event: &PointerEvent) -> Point {
-    point(
-        event.sample.position.x.get(),
-        event.sample.position.y.get() - chrome::HEIGHT,
-    )
-}
-
-pub fn drag_preview(app: App) -> Div {
+pub fn drag_preview(app: App, cx: &mut Context<'_>) -> Div {
     let c = app.colors;
     let drag = app.assets.drag;
+    let position = drag
+        .derived(cx, |d| d.as_ref().and_then(|d| d.position))
+        .expect("asset drag position");
+    let image = drag
+        .derived(cx, |d| d.as_ref().and_then(|d| d.preview.clone()))
+        .expect("asset drag preview");
     ui::floating_layer().child(
-        row()
-            .absolute()
-            .gap(px(7.))
-            .h(px(36.))
-            .px(px(10.))
-            .max_w(px(180.))
-            .rounded(px(8.))
+        ui::drag_preview(position)
+            .w(px(112.))
+            .p(px(7.))
+            .items_stretch()
+            .rounded(px(10.))
             .bg(c.surface)
             .border(px(1.))
             .border_color(c.accent)
-            .text_color(c.accent)
-            .display(drag.map(|d| show(d.as_ref().is_some_and(|d| d.position.is_some()))))
-            .left(drag.map(|d| px(d.as_ref().and_then(|d| d.position).unwrap_or_default().x + 10.)))
-            .top(drag.map(|d| px(d.as_ref().and_then(|d| d.position).unwrap_or_default().y + 10.)))
-            .child(icon("component", 15.))
+            .child(
+                bitmap(image)
+                    .h(px(76.))
+                    .display(image.map(|v| show(v.is_some()))),
+            )
             .child(
                 text(drag.map(|d| {
                     SharedString::from(d.as_ref().map(|d| d.card.name.clone()).unwrap_or_default())
@@ -125,20 +118,29 @@ pub fn drag_preview(app: App) -> Div {
     )
 }
 
-fn draggable(app: App, cx: &mut Context<'_>, card: Card, target: Div) -> Div {
+fn draggable(
+    app: App,
+    cx: &mut Context<'_>,
+    card: Card,
+    image: Signal<Option<ImageAsset>>,
+    target: Div,
+) -> Div {
     let last = cx.signal(None::<Instant>);
     let drag = app.assets.drag;
     target
         .cursor_pointer()
         .on_pointer_down(move |event, cx| {
-            if event.is_primary_action() {
+            if event.is_primary_action() && !app.sidebar_dragging(cx)? {
+                cx.focus(app.focus)?;
                 cx.capture_pointer();
+                let preview = cx.read(image)?.clone();
                 cx.set(
                     drag,
                     Some(Drag {
                         pointer: event.pointer_id(),
                         card: card.clone(),
-                        start: position(event),
+                        preview,
+                        start: event.sample.position,
                         position: None,
                     }),
                 )?;
@@ -153,34 +155,44 @@ fn draggable(app: App, cx: &mut Context<'_>, card: Card, target: Div) -> Div {
             else {
                 return Ok(());
             };
-            let pos = position(event);
-            let delta = pos - d.start;
-            if d.position.is_some() || delta.x.hypot(delta.y) > 4. {
-                cx.update_in_place(drag, |d| d.as_mut().unwrap().position = Some(pos))?;
+            let at = event.sample.position;
+            if d.position.is_some() || (at.x - d.start.x).get().hypot((at.y - d.start.y).get()) > 4.
+            {
+                let origin = ui::drag_origin(event, d.start);
+                cx.update_in_place(drag, |d| d.as_mut().unwrap().position = Some(origin))?;
             }
             Ok(())
         })
-        .on_pointer_cancel(move |_, cx| cx.set(drag, None))
+        .on_pointer_cancel(move |pointer, cx| {
+            if cx
+                .read(drag)?
+                .as_ref()
+                .is_some_and(|d| d.pointer == pointer)
+            {
+                cx.set(drag, None)?;
+            }
+            Ok(())
+        })
         .on_pointer_up(move |event, cx| {
-            let Some(drag) = cx.update_in_place(drag, Option::take)? else {
-                return Ok(());
-            };
-            if drag.pointer != event.pointer_id() {
+            if !event.is_primary_action() {
                 return Ok(());
             }
+            let Some(drag) = cx.update_in_place(drag, |slot| {
+                slot.take_if(|d| d.pointer == event.pointer_id())
+            })?
+            else {
+                return Ok(());
+            };
             let at = if drag.position.is_some() {
                 cx.set(last, None)?;
-                let pos = position(event);
+                let at = event.sample.position;
+                let pos = point(at.x.get(), at.y.get() - chrome::HEIGHT);
                 let studio = cx.read(app.state)?;
                 let dims = studio.gesture.size.get();
-                let right = if *cx.read(app.assets.inspector)? {
-                    302.
-                } else {
-                    0.
-                };
-                if pos.x < 294.
+                let (left, right) = canvas::insets(app, cx)?;
+                if pos.x < left
                     || pos.x > dims.width.get() - right
-                    || pos.y < 0.
+                    || pos.y < 56.
                     || pos.y > dims.height.get() - 76.
                 {
                     return Ok(());
@@ -201,19 +213,26 @@ fn draggable(app: App, cx: &mut Context<'_>, card: Card, target: Div) -> Div {
         })
 }
 
-fn thumbnail(app: App, cx: &mut Context<'_>, card: &Card) -> Div {
+fn bitmap(image: Signal<Option<ImageAsset>>) -> Div {
+    center().paint(move |cx| {
+        if let Some(bitmap) = cx.read(image)? {
+            cx.paint_image(Default::default(), cx.size, bitmap, ObjectFit::Contain)?;
+        }
+        Ok(())
+    })
+}
+
+fn thumbnail(
+    app: App,
+    cx: &mut Context<'_>,
+    card: &Card,
+    image: Signal<Option<ImageAsset>>,
+) -> Div {
     let c = app.colors;
-    let image = cx.signal(None::<ImageAsset>);
-    let surface = center()
+    let surface = bitmap(image)
         .bg(c.workspace)
         .rounded(px(6.))
         .overflow_hidden()
-        .paint(move |cx| {
-            if let Some(bitmap) = cx.read(image)? {
-                cx.paint_image(Default::default(), cx.size, bitmap, ObjectFit::Contain)?;
-            }
-            Ok(())
-        })
         .child(
             icon("component", 21.)
                 .text_color(c.muted)
@@ -288,6 +307,7 @@ fn thumbnail(app: App, cx: &mut Context<'_>, card: &Card) -> Div {
 
 fn tile(app: App, cx: &mut Context<'_>, card: Card) -> Div {
     let c = app.colors;
+    let image = cx.signal(None);
     let hover = cx.signal(false);
     let id = card.id.clone();
     let label = text(card.title().to_owned())
@@ -314,7 +334,7 @@ fn tile(app: App, cx: &mut Context<'_>, card: Card) -> Div {
             .h(px(70.))
             .p(px(10.))
             .child(
-                thumbnail(app, cx, &card)
+                thumbnail(app, cx, &card, image)
                     .w(px(64.))
                     .h(px(48.))
                     .flex_shrink(0.),
@@ -352,7 +372,7 @@ fn tile(app: App, cx: &mut Context<'_>, card: Card) -> Div {
             .p(px(5.))
             .items_stretch()
             .overflow_hidden()
-            .child(thumbnail(app, cx, &card).h(px(84.)))
+            .child(thumbnail(app, cx, &card, image).h(px(84.)))
             .child(row().h(px(28.)).px(px(3.)).text_size(px(11.)).child(label))
     };
     let menu = card.menu(app);
@@ -362,7 +382,11 @@ fn tile(app: App, cx: &mut Context<'_>, card: Card) -> Div {
         .min_w(px(0.))
         .items_stretch()
         .inert(app.state.map(move |s| local && s.catalog.busy))
-        .child(ui::context_menu(app, draggable(app, cx, card, body), menu))
+        .child(ui::context_menu(
+            app,
+            draggable(app, cx, card, image, body),
+            menu,
+        ))
 }
 
 fn names<'a>(s: &'a Studio, query: &'a str) -> impl Iterator<Item = (&'a String, String)> + 'a {
@@ -580,23 +604,30 @@ fn list(app: App, cx: &mut Context<'_>, query: Signal<String>, scope: Scope) -> 
         )
 }
 
-pub fn view(app: App, cx: &mut Context<'_>) -> Div {
-    let p = app.assets;
+pub fn view(app: App, cx: &mut Context<'_>, cache: Rc<ui::panels::Cache>) -> Div {
     let c = app.colors;
-    let query = p.query;
+    let query = app.assets.query;
+    let input = TextInputState::new(cache.asset_search.borrow().as_str());
+    cx.update_in_place(query, |v| *v = input)
+        .expect("asset search");
+    cx.subscribe(query, move |v| {
+        v.text().clone_into(&mut cache.asset_search.borrow_mut());
+    })
+    .expect("asset search text");
     let filter = query
         .derived(cx, |s| s.text().trim().to_lowercase())
         .expect("asset search");
     let active = cx
         .derived(move |r| {
-            Ok((*r.read(p.sidebar)? && *r.read(p.visible)?).then_some(*r.read(p.scope)?))
+            Ok((*r.read(app.panels.assets)?).then_some(r.read(app.panels.view)?.scope))
         })
         .expect("assets section");
     let mut scopes = row().h(px(28.)).gap(px(4.)).flex_shrink(0.);
     for scope in [Scope::Document, Scope::Library] {
-        let selected = p
-            .scope
-            .derived(cx, move |v| *v == scope)
+        let selected = app
+            .panels
+            .view
+            .derived(cx, move |s| s.scope == scope)
             .expect("asset scope");
         scopes = scopes.child(
             ui::segment(cx, c, selected, "", t(scope.key()))
@@ -608,7 +639,7 @@ pub fn view(app: App, cx: &mut Context<'_>) -> Div {
                     if scope == Scope::Library && !cx.read(app.state)?.catalog.ready {
                         cx.update_in_place(app.state, |s| s.update_assets(Task::Refresh))?;
                     }
-                    cx.set(p.scope, scope)
+                    app.show_scope(cx, scope)
                 }),
         );
     }

@@ -429,18 +429,20 @@ fn appearance(app: App, cx: &mut Context<'_>) -> Div {
         .child(
             row()
                 .gap(px(8.))
-                .child(div().w(px(158.)).child(blend))
-                .child_match(batch, move |&multiple| {
-                    Some(number(
-                        app,
-                        if multiple {
-                            Field::batch(LayerOpacity)
-                        } else {
-                            LayerOpacity.into()
-                        },
-                        "%",
-                    ))
-                }),
+                .child(div().flex_1().min_w(px(0.)).child(blend))
+                .child(
+                    row()
+                        .w(px(78.))
+                        .flex_shrink(0.)
+                        .child_match(batch, move |&multiple| {
+                            let field = if multiple {
+                                Field::batch(LayerOpacity)
+                            } else {
+                                LayerOpacity.into()
+                            };
+                            Some(number(app, field, "%"))
+                        }),
+                ),
         )
         .child(corners(app, cx))
         .child(
@@ -523,11 +525,11 @@ fn design(app: App, cx: &mut Context<'_>) -> Div {
         .state
         .derived(cx, |s| {
             let e = s.editor()?;
-            if e.multi_selection.is_empty() {
-                e.single_selection().map(|_| false)
-            } else {
-                Some(true)
+            let grouped = !e.multi_selection.is_empty();
+            if !grouped {
+                e.single_selection()?;
             }
+            Some((s.tab()?.token, grouped))
         })
         .expect("selection");
     div()
@@ -536,7 +538,7 @@ fn design(app: App, cx: &mut Context<'_>) -> Div {
         .min_h(px(0.))
         .child_match(selection, move |&grouped| {
             Some(component(move |cx| match grouped {
-                Some(grouped) => properties(app, cx, grouped),
+                Some((_, grouped)) => properties(app, cx, grouped),
                 None => empty(app.colors, "sliders-horizontal", t("inspector-empty")),
             }))
         })
@@ -544,7 +546,19 @@ fn design(app: App, cx: &mut Context<'_>) -> Div {
 
 fn properties(app: App, cx: &mut Context<'_>, grouped: bool) -> Div {
     let c = app.colors;
-    let scroll = solor::ScrollHandle::new();
+    let (scroll, metrics) = solor::ScrollHandle::with_metrics_signal(cx);
+    if let Some(tab) = cx.read(app.state).expect("workspace").tab() {
+        let cache = tab.panel_cache.clone();
+        scroll
+            .scroll_to_offset(cache.inspector_offset.get())
+            .expect("inspector offset");
+        cx.subscribe(metrics, move |metrics| {
+            if let Some(metrics) = metrics {
+                cache.inspector_offset.set(metrics.offset);
+            }
+        })
+        .expect("inspector scroll position");
+    }
     let text_layer = app
         .state
         .derived(cx, |s| {
@@ -622,8 +636,9 @@ fn properties(app: App, cx: &mut Context<'_>, grouped: bool) -> Div {
 }
 
 pub fn sidebar(app: App, cx: &mut Context<'_>) -> Div {
+    use rovar_core::panels::Side;
+
     let c = app.colors;
-    let open = app.assets.inspector;
     let proto = app.prototype.enabled;
     let designing = proto.derived(cx, |v| !*v).expect("design");
     let presentable = app
@@ -647,19 +662,25 @@ pub fn sidebar(app: App, cx: &mut Context<'_>) -> Div {
                         .when(is_proto, |s| s.border_b(px(2.)).border_color(c.accent))
                 })
             })
-            .on_click(move |cx| cx.set(proto, is_proto))
+            .on_click(move |cx| {
+                if is_proto {
+                    canvas::choose(app, cx, rovar_core::tools::Tool::Move)?;
+                } else {
+                    cx.focus(app.focus)?;
+                }
+                app.update_panels(cx, |s| s.prototype = is_proto)
+            })
     };
     ui::floating_layer()
         .child({
-            ui::sidebar(app, 288.)
-                .display(open.map(|v| ui::show(*v)))
-                .right(px(14.))
+            ui::panels::sidebar(app, cx, Side::Right)
+                .pt(px(0.))
                 .child(
                     row()
                         .gap(px(6.))
                         .mx(proto.map(|&on| px(if on { 8. } else { 0. })))
                         .px(proto.map(|&on| px(if on { 0. } else { 4. })))
-                        .h(px(44.))
+                        .h(proto.map(|&on| px(if on { 52. } else { 60. })))
                         .flex_shrink(0.)
                         .border_b(px(1.))
                         .border_color(
@@ -674,7 +695,7 @@ pub fn sidebar(app: App, cx: &mut Context<'_>) -> Div {
                                     if *on {
                                         solor::rgba(0)
                                     } else {
-                                        alpha(c.workspace, 118)
+                                        alpha(c.workspace, 128)
                                     }
                                 }))
                                 .rounded(px(12.))
@@ -684,16 +705,17 @@ pub fn sidebar(app: App, cx: &mut Context<'_>) -> Div {
                         .child(ui::hint(
                             t("collapse-properties"),
                             button(cx, c, "chevrons-right", 16.)
+                                .size(px(28.))
                                 .text_color(c.muted)
-                                .on_click(move |cx| cx.set(open, false)),
+                                .on_click(move |cx| app.toggle_panel(Side::Right, cx)),
                         )),
                 )
                 .child(
                     row()
                         .px(px(8.))
-                        .mt(proto.map(|&on| px(if on { 12. } else { 8. })))
-                        .mb(proto.map(|&on| px(if on { 10. } else { 4. })))
-                        .h(px(30.))
+                        .mt(proto.map(|&on| px(if on { 12. } else { 0. })))
+                        .mb(proto.map(|&on| px(if on { 0. } else { 6. })))
+                        .h(px(28.))
                         .flex_shrink(0.)
                         .justify_between()
                         .child(zoom::trigger(app, cx))
@@ -725,5 +747,6 @@ pub fn sidebar(app: App, cx: &mut Context<'_>) -> Div {
                     }))
                 })
         })
-        .child(ui::expand_sidebar(cx, c, open, false))
+        .child(zoom::floating(app, cx))
+        .child(ui::panels::expand(app, cx, Side::Right))
 }

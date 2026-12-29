@@ -4,7 +4,8 @@ use anyhow::Result;
 use rovar_core::tools::Tool;
 use solor::{
     Context, Div, Instant, ListScrollHandle, SharedString, Signal, Styled, component, div,
-    keyboard::{Key, KeyEvent},
+    keyboard::Key,
+    layout::Origin,
     pointer::{PointerEvent, PointerId},
     px, text,
     text::TextInputState,
@@ -62,7 +63,7 @@ pub(super) fn input<T: PartialEq + 'static>(
 #[derive(Clone, PartialEq)]
 struct Drag {
     pointer: PointerId,
-    start_y: f32,
+    start: Origin,
     ids: Rc<[usize]>,
     parent: Option<usize>,
     target: Option<(usize, bool)>,
@@ -71,6 +72,7 @@ struct Drag {
 #[derive(Clone, Copy)]
 pub struct Tree {
     drag: Signal<Option<Drag>>,
+    pub(super) page_drag: Signal<Option<super::pages::Drag>>,
     last: Signal<Option<(usize, Instant)>>,
     renaming: Signal<Option<usize>>,
 }
@@ -78,12 +80,15 @@ pub struct Tree {
 impl Tree {
     #[cfg(any(unix, windows))]
     pub(crate) fn busy(self, cx: &solor::ReadContext<'_>) -> Result<bool> {
-        Ok(cx.read(self.drag)?.is_some() || cx.read(self.renaming)?.is_some())
+        Ok(cx.read(self.drag)?.is_some()
+            || cx.read(self.page_drag)?.is_some()
+            || cx.read(self.renaming)?.is_some())
     }
 
     pub fn new(cx: &mut Context<'_>) -> Self {
         Self {
             drag: cx.signal(None),
+            page_drag: cx.signal(None),
             last: cx.signal(None),
             renaming: cx.signal(None),
         }
@@ -97,8 +102,7 @@ impl Tree {
         else {
             return Ok(());
         };
-        cx.set(app.assets.sidebar, true)?;
-        cx.set(app.assets.visible, false)?;
+        app.show_assets(cx, false)?;
         cx.update_in_place(app.state, |s| {
             s.cancel_gesture();
             if let Some(e) = s.editor_mut() {
@@ -108,10 +112,18 @@ impl Tree {
         cx.set(self.renaming, Some(id))
     }
 
-    pub fn cancel_sort(self, event: &KeyEvent, cx: &mut Context<'_>) -> Result<bool> {
-        if event.key == Key::Escape && cx.read(self.drag)?.is_some() {
+    pub fn sorting(self, cx: &Context<'_>) -> Result<bool> {
+        Ok(cx.read(self.drag)?.is_some() || cx.read(self.page_drag)?.is_some())
+    }
+
+    pub fn cancel_sort(self, cx: &mut Context<'_>) -> Result<bool> {
+        if cx.read(self.drag)?.is_some() {
             cx.set(self.drag, None)?;
             cx.set(self.last, None)?;
+            return Ok(true);
+        }
+        if cx.read(self.page_drag)?.is_some() {
+            cx.set(self.page_drag, None)?;
             return Ok(true);
         }
         Ok(false)
@@ -125,6 +137,7 @@ impl Tree {
         cx: &mut Context<'_>,
     ) -> Result<bool> {
         if !event.is_primary_action()
+            || app.sidebar_dragging(cx)?
             || !cx
                 .read(app.state)?
                 .editor()
@@ -156,7 +169,7 @@ impl Tree {
             let selection = e.selection_ids();
             Some(Drag {
                 pointer: event.pointer_id(),
-                start_y: event.sample.position.y.get(),
+                start: event.sample.position,
                 parent: e.common_parent(&selection)?,
                 ids: selection.into_iter().collect(),
                 target: None,
@@ -185,23 +198,14 @@ impl Tree {
         else {
             return Ok(());
         };
-        if drag.target.is_none() && (event.sample.position.y.get() - drag.start_y).abs() < 4. {
+        if drag.target.is_none() && !super::moved(drag.start, event) {
             return Ok(());
         }
-        let local = event.local_position();
-        let y = index as f32 * ROW + local.y.get();
         let target = cx.read(app.state)?.editor().and_then(|e| {
-            let view = scroll.position()?;
-            let offset = y - view.offset_px as f32;
-            if !(0.0..view.viewport_height.get()).contains(&offset)
-                || !(0.0..event.bounds().size.width.get()).contains(&local.x.get())
-            {
-                return None;
-            }
+            let (row, above) = super::drop_row(event, index, ROW, scroll)?;
             let rows = e.layer_rows(&e.scene_index());
-            let id = rows.get((y / ROW) as usize)?.id;
-            (!drag.ids.contains(&id) && e.layer_parent(id) == drag.parent)
-                .then_some((id, y % ROW < ROW * 0.5))
+            let id = rows.get(row)?.id;
+            (!drag.ids.contains(&id) && e.layer_parent(id) == drag.parent).then_some((id, above))
         });
         if target != drag.target {
             let next = Drag {
@@ -291,8 +295,22 @@ impl Tree {
             Ok(())
         })
         .on_pointer_move(move |event, cx| self.update_drag(app, cx, index, event, &scroll))
-        .on_pointer_cancel(move |_, cx| cx.set(self.drag, None))
-        .on_pointer_up(move |event, cx| self.release(app, cx, event.pointer_id()))
+        .on_pointer_cancel(move |pointer, cx| {
+            if cx
+                .read(self.drag)?
+                .as_ref()
+                .is_some_and(|d| d.pointer == pointer)
+            {
+                self.cancel_sort(cx)?;
+            }
+            Ok(())
+        })
+        .on_pointer_up(move |event, cx| {
+            if event.is_primary_action() {
+                self.release(app, cx, event.pointer_id())?;
+            }
+            Ok(())
+        })
         .child(
             div()
                 .absolute()

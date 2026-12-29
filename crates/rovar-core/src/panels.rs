@@ -23,7 +23,7 @@ impl Side {
     }
 }
 
-#[derive(Clone)]
+#[derive(Clone, PartialEq)]
 pub struct Panels {
     left: f32,
     right: f32,

@@ -28,10 +28,7 @@ impl Endpoint {
             .derived(move |r| {
                 Ok(Ui {
                     busy: app.workspace_busy(r)? || *r.read(app.typing)?,
-                    insets: canvas::panel_insets(
-                        *r.read(app.assets.sidebar)?,
-                        *r.read(app.assets.inspector)?,
-                    ),
+                    insets: *r.read(app.panels.insets)?,
                 })
             })
             .expect("workspace controls");

@@ -9,7 +9,10 @@ use rovar_core::document::Page;
 use rovar_i18n::{message, t};
 use solor::{
     Context, Div, Instant, ListScrollHandle, ScrollAlignment, SharedString, Signal, Styled,
-    TextShaper, component, div, pointer::PointerId, px, rgba, text, uniform_list,
+    TextShaper, component, div,
+    layout::Origin,
+    pointer::{PointerEvent, PointerId},
+    px, rgba, text, uniform_list,
 };
 use solor_widgets::MenuItem;
 use std::time::Duration;
@@ -98,11 +101,54 @@ fn add_page(app: App, cx: &mut Context<'_>, source: Option<usize>) -> Result<()>
 }
 
 #[derive(Clone, Copy, PartialEq)]
-struct Drag {
+pub(super) struct Drag {
     pointer: PointerId,
     from: usize,
-    y: f32,
+    start: Origin,
+    position: Option<Origin>,
     slot: Option<usize>,
+}
+
+impl Drag {
+    fn update(&mut self, event: &PointerEvent, scroll: &ListScrollHandle) {
+        if self.position.is_none() && !super::moved(self.start, event) {
+            return;
+        }
+        self.position = Some(ui::drag_origin(event, self.start));
+        self.slot = super::drop_row(event, self.from, ROW, scroll)
+            .map(|(row, above)| row + usize::from(!above));
+    }
+}
+
+pub(super) fn drag_preview(app: App, cx: &mut Context<'_>) -> Div {
+    let drag = app.layers.page_drag;
+    let position = drag
+        .derived(cx, |d| d.and_then(|d| d.position))
+        .expect("page drag position");
+    let source = drag
+        .derived(cx, |d| d.map(|d| d.from))
+        .expect("page drag source");
+    let name = cx
+        .derived(move |r| {
+            let Some(&index) = r.read(source)?.as_ref() else {
+                return Ok(SharedString::default());
+            };
+            Ok(r.read(app.state)?
+                .editor()
+                .and_then(|e| e.pages.entries.get(index))
+                .map(|entry| SharedString::from(entry.page.name.clone()))
+                .unwrap_or_default())
+        })
+        .expect("dragged page name");
+    ui::drag_preview(position)
+        .max_w(px(246.))
+        .px(px(12.))
+        .py(px(8.))
+        .rounded(px(8.))
+        .bg(app.colors.selected)
+        .text_color(app.colors.text)
+        .text_size(px(12.))
+        .child(text(name).truncate())
 }
 
 #[derive(Clone, Copy)]
@@ -124,16 +170,29 @@ impl Panel {
             .map(|p| p.page.id.clone()))
     }
 
-    fn release(self, index: usize, pointer: PointerId, cx: &mut Context<'_>) -> Result<()> {
-        let Some(drag) = cx.read(self.drag)?.filter(|d| d.pointer == pointer) else {
+    fn release(
+        self,
+        event: &PointerEvent,
+        scroll: &ListScrollHandle,
+        cx: &mut Context<'_>,
+    ) -> Result<()> {
+        let Some(mut drag) = cx
+            .read(self.drag)?
+            .filter(|d| d.pointer == event.pointer_id())
+        else {
             return Ok(());
         };
         cx.set(self.drag, None)?;
+        drag.update(event, scroll);
+        let index = drag.from;
         let Some(id) = self.page(cx, index)? else {
             return Ok(());
         };
-        if let Some(slot) = drag.slot {
+        if drag.position.is_some() {
             cx.set(self.last, None)?;
+            let Some(slot) = drag.slot else {
+                return Ok(());
+            };
             return edit(self.app, cx, |e, _| {
                 let before = e.pages.entries.get(slot).map(|p| p.page.id.clone());
                 let Some(change) = e.pages.move_before(&id, before.as_deref()) else {
@@ -170,8 +229,9 @@ impl Panel {
         })
     }
 
-    fn entry(self, index: usize, cx: &mut Context<'_>) -> Div {
+    fn entry(self, index: usize, scroll: ListScrollHandle, cx: &mut Context<'_>) -> Div {
         let app = self.app;
+        let view = scroll.clone();
         let c = app.colors;
         let hover = cx.signal(false);
         let selected = self
@@ -228,7 +288,7 @@ impl Panel {
             )
             .child(text(name).flex_1().min_w(px(0.)).truncate())
             .on_pointer_down(move |event, cx| {
-                if event.is_primary_action() {
+                if event.is_primary_action() && !app.sidebar_dragging(cx)? {
                     cx.focus(app.focus)?;
                     cx.capture_pointer();
                     cx.set(
@@ -236,7 +296,8 @@ impl Panel {
                         Some(Drag {
                             pointer: event.pointer_id(),
                             from: index,
-                            y: event.content_position().y.get(),
+                            start: event.sample.position,
+                            position: None,
                             slot: None,
                         }),
                     )?;
@@ -250,18 +311,21 @@ impl Panel {
                 else {
                     return Ok(());
                 };
-                let y = event.content_position().y.get();
-                if drag.slot.is_none() && (y - drag.y).abs() < 4. {
-                    return Ok(());
-                }
-                let slot = (index as f32 + y / ROW)
-                    .round()
-                    .clamp(0., *cx.read(self.count)? as f32) as usize;
-                drag.slot = Some(slot);
+                drag.update(event, &view);
                 cx.set(self.drag, Some(drag))
             })
-            .on_pointer_up(move |event, cx| self.release(index, event.pointer_id(), cx))
-            .on_pointer_cancel(move |_, cx| cx.set(self.drag, None));
+            .on_pointer_up(move |event, cx| {
+                if event.is_primary_action() {
+                    self.release(event, &scroll, cx)?;
+                }
+                Ok(())
+            })
+            .on_pointer_cancel(move |pointer, cx| {
+                if cx.read(self.drag)?.is_some_and(|d| d.pointer == pointer) {
+                    cx.set(self.drag, None)?;
+                }
+                Ok(())
+            });
         let menu = ui::context_menu(
             app,
             item,
@@ -335,10 +399,22 @@ impl Panel {
 
 pub(super) fn panel(app: App, cx: &mut Context<'_>) -> Div {
     let c = app.colors;
-    let open = cx.signal(true);
+    let open = app
+        .panels
+        .view
+        .derived(cx, |s| !s.pages_collapsed)
+        .expect("pages expanded");
     let disclosure = open
         .derived(cx, |v| if *v { "chevron-down" } else { "chevron-right" })
         .expect("pages disclosure");
+    let heading = app.state.map(|s| {
+        if s.tab().is_some_and(|tab| tab.panels.pages_collapsed)
+            && let Some(editor) = s.editor()
+        {
+            return SharedString::from(&editor.pages.current().page.name);
+        }
+        SharedString::from(t("pages"))
+    });
     let panel = Panel {
         app,
         count: app.page_count,
@@ -348,11 +424,12 @@ pub(super) fn panel(app: App, cx: &mut Context<'_>) -> Div {
                 s.editor().and_then(|e| e.pages.index(&e.pages.active))
             })
             .expect("active page index"),
-        drag: cx.signal(None),
+        drag: app.layers.page_drag,
         last: cx.signal(None),
         renaming: cx.signal(None),
     };
     let scroll = ListScrollHandle::new();
+    let handle = scroll.clone();
     if let Some(index) = *cx.read(panel.active).expect("current page") {
         scroll.scroll_to(index, ScrollAlignment::Nearest);
     }
@@ -367,39 +444,47 @@ pub(super) fn panel(app: App, cx: &mut Context<'_>) -> Div {
         .items_stretch()
         .flex_shrink(0.)
         .bg(alpha(c.text, 6))
-        .rounded(px(12.))
-        .p(px(8.))
-        .gap(px(4.))
+        .rounded(px(13.))
+        .px(px(8.))
+        .pb(open.map(|v| px(if *v { 6. } else { 0. })))
         .child(
             row()
-                .h(px(28.))
+                .h(px(40.))
+                .px(px(2.))
+                .gap(px(6.))
                 .text_color(c.muted)
                 .child(
                     row()
-                        .gap(px(8.))
+                        .gap(px(7.))
                         .cursor_pointer()
                         .flex_1()
+                        .min_w(px(0.))
                         .child(icon(disclosure, 14.))
-                        .child(text(t("pages")))
-                        .on_click(move |cx| cx.update(open, |v| *v = !*v)),
+                        .child(text(heading).min_w(px(0.)).truncate())
+                        .on_click(move |cx| {
+                            app.update_panels(cx, |s| s.pages_collapsed = !s.pages_collapsed)
+                        }),
                 )
                 .child(ui::hint(
                     t("page-new"),
                     button(cx, c, "plus", 16.)
-                        .text_color(c.text)
+                        .size(px(26.))
+                        .rounded(px(6.))
+                        .text_color(c.muted)
                         .on_click(move |cx| {
-                            cx.set(open, true)?;
+                            app.update_panels(cx, |s| s.pages_collapsed = false)?;
                             add_page(app, cx, None)
                         }),
                 )),
         )
         .child(
             uniform_list(panel.count, px(ROW), move |index| {
-                component(move |cx| panel.entry(index, cx))
+                let scroll = handle.clone();
+                component(move |cx| panel.entry(index, scroll, cx))
             })
             .scroll_handle(&scroll)
             .display(open.map(|v| ui::show(*v)))
-            .h(panel.count.map(|n| px(ROW * (*n).min(5) as f32)))
+            .h(panel.count.map(|n| px((ROW * *n as f32).min(154.))))
             .flex_shrink(0.),
         )
 }

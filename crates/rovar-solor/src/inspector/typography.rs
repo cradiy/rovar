@@ -84,18 +84,14 @@ pub(super) fn view(app: App, cx: &mut Context<'_>) -> Div {
         cx,
         [
             ("baseline", "align-baseline", VerticalAlign::Baseline),
+            ("align-start-horizontal", "inline-top", VerticalAlign::Top),
             (
-                "align-vertical-distribute-start",
-                "inline-top",
-                VerticalAlign::Top,
-            ),
-            (
-                "align-vertical-distribute-center",
+                "align-center-horizontal",
                 "inline-center",
                 VerticalAlign::Center,
             ),
             (
-                "align-vertical-distribute-end",
+                "align-end-horizontal",
                 "inline-bottom",
                 VerticalAlign::Bottom,
             ),

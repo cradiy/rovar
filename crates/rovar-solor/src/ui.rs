@@ -1,5 +1,6 @@
 mod icons;
 mod menu;
+pub mod panels;
 use crate::app::App;
 pub use icons::Icons;
 pub(crate) use menu::Choices;
@@ -10,8 +11,8 @@ pub use menu::{
 };
 use rovar_i18n::t;
 use solor::{
-    Context, Div, Rgba, Signal, Styled, Svg, component, div, px, rgb, rgba, style::BoxShadow, svg,
-    text, text::TextInputState,
+    Context, Div, Rgba, Signal, Styled, Svg, component, div, layout::Origin, pointer::PointerEvent,
+    px, rgb, rgba, style::BoxShadow, svg, text, text::TextInputState,
 };
 use std::{cell::Cell, rc::Rc, time::Duration};
 
@@ -160,6 +161,37 @@ pub fn floating_layer() -> Div {
         .pointer_events(solor::style::PointerEvents::None)
 }
 
+pub fn floating_shadow() -> Rc<[BoxShadow]> {
+    let color = rgba(0x0000001a);
+    Rc::from([
+        BoxShadow::new(px(0.), px(10.), color)
+            .blur(px(15.))
+            .spread(px(-3.)),
+        BoxShadow::new(px(0.), px(4.), color)
+            .blur(px(6.))
+            .spread(px(-4.)),
+    ])
+}
+
+pub fn drag_origin(event: &PointerEvent, start: Origin) -> Origin {
+    let origin = event.bounds().origin;
+    let at = event.sample.position;
+    Origin {
+        x: origin.x + at.x - start.x,
+        y: origin.y + at.y - start.y - px(crate::chrome::HEIGHT),
+    }
+}
+
+pub fn drag_preview(position: Signal<Option<Origin>>) -> Div {
+    div()
+        .absolute()
+        .pointer_events(solor::style::PointerEvents::None)
+        .display(position.map(|p| show(p.is_some())))
+        .left(position.map(|p| p.unwrap_or_default().x))
+        .top(position.map(|p| p.unwrap_or_default().y))
+        .shadow(floating_shadow())
+}
+
 pub fn row() -> Div {
     div().flex_row().items_center()
 }
@@ -219,32 +251,6 @@ pub fn wide_hint(
         .min_w(px(0.))
         .items_stretch()
         .child(hint(label, target.w_full()))
-}
-
-pub fn expand_sidebar(
-    cx: &mut Context<'_>,
-    colors: Palette,
-    open: Signal<bool>,
-    left: bool,
-) -> Div {
-    let (icon, label) = if left {
-        ("chevrons-right", "expand-sidebar")
-    } else {
-        ("chevrons-left", "expand-properties")
-    };
-    let target = button(cx, colors, icon, 16.)
-        .size(px(38.))
-        .rounded(px(16.))
-        .on_click(move |cx| cx.set(open, true));
-    div()
-        .absolute()
-        .rounded(px(16.))
-        .bg(colors.panel)
-        .top(px(14.))
-        .when(left, |d| d.left(px(14.)))
-        .when(!left, |d| d.right(px(14.)))
-        .display(open.map(|v| show(!*v)))
-        .child(hint(t(label), target))
 }
 
 pub fn button(
@@ -401,24 +407,6 @@ pub fn dialog_choices(
                 .text_color(if delete { c.text } else { c.on_accent })
                 .on_click(confirm),
         )
-}
-
-pub fn sidebar(app: App, width: f32) -> Div {
-    let c = app.colors;
-    div()
-        .absolute()
-        .top(px(14.))
-        .bottom(px(18.))
-        .w(px(width))
-        .items_stretch()
-        .border(px(1.))
-        .border_color(alpha(c.text, 72))
-        .rounded(px(20.))
-        .p(px(8.))
-        .bg(alpha(c.panel, 245))
-        .backdrop_blur(px(32.))
-        .overflow_hidden()
-        .on_pointer_down(|_, _| Ok(()))
 }
 
 pub fn segment(
