@@ -496,6 +496,14 @@ fn list(app: App, cx: &mut Context<'_>, cache: Rc<ui::panels::Cache>) -> Div {
                 .on_click(move |cx| command.run(app, cx)),
         ));
     }
+    let handle = scroll.clone();
+    let list = uniform_list(rows, px(ROW), move |r| {
+        let scroll = handle.clone();
+        component(move |cx| layer(app, cx, scene, r, hovered, scroll))
+    })
+    .scroll_handle(&scroll)
+    .w_full()
+    .h_full();
     div()
         .items_stretch()
         .flex_1()
@@ -553,24 +561,11 @@ fn list(app: App, cx: &mut Context<'_>, cache: Rc<ui::panels::Cache>) -> Div {
         )
         .child(empty(c, "layers", t("layers-empty")).display(rows.map(|n| ui::show(*n == 0))))
         .child(
-            context_menu(
-                app,
-                move || {
-                    let handle = scroll.clone();
-                    uniform_list(rows, px(ROW), move |r| {
-                        let scroll = handle.clone();
-                        component(move |cx| layer(app, cx, scene, r, hovered, scroll))
-                    })
-                    .scroll_handle(&scroll)
-                    .w_full()
-                    .h_full()
-                },
-                MenuTarget::Layers(hovered),
-            )
-            .display(rows.map(|n| ui::show(*n > 0)))
-            .flex_1()
-            .min_h(px(0.))
-            .mt(px(8.)),
+            context_menu(app, cx, list, MenuTarget::Layers(hovered))
+                .display(rows.map(|n| ui::show(*n > 0)))
+                .flex_1()
+                .min_h(px(0.))
+                .mt(px(8.)),
         )
 }
 

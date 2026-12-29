@@ -5,6 +5,7 @@ pub use write::preview;
 use crate::{
     app::{App, Studio},
     canvas,
+    document::Canvas,
     media::{self, Picture, Source},
 };
 use anyhow::{Context as _, Result};
@@ -17,7 +18,7 @@ use rovar_core::{
 };
 use rovar_export::{Backend, Glyphs, Output};
 use rovar_i18n::{message, t};
-use solor::{Context, ImageAsset, Instant, SharedString, TextShaper};
+use solor::{Context, ImageAsset, Instant, TextShaper};
 use solor_widgets::MenuItem;
 
 pub struct Host;
@@ -105,38 +106,35 @@ pub fn start(app: App, cx: &mut Context<'_>, quick: Option<Format>) -> Result<()
     Ok(())
 }
 
-pub fn menu(app: App) -> MenuItem {
-    let media = |s: &Studio| {
-        s.editor().is_some_and(|e| {
-            let ids = e.selection_ids();
-            !ids.is_empty()
-                && e.shapes
-                    .iter()
-                    .filter(|shape| shape.kind.is_playable() && ids.contains(&shape.id))
-                    .count()
-                    == ids.len()
-        })
+pub fn menu(app: App, e: &Canvas) -> MenuItem {
+    let disabled = |s: &Studio| {
+        s.tab().is_none_or(|t| t.exporting)
+            || s.editor().is_none_or(|e| e.selection_ids().is_empty())
     };
+    let ids = e.selection_ids();
+    let media = !ids.is_empty()
+        && e.shapes
+            .iter()
+            .filter(|shape| shape.kind.is_playable() && ids.contains(&shape.id))
+            .count()
+            == ids.len();
+    let export = move |cx: &mut Context<'_>| start(app, cx, Some(Format::Png));
+    if media {
+        return MenuItem::action(t("export-video"), export)
+            .icon("download")
+            .disabled(app.state.map(disabled));
+    }
     MenuItem::submenu(
         t("export-selection"),
         vec![
-            MenuItem::action(
-                app.state.map(move |s| {
-                    SharedString::from(if media(s) { t("export-video") } else { "PNG" })
-                }),
-                move |cx| start(app, cx, Some(Format::Png)),
-            )
-            .icon("download"),
+            MenuItem::action("PNG", export)
+                .icon("download")
+                .disabled(app.state.map(disabled)),
             MenuItem::action("SVG", move |cx| start(app, cx, Some(Format::Svg)))
                 .icon("download")
-                .disabled(app.state.map(media)),
+                .disabled(app.state.map(disabled)),
         ],
     )
-    .icon("download")
-    .disabled(app.state.map(|s| {
-        s.tab().is_none_or(|t| t.exporting)
-            || s.editor().is_none_or(|e| e.selection_ids().is_empty())
-    }))
 }
 
 impl Backend for Host {

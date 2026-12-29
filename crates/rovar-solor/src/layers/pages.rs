@@ -1,21 +1,20 @@
 use crate::{
     app::App,
     canvas::measure,
-    document::{Asset, Canvas},
+    document::Canvas,
     ui::{self, alpha, button, icon, row},
 };
 use anyhow::Result;
 use rovar_core::document::Page;
 use rovar_i18n::{message, t};
 use solor::{
-    Context, Div, Instant, ListScrollHandle, ScrollAlignment, SharedString, Signal, Styled,
-    TextShaper, component, div,
+    Context, Div, ListScrollHandle, ScrollAlignment, SharedString, Signal, Styled, TextShaper,
+    component, div,
     layout::Origin,
     pointer::{PointerEvent, PointerId},
     px, rgba, text, uniform_list,
 };
 use solor_widgets::MenuItem;
-use std::time::Duration;
 
 const ROW: f32 = 34.;
 
@@ -45,27 +44,17 @@ pub fn delete_page(app: App, cx: &mut Context<'_>, id: &str) -> Result<()> {
     edit(app, cx, |e, shaper| e.remove_page(id, measure(shaper)))
 }
 
-fn destination(e: &Canvas, index: usize) -> Option<&Page<Asset>> {
-    let current = e.pages.index(&e.pages.active)?;
-    let entry = e.pages.entries.get(index + usize::from(index >= current))?;
-    Some(&entry.page)
-}
-
-pub fn destinations(app: App, count: usize) -> MenuItem {
-    let pages = (0..count.saturating_sub(1))
-        .map(|index| {
-            let label = app.state.map(move |s| {
-                s.editor()
-                    .and_then(|e| destination(e, index))
-                    .map(|page| SharedString::from(page.name.clone()))
-                    .unwrap_or_default()
-            });
-            MenuItem::action(label, move |cx| {
+pub fn destinations(app: App, e: &Canvas) -> MenuItem {
+    let pages = e
+        .pages
+        .entries
+        .iter()
+        .filter(|entry| entry.page.id != e.pages.active)
+        .map(|entry| {
+            let id = entry.page.id.clone();
+            MenuItem::action(entry.page.name.clone(), move |cx| {
                 edit(app, cx, |e, shaper| {
-                    let Some(page) = destination(e, index) else {
-                        return Ok(false);
-                    };
-                    e.move_selection_to_page(&page.id.clone(), measure(shaper))
+                    e.move_selection_to_page(&id, measure(shaper))
                 })
             })
         })
@@ -157,7 +146,7 @@ struct Panel {
     count: Signal<usize>,
     active: Signal<Option<usize>>,
     drag: Signal<Option<Drag>>,
-    last: Signal<Option<(usize, Instant)>>,
+    clicks: Signal<ui::DoubleClick<String>>,
     renaming: Signal<Option<String>>,
 }
 
@@ -189,7 +178,7 @@ impl Panel {
             return Ok(());
         };
         if drag.position.is_some() {
-            cx.set(self.last, None)?;
+            cx.read(self.clicks)?.clear();
             let Some(slot) = drag.slot else {
                 return Ok(());
             };
@@ -202,14 +191,9 @@ impl Panel {
                 Ok(true)
             });
         }
-        let now = Instant::now();
-        if cx.read(self.last)?.is_some_and(|(last, at)| {
-            index == last && now.duration_since(at) < Duration::from_millis(400)
-        }) {
-            cx.set(self.last, None)?;
+        if cx.read(self.clicks)?.press_at(id.clone(), drag.start) {
             return cx.set(self.renaming, Some(id));
         }
-        cx.set(self.last, Some((index, now)))?;
         edit(self.app, cx, |e, shaper| {
             e.switch_page(&id, measure(shaper))
         })
@@ -251,10 +235,10 @@ impl Panel {
             .expect("editing page");
         let bg = cx
             .derived(move |r| {
-                Ok(if *r.read(selected)? {
-                    alpha(c.accent, 25)
-                } else if *r.read(hover)? {
+                Ok(if *r.read(hover)? {
                     alpha(c.text, 10)
+                } else if *r.read(selected)? {
+                    alpha(c.accent, 25)
                 } else {
                     rgba(0)
                 })
@@ -286,9 +270,22 @@ impl Panel {
                     .rounded(px(2.))
                     .bg(selected.map(move |v| if *v { c.accent } else { rgba(0) })),
             )
-            .child(text(name).flex_1().min_w(px(0.)).truncate())
+            .child(
+                text(name)
+                    .flex_1()
+                    .min_w(px(0.))
+                    .truncate()
+                    .display(editing.map(|id| ui::show(id.is_none()))),
+            )
+            .child_when_some(editing, move |id| {
+                let id = id.clone();
+                component(move |cx| self.input(cx, id))
+            })
             .on_pointer_down(move |event, cx| {
-                if event.is_primary_action() && !app.sidebar_dragging(cx)? {
+                if event.is_primary_action()
+                    && cx.read(editing)?.is_none()
+                    && !app.sidebar_dragging(cx)?
+                {
                     cx.focus(app.focus)?;
                     cx.capture_pointer();
                     cx.set(
@@ -326,7 +323,7 @@ impl Panel {
                 }
                 Ok(())
             });
-        let menu = ui::context_menu(
+        let menu = ui::ContextKind::Page.wrap(
             app,
             item,
             vec![
@@ -365,35 +362,22 @@ impl Panel {
                 rgba(0)
             }
         });
-        div()
-            .items_stretch()
-            .h(px(ROW))
-            .child(
-                div()
-                    .items_stretch()
-                    .display(editing.map(|id| ui::show(id.is_none())))
-                    .child(menu),
-            )
-            .child_when_some(editing, move |id| {
-                let id = id.clone();
-                component(move |cx| self.input(cx, id))
-            })
-            .child(
-                div()
-                    .absolute()
-                    .left(px(0.))
-                    .right(px(0.))
-                    .h(px(2.))
-                    .rounded(px(1.))
-                    .top(self.drag.map(move |drag| {
-                        px(if drag.and_then(|d| d.slot) == Some(index) {
-                            0.
-                        } else {
-                            ROW - 2.
-                        })
-                    }))
-                    .bg(marker),
-            )
+        div().items_stretch().h(px(ROW)).child(menu).child(
+            div()
+                .absolute()
+                .left(px(0.))
+                .right(px(0.))
+                .h(px(2.))
+                .rounded(px(1.))
+                .top(self.drag.map(move |drag| {
+                    px(if drag.and_then(|d| d.slot) == Some(index) {
+                        0.
+                    } else {
+                        ROW - 2.
+                    })
+                }))
+                .bg(marker),
+        )
     }
 }
 
@@ -425,14 +409,11 @@ pub(super) fn panel(app: App, cx: &mut Context<'_>) -> Div {
             })
             .expect("active page index"),
         drag: app.layers.page_drag,
-        last: cx.signal(None),
+        clicks: cx.signal(ui::DoubleClick::default()),
         renaming: cx.signal(None),
     };
     let scroll = ListScrollHandle::new();
     let handle = scroll.clone();
-    if let Some(index) = *cx.read(panel.active).expect("current page") {
-        scroll.scroll_to(index, ScrollAlignment::Nearest);
-    }
     let reveal = scroll.clone();
     cx.subscribe(panel.active, move |active| {
         if let Some(index) = *active {

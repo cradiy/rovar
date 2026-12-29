@@ -362,7 +362,7 @@ pub(crate) fn view(app: App, cx: &mut Context<'_>) -> Div {
             state.map(Content::read),
             move |&body| {
                 Some(component(move |cx| match body {
-                    Content::Local => canvas::view(app),
+                    Content::Local => canvas::view(app, cx),
                     Content::Server => canvas::review(app, cx),
                     Content::Loading | Content::Failed | Content::Missing => {
                         let label = match body {

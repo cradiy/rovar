@@ -16,57 +16,140 @@ use solor::{
     OverlayPlacement, ParentElement, Signal, Styled, component, div, keyboard::Key, px, rgba,
     style::Cursor, text,
 };
-use solor_widgets::{ContextMenu, MenuItem};
+use solor_widgets::{ContextMenu, DropdownMenu, MenuItem, MenuItemState, MenuItemStyle, MenuStyle};
 
-pub fn context_menu(app: App, target: impl IntoElement, items: Vec<MenuItem>) -> impl IntoElement {
-    let menu = styled_menu(app, target, items);
-    component(move |cx| bind_menu(menu, cx.signal(false)))
+const MENU_MAX_HEIGHT: f32 = 500.;
+const MENU_PADDING: f32 = 5.;
+const MENU_OFFSET: f32 = 4.;
+
+#[derive(Clone, Copy, PartialEq)]
+pub enum ContextKind {
+    Editor {
+        row: solor::Pixels,
+        separator: solor::Pixels,
+    },
+    Page,
+    LibraryAsset,
+    Component,
+    Document,
 }
 
-pub fn bind_menu(menu: ContextMenu, open: Signal<bool>) -> ContextMenu {
-    menu.open(open)
-        .decorate(move |panel, _| context_panel(panel, open))
-}
+impl ContextKind {
+    pub fn editor(entries: usize, separators: usize) -> Self {
+        // Keep common selection commands in reach. Longer menus still scroll.
+        let rows = (entries - separators).max(1) as f32;
+        let space = MENU_MAX_HEIGHT - 2. * (MENU_PADDING + 1.);
+        let separator = ((space - rows * 20.) / separators.max(1) as f32).clamp(5., 11.);
+        let row = (space - separator * separators as f32) / rows;
+        Self::Editor {
+            row: px(row.clamp(19., 28.)),
+            separator: px(separator),
+        }
+    }
 
-pub fn context_panel(panel: Div, open: Signal<bool>) -> Div {
-    // Keep backdrop sampling outside the menu's entrance transform.
-    div()
-        .rounded(px(12.))
-        .backdrop_blur(px(20.))
-        .on_key_down(move |event, cx| {
-            // Workspace shortcuts can switch documents without unmounting the trigger.
-            if WorkspaceShortcut::from_key(event).is_some() {
-                cx.set(open, false)?;
-            } else {
-                cx.prevent_default();
-            }
-            Ok(())
+    pub fn wrap(
+        self,
+        app: App,
+        target: impl IntoElement,
+        items: Vec<MenuItem>,
+    ) -> impl IntoElement {
+        let menu = ContextMenu::new(target, items)
+            .max_height(px(MENU_MAX_HEIGHT))
+            .style_with(self.style(app.colors))
+            .item_style_with(self.item_style(app.colors));
+        component(move |cx| {
+            let open = cx.signal(false);
+            menu.open(open).decorate(move |panel, _| {
+                div()
+                    .pl(px(MENU_OFFSET))
+                    .pt(px(MENU_OFFSET))
+                    .child(self.panel(panel, open))
+            })
         })
-        .child(panel)
-}
+    }
 
-pub fn styled_menu(app: App, target: impl IntoElement, items: Vec<MenuItem>) -> ContextMenu {
-    let c = app.colors;
-    ContextMenu::new(target, items)
-        .style_with(move |s| {
-            s.min_width = px(238.).into();
-            s.bg = alpha(c.panel, 222).into();
-            s.padding = Edges::all(px(5.));
+    pub fn at_pointer(self, app: App, items: Vec<MenuItem>, open: Signal<bool>) -> DropdownMenu {
+        // The pointer is the anchor. The canvas and virtual list stay mounted
+        // while the menu contents are built from the current selection.
+        DropdownMenu::custom(items, |_| div().size(px(1.)))
+            .alignment(OverlayAlignment::Start)
+            .gap(px(MENU_OFFSET - 1.))
+            .open(open)
+            .max_height(px(MENU_MAX_HEIGHT))
+            .style_with(self.style(app.colors))
+            .item_style_with(self.item_style(app.colors))
+    }
+
+    fn radius(self) -> solor::Pixels {
+        px(if self == Self::Document { 10. } else { 12. })
+    }
+
+    pub fn panel(self, panel: Div, open: Signal<bool>) -> Div {
+        // Keep backdrop sampling outside the menu's entrance transform.
+        div()
+            .rounded(self.radius())
+            .shadow(super::floating_shadow())
+            .when(self != Self::Document, |d| d.backdrop_blur(px(16.)))
+            .on_key_down(move |event, cx| {
+                // Workspace shortcuts can switch documents without unmounting the trigger.
+                if WorkspaceShortcut::from_key(event).is_some() {
+                    cx.set(open, false)?;
+                } else {
+                    cx.prevent_default();
+                }
+                Ok(())
+            })
+            .child(panel)
+    }
+
+    pub fn height(self) -> solor::Pixels {
+        match self {
+            Self::Editor { row, .. } => row,
+            Self::Document => px(32.),
+            _ => px(28.),
+        }
+    }
+
+    fn style(self, c: Palette) -> impl Fn(&mut MenuStyle) {
+        let width = match self {
+            Self::Editor { .. } => 238.,
+            Self::Page => 210.,
+            Self::LibraryAsset => 194.,
+            Self::Component => 220.,
+            Self::Document => 206.,
+        };
+        move |s| {
+            s.min_width = px(width).into();
+            if self == Self::Document {
+                s.bg = c.panel.into();
+                s.border_color = alpha(c.text, 32);
+            } else {
+                s.bg = c.glass.into();
+                s.border_color = alpha(c.accent, 69);
+            }
+            s.padding = Edges::all(px(MENU_PADDING));
             s.gap = px(0.);
-            s.radius = px(12.);
-            s.border_color = alpha(c.accent, 69);
+            s.radius = self.radius();
             s.border_width = px(1.);
-            s.item_min_height = px(22.);
-            s.separator_py = px(4.);
+            s.item_min_height = self.height();
+            s.separator_height = px(1.);
+            s.separator_py = match self {
+                Self::Editor { separator, .. } => px((separator.get() - 1.) / 2.),
+                _ => px(4.),
+            };
             s.separator_color = alpha(c.accent, 40);
             s.focus_ring = Default::default();
-        })
-        .item_style_with(move |s, state| {
-            s.min_height = px(22.);
-            s.padding_y = px(2.);
+        }
+    }
+
+    fn item_style(self, c: Palette) -> impl Fn(&mut MenuItemStyle, MenuItemState) {
+        move |s, state| {
+            s.min_height = self.height();
+            s.padding_y = px(0.);
             s.gap = px(10.);
             s.radius = px(6.);
             s.font_size = px(12.);
+            s.shortcut_font_size = px(11.);
             s.font_weight = 400;
             s.icon_size = px(15.);
             if state.disabled {
@@ -81,7 +164,8 @@ pub fn styled_menu(app: App, target: impl IntoElement, items: Vec<MenuItem>) -> 
                 rgba(0)
             }
             .into();
-        })
+        }
+    }
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]

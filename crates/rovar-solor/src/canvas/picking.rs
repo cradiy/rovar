@@ -1,38 +1,41 @@
 use crate::{
     app::App,
     layers,
-    ui::{alpha, icon, row},
+    ui::{ContextKind, alpha, icon, row},
 };
 use anyhow::Result;
 use rovar_i18n::t;
 use solor::{
     AnchorHandle, AnchorOptions, Context, Div, ListScrollHandle, Overlay, OverlayAlignment,
     OverlayPlacement, ParentElement, ScrollAlignment, Signal, SignalVec, Styled, component, div,
-    keyboard::Key, px, rgba, text, uniform_list,
+    keyboard::Key, layout::Origin, px, rgba, text, uniform_list,
 };
-use solor_widgets::{MenuItem, ThemedScrollbar, Tooltip, TooltipSide};
-use std::time::Duration;
+use solor_widgets::{IconSource, MenuItem, ThemedScrollbar, Tooltip, TooltipSide};
+use std::{cell::Cell, rc::Rc, time::Duration};
 
-const ROW: f32 = 32.;
+const ROW: f32 = 28.;
+
+#[derive(Default)]
+pub(super) struct Trigger {
+    top: Cell<f32>,
+    center: Cell<Option<f32>>,
+}
 
 #[derive(Clone, Copy)]
 pub struct LayerPicker {
     pub(super) context: Signal<bool>,
+    pub(super) position: Signal<Origin>,
     hits: SignalVec<usize>,
-    empty: Signal<bool>,
     pub open: Signal<bool>,
     pub(super) preview: Signal<Option<(usize, usize)>>,
 }
 
 impl LayerPicker {
     pub fn new(cx: &mut Context<'_>) -> Self {
-        let hits = cx.signal_vec([]);
         Self {
             context: cx.signal(false),
-            hits,
-            empty: cx
-                .derived(move |r| Ok(hits.read_items(r)?.is_empty()))
-                .expect("layers at pointer"),
+            position: cx.signal(Origin::default()),
+            hits: cx.signal_vec([]),
             open: cx.signal(false),
             preview: cx.signal(None),
         }
@@ -42,17 +45,40 @@ impl LayerPicker {
         self.hits.splice(0..self.hits.items(cx)?.len(), ids, cx)
     }
 
-    pub(super) fn command(self) -> MenuItem {
-        MenuItem::action(t("select-layer"), move |cx| cx.set(self.open, true))
-            .icon("layers")
+    pub(super) fn command(self, cx: &Context<'_>) -> Option<(MenuItem, Rc<Trigger>)> {
+        if self.hits.items(cx).expect("layer candidates").is_empty() {
+            return None;
+        }
+        let trigger = Rc::new(Trigger::default());
+        let bounds = trigger.clone();
+        // The icon moves with its row when a long menu scrolls.
+        let glyph = IconSource::custom(move |icon, cx| {
+            let bounds = bounds.clone();
+            div()
+                .w_full()
+                .h_full()
+                .paint(move |cx| {
+                    let rect = cx.view_bounds();
+                    let center = rect.origin.y.get() + rect.size.height.get() / 2.;
+                    bounds.center.set(Some(center));
+                    Ok(())
+                })
+                .child(IconSource::from("layers").render(icon, cx))
+        });
+        let item = MenuItem::action(t("select-layer"), move |cx| cx.set(self.open, true))
+            .icon(glyph)
             .keep_open(true)
-            .shortcut("›")
-            .disabled(self.empty)
+            .shortcut("›");
+        Some((item, trigger))
     }
+}
 
-    pub(super) fn attach(self, app: App, panel: Div) -> Div {
+impl Trigger {
+    pub(super) fn attach(self: Rc<Self>, app: App, panel: Div, kind: ContextKind) -> Div {
+        let picker = app.picker;
         let anchor = AnchorHandle::new();
-        let list = Overlay::new(self.open, move || component(move |cx| self.list(app, cx)))
+        let content = move || component(move |cx| picker.list(app, cx));
+        let list = Overlay::new(picker.open, content)
             .anchored(
                 anchor,
                 AnchorOptions::new()
@@ -66,10 +92,33 @@ impl LayerPicker {
             .restore_focus(true)
             .dismiss_on_escape(true)
             .dismiss_on_outside_pointer(false)
-            .on_dismiss(move |cx| self.dismiss(cx));
-        panel.track_anchor(anchor).overlay(list)
+            .on_dismiss(move |cx| picker.dismiss(cx));
+        let bounds = self.clone();
+        div()
+            .child(panel)
+            .paint(move |cx| {
+                bounds.top.set(cx.view_bounds().origin.y.get());
+                Ok(())
+            })
+            .track_anchor(anchor)
+            .on_hover_position(move |position, cx| {
+                if let Some(hover) = position
+                    && let Some(center) = self.center.get()
+                {
+                    let y = self.top.get() + hover.position.y.get();
+                    if (center - y).abs() < kind.height().get() / 2. {
+                        cx.set(picker.open, true)?;
+                    } else if *cx.read(picker.open)? && y > center {
+                        picker.dismiss(cx)?;
+                    }
+                }
+                Ok(())
+            })
+            .overlay(list)
     }
+}
 
+impl LayerPicker {
     fn dismiss(self, cx: &mut Context<'_>) -> Result<()> {
         cx.set(self.preview, None)?;
         cx.set(self.open, false)
@@ -188,7 +237,7 @@ impl LayerPicker {
             .w_full()
             .h(px(ROW))
             .px(px(10.))
-            .gap(px(10.))
+            .gap(px(8.))
             .rounded(px(6.))
             .text_color(if locked { c.muted } else { c.text })
             .bg(self.preview.map(move |focus| {
@@ -204,15 +253,26 @@ impl LayerPicker {
                 }
                 Ok(())
             })
-            .child(icon(symbol, 15.))
+            .child(icon(symbol, 14.))
             .child(
                 div()
                     .flex_1()
                     .min_w(px(0.))
                     .items_stretch()
-                    .child(text(name).text_size(px(12.)).truncate())
+                    .child(
+                        text(name)
+                            .text_size(px(12.))
+                            .line_height(px(14.))
+                            .truncate(),
+                    )
                     .when(!path.is_empty(), |el| {
-                        el.child(text(path).text_size(px(10.)).text_color(c.muted).truncate())
+                        el.child(
+                            text(path)
+                                .text_size(px(10.))
+                                .line_height(px(11.))
+                                .text_color(c.muted)
+                                .truncate(),
+                        )
                     }),
             );
         if locked || selected {

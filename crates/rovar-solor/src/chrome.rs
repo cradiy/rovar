@@ -181,14 +181,12 @@ pub fn titlebar(app: App, cx: &mut Context<'_>) -> Div {
                     .records
                     .begin_rename(app, std::path::Path::new(id.as_str()), cx);
             }
-            cx.focus(app.focus)?;
-            cx.update_in_place(app.state, |studio| {
-                let index = studio
-                    .tabs
-                    .iter()
-                    .position(|tab| tab.file.path.to_string_lossy() == id.as_str());
-                studio.activate(index);
-            })
+            let index = cx
+                .read(app.state)?
+                .tabs
+                .iter()
+                .position(|tab| tab.file.path.to_string_lossy() == id.as_str());
+            app.select_tab(cx, index)
         })
         .on_reorder(move |from, to, cx| {
             tabs.move_item(from, to, cx)?;
@@ -324,10 +322,7 @@ pub fn titlebar(app: App, cx: &mut Context<'_>) -> Div {
         .on_hover(move |over, cx| cx.set(home_hover, over))
         .text_color(active.map(move |a| if a.is_none() { c.accent } else { c.muted }))
         .child(icon("house", 17.))
-        .on_click(move |cx| {
-            cx.focus(app.focus)?;
-            cx.update_in_place(app.state, |s| s.activate(None))
-        });
+        .on_click(move |cx| app.select_tab(cx, None));
     row()
         .pl(px(10.))
         .pr(px(10.))

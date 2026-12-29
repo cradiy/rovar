@@ -1,6 +1,6 @@
 use super::{
     interaction::{commit_shape, shape, split},
-    toolbar::{ToolGroup, info},
+    toolbar::info,
 };
 use crate::app::App;
 use anyhow::Result;
@@ -25,14 +25,30 @@ pub(super) fn media_kind(tool: Tool) -> Option<ShapeKind> {
 }
 
 pub(super) fn menu(app: App) -> MenuItem {
-    let items = [Tool::Board, Tool::Text]
-        .into_iter()
-        .chain(ToolGroup::Shapes.items().iter().copied())
-        .map(|tool| {
-            let item = info(tool);
-            MenuItem::action(t(item.label), move |cx| insert(app, cx, tool)).icon(item.icon)
-        })
-        .collect();
+    let action = |tool| {
+        let item = info(tool);
+        let label = if tool == Tool::Svg {
+            "SVG"
+        } else {
+            t(item.label)
+        };
+        MenuItem::action(label, move |cx| insert(app, cx, tool)).icon(item.icon)
+    };
+    let items = vec![
+        action(Tool::Board),
+        action(Tool::Text),
+        action(Tool::Rectangle),
+        action(Tool::Ellipse),
+        action(Tool::Line),
+        action(Tool::Arrow),
+        action(Tool::Polygon),
+        action(Tool::Star),
+        MenuItem::separator(),
+        action(Tool::Image),
+        action(Tool::Svg),
+        action(Tool::Video),
+        action(Tool::Audio),
+    ];
     MenuItem::submenu(t("context-create"), items).icon("plus")
 }
 

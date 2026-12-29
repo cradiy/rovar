@@ -266,26 +266,27 @@ fn selected(s: &Studio) -> Option<(usize, &rovar_core::components::Binding)> {
     (s.gesture.idle() && e.layer_editable(root)).then_some((root, binding))
 }
 
-pub fn menu(app: App) -> MenuItem {
-    MenuItem::submenu(
-        t("assets-components"),
-        vec![
+pub fn component_actions(app: App, e: &Canvas, inactive: Option<usize>, items: &mut Vec<MenuItem>) {
+    if e.can_create_component() {
+        items.push(
             MenuItem::action(t("component-create"), move |cx| create(app, cx))
                 .icon("component")
                 .disabled(app.assets.can_create.map(|enabled| !enabled)),
-            MenuItem::action(t("component-save-local"), move |cx| save_selection(app, cx))
-                .icon("save")
-                .disabled(app.assets.can_save.map(|enabled| !enabled)),
-            MenuItem::separator(),
-            MenuItem::action(t("component-edit-main"), move |cx| {
-                if let Some((_, binding)) = selected(cx.read(app.state)?) {
-                    let id = binding.component.clone();
-                    edit_main(app, cx, &id)?;
-                }
-                Ok(())
-            })
-            .icon("pencil")
-            .disabled(app.state.map(|s| selected(s).is_none_or(|(_, b)| b.master))),
+        );
+    }
+    let Some(binding) = inactive
+        .or_else(|| e.single_selection())
+        .and_then(|id| e.hierarchy.components.get(&id))
+    else {
+        return;
+    };
+    if !binding.master {
+        let id = binding.component.clone();
+        items.push(
+            MenuItem::action(t("component-edit-main"), move |cx| edit_main(app, cx, &id))
+                .icon("pencil"),
+        );
+        items.push(
             MenuItem::action(t("component-reset"), move |cx| {
                 layers::edit(app, cx, |e, _| {
                     let Some((root, binding)) = e.selected_component() else {
@@ -309,17 +310,18 @@ pub fn menu(app: App) -> MenuItem {
                         })
                 })
             })),
-            MenuItem::action(t("component-detach"), move |cx| {
-                layers::edit(app, cx, |e, _| {
-                    let Some((root, _)) = e.selected_component() else {
-                        return Ok(false);
-                    };
-                    Ok(e.detach_component(root))
-                })
+        );
+    }
+    items.push(
+        MenuItem::action(t("component-detach"), move |cx| {
+            layers::edit(app, cx, |e, _| {
+                let Some((root, _)) = e.selected_component() else {
+                    return Ok(false);
+                };
+                Ok(e.detach_component(root))
             })
-            .icon("unlink")
-            .disabled(app.state.map(|s| selected(s).is_none())),
-        ],
-    )
-    .icon("component")
+        })
+        .icon("unlink")
+        .disabled(app.state.map(|s| selected(s).is_none())),
+    );
 }

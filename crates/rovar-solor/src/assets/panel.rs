@@ -377,16 +377,17 @@ fn tile(app: App, cx: &mut Context<'_>, card: Card) -> Div {
     };
     let menu = card.menu(app);
     let local = card.scope == Scope::Library;
+    let kind = if local {
+        ui::ContextKind::LibraryAsset
+    } else {
+        ui::ContextKind::Component
+    };
     div()
         .w_full()
         .min_w(px(0.))
         .items_stretch()
         .inert(app.state.map(move |s| local && s.catalog.busy))
-        .child(ui::context_menu(
-            app,
-            draggable(app, cx, card, image, body),
-            menu,
-        ))
+        .child(kind.wrap(app, draggable(app, cx, card, image, body), menu))
 }
 
 fn names<'a>(s: &'a Studio, query: &'a str) -> impl Iterator<Item = (&'a String, String)> + 'a {

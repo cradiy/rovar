@@ -26,7 +26,7 @@ use crate::{app::App, ui::icon};
 use anyhow::Result;
 use rovar_core::{geometry::Point, tools::Tool};
 use rovar_i18n::t;
-use solor::{Context, Div, Styled, component, div, px, text};
+use solor::{Context, Div, Styled, div, px, text};
 
 pub fn choose(app: App, cx: &mut Context<'_>, tool: Tool) -> Result<()> {
     cx.set(app.menu, None)?;
@@ -164,19 +164,16 @@ impl Inline {
     }
 }
 
-pub fn view(app: App) -> Div {
+pub fn view(app: App, cx: &mut Context<'_>) -> Div {
+    let canvas = surface(app, cx);
     div()
         .absolute()
         .inset(px(0.))
         .overflow_hidden()
         .child(
-            context_menu(
-                app,
-                move || component(move |cx| surface(app, cx)),
-                MenuTarget::Canvas,
-            )
-            .absolute()
-            .inset(px(0.)),
+            context_menu(app, cx, canvas, MenuTarget::Canvas)
+                .absolute()
+                .inset(px(0.)),
         )
         .child_when_some(app.state.map(|s| s.gesture.inline), move |&input| {
             input.input(app)

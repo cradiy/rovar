@@ -3,14 +3,14 @@ use crate::{app::App, canvas::select, document::Canvas, ui};
 use anyhow::Result;
 use rovar_core::tools::Tool;
 use solor::{
-    Context, Div, Instant, ListScrollHandle, SharedString, Signal, Styled, component, div,
+    Context, Div, ListScrollHandle, SharedString, Signal, Styled, component, div,
     keyboard::Key,
     layout::Origin,
     pointer::{PointerEvent, PointerId},
     px, text,
     text::TextInputState,
 };
-use std::{rc::Rc, time::Duration};
+use std::rc::Rc;
 
 pub(super) fn input<T: PartialEq + 'static>(
     app: App,
@@ -24,8 +24,13 @@ pub(super) fn input<T: PartialEq + 'static>(
     input.select_all();
     let draft = cx.signal(input);
     ui::input_frame(app, cx)
-        .px(px(8.))
-        .w_full()
+        .restore_focus(true)
+        .flex_1()
+        .h(px(26.))
+        .px(px(3.))
+        .rounded(px(4.))
+        .text_color(app.colors.text)
+        .on_pointer_down(|_, _| Ok(()))
         .on_key_down(move |event, cx| {
             if event.key == Key::Escape {
                 cx.set(editing, None)?;
@@ -73,7 +78,7 @@ struct Drag {
 pub struct Tree {
     drag: Signal<Option<Drag>>,
     pub(super) page_drag: Signal<Option<super::pages::Drag>>,
-    last: Signal<Option<(usize, Instant)>>,
+    clicks: Signal<ui::DoubleClick<(uuid::Uuid, usize, usize)>>,
     renaming: Signal<Option<usize>>,
 }
 
@@ -89,7 +94,7 @@ impl Tree {
         Self {
             drag: cx.signal(None),
             page_drag: cx.signal(None),
-            last: cx.signal(None),
+            clicks: cx.signal(ui::DoubleClick::default()),
             renaming: cx.signal(None),
         }
     }
@@ -119,7 +124,7 @@ impl Tree {
     pub fn cancel_sort(self, cx: &mut Context<'_>) -> Result<bool> {
         if cx.read(self.drag)?.is_some() {
             cx.set(self.drag, None)?;
-            cx.set(self.last, None)?;
+            cx.read(self.clicks)?.clear();
             return Ok(true);
         }
         if cx.read(self.page_drag)?.is_some() {
@@ -136,22 +141,25 @@ impl Tree {
         event: &PointerEvent,
         cx: &mut Context<'_>,
     ) -> Result<bool> {
-        if !event.is_primary_action()
-            || app.sidebar_dragging(cx)?
-            || !cx
-                .read(app.state)?
-                .editor()
-                .is_some_and(|e| e.layer_editable(id))
-        {
+        if !event.is_primary_action() || app.sidebar_dragging(cx)? {
+            return Ok(false);
+        }
+        let studio = cx.read(app.state)?;
+        let Some((tab, editor)) = studio.tab().zip(studio.editor()) else {
+            return Ok(false);
+        };
+        if !editor.layer_editable(id) {
             return Ok(false);
         }
         let shift = event.sample.modifiers.shift;
-        let now = Instant::now();
-        let double = !shift
-            && cx.read(self.last)?.is_some_and(|(last, time)| {
-                id == last && now.duration_since(time) < Duration::from_millis(400)
-            });
-        cx.set(self.last, (!double && !shift).then_some((id, now)))?;
+        let clicks = cx.read(self.clicks)?;
+        let double = if shift {
+            clicks.clear();
+            false
+        } else {
+            let key = (tab.token, editor.pages.generation, id);
+            clicks.press_at(key, event.sample.position)
+        };
         cx.focus(app.focus)?;
         let drag = cx.update_in_place(app.state, |s| {
             if s.gesture.text.is_some() || s.gesture.crop.is_some() || !s.gesture.idle() {
@@ -214,9 +222,7 @@ impl Tree {
             };
             cx.set(self.drag, Some(next))?;
         }
-        if cx.read(self.last)?.is_some() {
-            cx.set(self.last, None)?;
-        }
+        cx.read(self.clicks)?.clear();
         Ok(())
     }
 
@@ -261,11 +267,6 @@ impl Tree {
                     input(app, cx, self.renaming, id, name, |e, &id, name| {
                         e.rename_layer(id, name)
                     })
-                    .on_pointer_down(|_, _| Ok(()))
-                    .h(px(26.))
-                    .px(px(3.))
-                    .rounded(px(4.))
-                    .text_color(app.colors.text)
                 })
             })
     }

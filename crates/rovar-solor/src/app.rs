@@ -76,6 +76,7 @@ pub struct App {
     pub error: Signal<String>,
     open_failed: Signal<bool>,
     pub typing: Signal<bool>,
+    pending_action: Signal<Option<FocusAction>>,
     pub colors: Palette,
     pub home: home::Files,
     pub server_dialog: Signal<bool>,
@@ -97,6 +98,8 @@ enum Page {
     Workspace(FocusHandle),
     Settings,
 }
+
+type FocusAction = Box<dyn FnOnce(&mut Context<'_>) -> Result<()>>;
 
 enum Request {
     #[cfg(any(target_os = "linux", target_os = "macos"))]
@@ -463,12 +466,35 @@ impl App {
         })
     }
 
-    pub fn new_tab(self, cx: &mut Context<'_>) -> Result<()> {
-        cx.set(self.menu, None)?;
+    /// Solor dispatches blur after the event callback. Let the field commit to
+    /// its original selection before switching layers or documents.
+    pub(crate) fn after_input(
+        self,
+        cx: &mut Context<'_>,
+        action: impl FnOnce(&mut Context<'_>) -> Result<()> + 'static,
+    ) -> Result<()> {
         cx.focus(self.focus)?;
-        let header = cx.update_in_place(self.state, |studio| studio.create(None))?;
-        self.headers.push(header, cx)?;
-        Ok(())
+        if *cx.read(self.typing)? {
+            cx.update_in_place(self.pending_action, |slot| *slot = Some(Box::new(action)))
+        } else {
+            action(cx)
+        }
+    }
+
+    pub fn new_tab(self, cx: &mut Context<'_>) -> Result<()> {
+        self.after_input(cx, move |cx| {
+            cx.set(self.menu, None)?;
+            let header = cx.update_in_place(self.state, |s| s.create(None))?;
+            self.headers.push(header, cx)?;
+            Ok(())
+        })
+    }
+
+    pub(crate) fn select_tab(self, cx: &mut Context<'_>, index: Option<usize>) -> Result<()> {
+        self.after_input(cx, move |cx| {
+            cx.set(self.menu, None)?;
+            cx.update_in_place(self.state, |s| s.activate(index))
+        })
     }
 
     pub fn open_recent(self, file: Recent, cx: &mut Context<'_>) -> Result<()> {
@@ -1400,6 +1426,7 @@ fn workspace(
                     #[cfg(target_family = "wasm")]
                     fonts: cx.signal_vec(canvas::typography::browser_families()),
                     typing: cx.signal(false),
+                    pending_action: cx.signal(None),
                 };
                 #[cfg(any(unix, windows))]
                 if matches!(page, Page::Workspace(_)) {
@@ -1500,11 +1527,10 @@ impl WorkspaceShortcut {
     fn run(self, app: App, cx: &mut Context<'_>) -> Result<()> {
         match self {
             Self::New => app.new_tab(cx),
-            Self::CycleTab { reverse } => {
+            Self::CycleTab { reverse } => app.after_input(cx, move |cx| {
                 cx.set(app.menu, None)?;
-                cx.focus(app.focus)?;
                 cx.update_in_place(app.state, |s| s.cycle_tab(reverse))
-            }
+            }),
             Self::Open => app.choose_file(cx),
             Self::Save => app.save(cx),
             Self::Export => app.export(cx),
@@ -1553,6 +1579,12 @@ fn shell(app: App, cx: &mut Context<'_>, frame: &chrome::Frame) -> solor::Div {
         .track_focus(app.focus)
         .focusable()
         .auto_focus()
+        .on_focus(move |cx| {
+            if let Some(action) = cx.update_in_place(app.pending_action, Option::take)? {
+                action(cx)?;
+            }
+            Ok(())
+        })
         .on_focus_within(move |within, cx| {
             if !within {
                 app.cancel_sidebar_drag(cx)?;
@@ -1711,7 +1743,7 @@ fn editor_page(app: App) -> impl Render {
             .flex_1()
             .min_h(px(0.))
             .overflow_hidden()
-            .child(canvas::view(app))
+            .child(canvas::view(app, cx))
             .child(layers::sidebar(app, cx))
             .child(inspector::sidebar(app, cx))
             .child(

@@ -336,5 +336,5 @@ pub fn menu(app: App, target: Div, path: PathBuf, source: Source) -> impl solor:
             );
         }
     }
-    ui::context_menu(app, target, items)
+    ui::ContextKind::Document.wrap(app, target, items)
 }

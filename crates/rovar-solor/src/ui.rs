@@ -6,9 +6,7 @@ pub use icons::Icons;
 pub(crate) use menu::Choices;
 #[cfg(any(target_os = "macos", target_os = "linux"))]
 pub use menu::NativeMenu;
-pub use menu::{
-    Menu, bind_menu, context_menu, context_panel, menu_button, shortcut_label, styled_menu,
-};
+pub use menu::{ContextKind, Menu, menu_button, shortcut_label};
 use rovar_i18n::t;
 use solor::{
     Context, Div, Rgba, Signal, Styled, Svg, component, div, layout::Origin, pointer::PointerEvent,
@@ -17,16 +15,20 @@ use solor::{
 use std::{cell::Cell, rc::Rc, time::Duration};
 
 #[derive(Default)]
-pub struct DoubleClick(Cell<Option<(solor::Instant, usize, rovar_core::geometry::Point)>>);
+pub struct DoubleClick<T>(Cell<Option<(solor::Instant, T, rovar_core::geometry::Point)>>);
 
-impl DoubleClick {
+impl<T: PartialEq> DoubleClick<T> {
     pub fn clear(&self) {
         self.0.set(None);
     }
 
-    pub fn press(&self, id: usize, at: rovar_core::geometry::Point) -> bool {
+    pub fn press_at(&self, id: T, at: Origin) -> bool {
+        self.press(id, rovar_core::geometry::point(at.x.get(), at.y.get()))
+    }
+
+    pub fn press(&self, id: T, at: rovar_core::geometry::Point) -> bool {
         let now = solor::Instant::now();
-        let double = self.0.get().is_some_and(|(time, last, p)| {
+        let double = self.0.take().is_some_and(|(time, last, p)| {
             let d = at - p;
             last == id
                 && now.duration_since(time) < Duration::from_millis(400)

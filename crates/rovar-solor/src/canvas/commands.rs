@@ -9,19 +9,17 @@ use rovar_core::{
 };
 use rovar_i18n::{message, t};
 use solor::{
-    Context, Element, IntoElement, SharedString, Signal, Styled, element,
+    Context, Div, IntoElement, Signal, Styled, component, div,
     keyboard::{
         Key,
         Modifier::{Secondary, Shift},
     },
-    layout::{
-        self, LayoutContext, LayoutNode, LayoutOutput, MeasureContext, Metrics, Origin, Query, Size,
-    },
+    layout::Origin,
     pointer::Modifiers,
     px,
 };
 use solor_widgets::MenuItem;
-use std::{cell::Cell, rc::Rc};
+use std::cell::Cell;
 
 #[derive(Clone, Copy)]
 pub enum Edit {
@@ -219,17 +217,15 @@ fn flags(studio: &Studio, visibility: bool) -> Option<(Vec<usize>, bool)> {
     Some((ids, active))
 }
 
-fn toggle(app: App, visibility: bool) -> MenuItem {
-    let label = app.state.map(move |s| {
-        let active = flags(s, visibility).is_some_and(|(_, active)| active);
-        SharedString::from(t(match (visibility, active) {
-            (true, true) => "show",
-            (true, false) => "hide",
-            (false, true) => "unlock",
-            (false, false) => "lock",
-        }))
-    });
-    MenuItem::action(label, move |cx| {
+fn toggle(app: App, studio: &Studio, visibility: bool) -> MenuItem {
+    let active = flags(studio, visibility).is_some_and(|(_, active)| active);
+    let (label, icon) = match (visibility, active) {
+        (true, true) => ("show", "eye"),
+        (true, false) => ("hide", "eye-off"),
+        (false, true) => ("unlock", "lock-open"),
+        (false, false) => ("lock", "lock"),
+    };
+    MenuItem::action(t(label), move |cx| {
         let Some((ids, active)) = flags(cx.read(app.state)?, visibility) else {
             return Ok(());
         };
@@ -238,37 +234,9 @@ fn toggle(app: App, visibility: bool) -> MenuItem {
             e.select_layers(e.selection_ids());
         })
     })
-    .icon(if visibility { "eye-off" } else { "lock" })
+    .icon(icon)
     .disabled(app.state.map(move |s| flags(s, visibility).is_none()))
 }
-
-// ContextMenu's trigger wraps its contents. Both viewports need the entire assigned extent.
-struct MenuViewport;
-
-impl LayoutNode for MenuViewport {
-    fn measure(&mut self, _: &mut MeasureContext<'_, '_>, query: Query) -> layout::Result<Metrics> {
-        Ok(Metrics {
-            size: Size {
-                width: query.resolve(px(0.)),
-                height: px(0.),
-            },
-            baseline: None,
-        })
-    }
-    fn layout(
-        &mut self,
-        cx: &mut LayoutContext<'_, '_>,
-        assigned: Size,
-    ) -> layout::Result<LayoutOutput> {
-        cx.layout_child(0, assigned)?;
-        cx.place_child(0, Origin::default())?;
-        Ok(LayoutOutput {
-            content: assigned,
-            baseline: None,
-        })
-    }
-}
-impl Element for MenuViewport {}
 
 #[derive(Clone, Copy)]
 pub enum MenuTarget {
@@ -276,8 +244,17 @@ pub enum MenuTarget {
     Layers(Signal<Option<usize>>),
 }
 
-fn items(app: App, count: usize, source: MenuTarget, vector: bool) -> Vec<MenuItem> {
+fn items(
+    app: App,
+    cx: &Context<'_>,
+    source: MenuTarget,
+    picker: Option<MenuItem>,
+) -> (ui::ContextKind, Vec<MenuItem>) {
     use Edit::*;
+    let studio = cx.read(app.state).expect("workspace");
+    let Some(e) = studio.editor() else {
+        return (ui::ContextKind::editor(0, 0), Vec::new());
+    };
     let item = |id, icon: &'static str, command: Edit| {
         MenuItem::action(t(id), move |cx| command.run(app, cx))
             .disabled(app.state.map(move |s| !command.enabled(s)))
@@ -300,31 +277,46 @@ fn items(app: App, count: usize, source: MenuTarget, vector: bool) -> Vec<MenuIt
         item("flip-horizontal", "flip-horizontal-2", FlipHorizontal).shortcut(Key::H.with(Shift)),
         item("flip-vertical", "flip-vertical-2", FlipVertical).shortcut(Key::V.with(Shift)),
     ];
-    let operations = Operation::ALL
-        .into_iter()
-        .map(|op| {
-            MenuItem::radio(
-                t(op.key()),
-                app.composition
-                    .map(move |state| state.operation == Some(op)),
-                move |cx| Boolean(op).run(app, cx),
-            )
-        })
-        .collect();
-    let no_selection = |s: &Studio| !Copy.enabled(s);
     let mut items = Vec::new();
+    let mut separators = 0;
+    let mut separator = || {
+        separators += 1;
+        MenuItem::separator()
+    };
     if matches!(source, MenuTarget::Canvas) {
-        items.push(app.picker.command());
-        items.push(super::create::menu(app));
-        if vector {
-            items.push(super::vector::menu(app));
+        if let Some(command) = picker {
+            items.push(command);
+            items.push(separator());
         }
-        items.push(MenuItem::separator());
+        items.push(super::create::menu(app));
+        items.push(separator());
+    }
+    if e.can_boolean() {
+        let operations = Operation::ALL
+            .into_iter()
+            .map(|op| {
+                MenuItem::radio(
+                    t(op.key()),
+                    app.composition
+                        .map(move |state| state.operation == Some(op)),
+                    move |cx| Boolean(op).run(app, cx),
+                )
+            })
+            .collect();
+        items.push(MenuItem::submenu(t("boolean-operations"), operations));
+    }
+    if Mask.enabled(studio) {
+        let label = if e.selected_mask().is_some() {
+            "mask-release"
+        } else {
+            "mask-create"
+        };
+        items.push(item(label, "scan", Mask));
     }
     items.extend([
         item("undo", "undo-2", Undo).shortcut(Key::Z.with(Secondary)),
         item("redo", "redo-2", Redo).shortcut(Key::Z.with(Secondary).with(Shift)),
-        MenuItem::separator(),
+        separator(),
         item("cut", "scissors", Cut).shortcut(Key::X.with(Secondary)),
         item("copy", "copy", Copy).shortcut(Key::C.with(Secondary)),
         item("paste", "clipboard", Paste).shortcut(Key::V.with(Secondary)),
@@ -332,115 +324,107 @@ fn items(app: App, count: usize, source: MenuTarget, vector: bool) -> Vec<MenuIt
             .shortcut(Key::V.with(Secondary).with(Shift)),
         item("duplicate", "copy-plus", Duplicate).shortcut(Key::D.with(Secondary)),
         item("rename", "pencil", Rename).shortcut(Key::F2),
-        crate::assets::menu(app),
-        MenuItem::separator(),
-        item("group", "group", Group).shortcut(Key::G.with(Secondary)),
-        item("ungroup", "ungroup", Ungroup).shortcut(Key::G.with(Secondary).with(Shift)),
-        MenuItem::action(
-            app.state.map(|s| {
-                SharedString::from(t(if s.editor().is_some_and(|e| e.has_auto_layout()) {
-                    "layout-disable"
-                } else {
-                    "layout-enable"
-                }))
-            }),
-            move |cx| AutoLayout.run(app, cx),
-        )
-        .icon("columns-3")
-        .shortcut(Key::A.with(Shift))
-        .disabled(app.state.map(|s| !AutoLayout.enabled(s))),
-        MenuItem::submenu(t("boolean-operations"), operations)
-            .icon("combine")
-            .disabled(app.composition.map(|state| !state.boolean)),
-        MenuItem::action(
-            app.composition.map(|state| {
-                SharedString::from(t(if state.masked {
-                    "mask-release"
-                } else {
-                    "mask-create"
-                }))
-            }),
-            move |cx| Mask.run(app, cx),
-        )
-        .icon("scan")
-        .disabled(
-            app.composition
-                .map(|state| !state.masked && !state.can_mask),
-        ),
-        MenuItem::submenu(t("arrange"), order)
-            .icon("layers")
-            .disabled(app.state.map(|s| !Front.enabled(s))),
-        MenuItem::submenu(t("align-distribute"), layout)
-            .icon("align-start-vertical")
-            .disabled(app.state.map(no_selection)),
-        MenuItem::submenu(t("flip"), flips)
-            .icon("flip-horizontal-2")
-            .disabled(app.state.map(|s| !FlipHorizontal.enabled(s))),
-        crate::export::menu(app),
+        MenuItem::action(t("component-save-local"), move |cx| {
+            crate::assets::save_selection(app, cx)
+        })
+        .icon("component")
+        .disabled(app.assets.can_save.map(|enabled| !enabled)),
+        separator(),
     ]);
-    if count > 1 {
-        items.push(layers::destinations(app, count));
+    crate::assets::component_actions(app, e, studio.gesture.inactive_layer, &mut items);
+    if e.can_auto_layout() {
+        let label = if e.has_auto_layout() {
+            "layout-disable"
+        } else {
+            "layout-enable"
+        };
+        items.push(item(label, "columns-3", AutoLayout).shortcut(Key::A.with(Shift)));
     }
     items.extend([
-        MenuItem::separator(),
-        toggle(app, false),
-        toggle(app, true),
-        item("delete", "trash-2", Delete)
-            .shortcut(Key::Delete)
-            .destructive(true),
+        item("group", "group", Group).shortcut(Key::G.with(Secondary)),
+        item("ungroup", "ungroup", Ungroup).shortcut(Key::G.with(Secondary).with(Shift)),
+        MenuItem::submenu(t("arrange"), order),
+        MenuItem::submenu(t("align-distribute"), layout),
+        MenuItem::submenu(t("flip"), flips),
+        crate::export::menu(app, e),
     ]);
-    items
+    if e.vector_edit.is_some() {
+        items.push(super::vector::menu(app));
+    }
+    let selected = Copy.enabled(studio);
+    if studio.gesture.inactive_layer.is_some() || selected {
+        items.extend([
+            separator(),
+            toggle(app, studio, false),
+            toggle(app, studio, true),
+            item("delete", "trash-2", Delete)
+                .shortcut(Key::Delete)
+                .destructive(true),
+        ]);
+    }
+    if selected && e.pages.entries.len() > 1 {
+        items.push(layers::destinations(app, e));
+    }
+    (ui::ContextKind::editor(items.len(), separators), items)
 }
 
-pub fn menu<E: IntoElement + 'static>(
-    app: App,
-    target: impl Fn() -> E + 'static,
-    source: MenuTarget,
-) -> impl IntoElement + Styled {
-    let model = app.state.map(move |s| {
-        s.editor().map_or((0, false), |e| {
-            (
-                e.pages.entries.len(),
-                matches!(source, MenuTarget::Canvas) && e.vector_edit.is_some(),
-            )
-        })
-    });
-    element(MenuViewport).child_match(model, move |&(count, vector)| {
-        let opening = Rc::new(Cell::new(false));
-        let root = opening.clone();
-        let menu = ui::styled_menu(app, target(), items(app, count, source, vector))
-            .max_height(px(500.))
-            .on_open_change(move |open, cx| {
-                opening.set(open);
-                if open {
-                    if let MenuTarget::Layers(hovered) = source {
-                        cx.focus(app.focus)?;
-                        let row = *cx.read(hovered)?;
-                        cx.update_in_place(app.state, |s| {
-                            let id = s.editor().and_then(|e| {
-                                e.layer_rows(&e.scene_index()).get(row?).map(|row| row.id)
-                            });
-                            context_target(s, id);
-                        })?;
-                    }
+pub fn menu(app: App, cx: &mut Context<'_>, target: impl IntoElement, source: MenuTarget) -> Div {
+    let (open, point) = match source {
+        MenuTarget::Canvas => (app.picker.context, app.picker.position),
+        MenuTarget::Layers(_) => (cx.signal(false), cx.signal(Origin::default())),
+    };
+    div()
+        .relative()
+        .items_stretch()
+        .child(target)
+        .on_context_menu(move |&event, cx| {
+            if !cx.read(app.state)?.gesture.idle() {
+                return Ok(());
+            }
+            app.after_input(cx, move |cx| match source {
+                MenuTarget::Canvas => super::interaction::open_menu(app, Some(&event), cx),
+                MenuTarget::Layers(hovered) => {
+                    let row = *cx.read(hovered)?;
+                    cx.update_in_place(app.state, |s| {
+                        let id = s.editor().and_then(|e| {
+                            e.layer_rows(&e.scene_index()).get(row?).map(|row| row.id)
+                        });
+                        context_target(s, id);
+                    })?;
                     clipboard::refresh(app, cx)?;
-                } else if matches!(source, MenuTarget::Canvas) {
-                    app.picker.finish(cx)?;
+                    cx.set(point, event.local_position())?;
+                    cx.set(open, true)
                 }
-                Ok(())
             })
-            .disabled(app.state.map(|s| !s.gesture.idle()));
-        Some(solor::component(move |cx| match source {
-            MenuTarget::Layers(_) => ui::bind_menu(menu, cx.signal(false)),
-            // Solor runs the decorator for submenus too. Only the root owns the layer list.
-            MenuTarget::Canvas => menu.open(app.picker.context).decorate(move |panel, _| {
-                let panel = if root.replace(false) {
-                    app.picker.attach(app, panel)
-                } else {
-                    panel
-                };
-                ui::context_panel(panel, app.picker.context)
-            }),
-        }))
-    })
+        })
+        .child_when(open, move || {
+            component(move |cx| {
+                let pos = *cx.read(point).expect("menu position");
+                let (picker, trigger) = match source {
+                    MenuTarget::Canvas => app.picker.command(cx),
+                    MenuTarget::Layers(_) => None,
+                }
+                .unzip();
+                let (kind, entries) = items(app, cx, source, picker);
+                let root = Cell::new(trigger);
+                let menu = kind
+                    .at_pointer(app, entries, open)
+                    .on_open_change(move |visible, cx| {
+                        if !visible && matches!(source, MenuTarget::Canvas) {
+                            app.picker.finish(cx)?;
+                        }
+                        Ok(())
+                    })
+                    .decorate(move |panel, _| {
+                        // Only the root menu owns the layer picker.
+                        let panel = if let Some(trigger) = root.take() {
+                            trigger.attach(app, panel, kind)
+                        } else {
+                            panel
+                        };
+                        kind.panel(panel, open)
+                    });
+                div().absolute().left(pos.x + px(4.)).top(pos.y).child(menu)
+            })
+        })
 }

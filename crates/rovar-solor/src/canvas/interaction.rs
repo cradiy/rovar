@@ -24,7 +24,7 @@ use rovar_i18n::{message, t};
 use solor::{
     AnchorOptions, Context, Div, Overlay, OverlayAlignment, OverlayPlacement, ParentElement,
     Styled, component, div,
-    keyboard::{Key, KeyDownContext, KeyEvent, Shortcut},
+    keyboard::{Key, KeyDownContext, KeyEvent, Modifier, NamedKey, Shortcut},
     layout::{Origin, Size},
     pointer::{Modifiers, PinchPhase, PointerButton, PointerEvent, PointerId},
     px,
@@ -58,7 +58,7 @@ pub struct Gesture {
     pub space: bool,
     pub(super) inactive_layer: Option<usize>,
     pub(super) context_origin: Point,
-    clicks: crate::ui::DoubleClick,
+    clicks: crate::ui::DoubleClick<(usize, usize)>,
 }
 
 pub struct Motion {
@@ -415,9 +415,10 @@ impl Gesture {
         screen: Point,
         mods: Modifiers,
     ) -> Option<Action> {
+        let generation = editor.pages.generation;
         if let Some(id) = editor.vector_edit {
             if let Some(hit) = vector::hit(editor, p) {
-                let double = self.clicks.press(id, screen);
+                let double = self.clicks.press((generation, id), screen);
                 return vector::Drag::begin(editor, hit, double).map(Action::Path);
             }
             editor.selected_node = None;
@@ -434,7 +435,7 @@ impl Gesture {
             return Some(Action::Spacing(drag));
         }
         if let Some((target, true)) = corners::near(editor, screen, self.corner_hover) {
-            if self.clicks.press(target.id, screen) {
+            if self.clicks.press((generation, target.id), screen) {
                 editor.start_vector_edit(target.id);
                 return None;
             }
@@ -484,7 +485,7 @@ impl Gesture {
             }
             return Some(Action::Marquee(Marquee::new(p, selected, mods.shift)));
         };
-        let double = self.clicks.press(id, screen);
+        let double = self.clicks.press((generation, id), screen);
         match pointer_action(
             id,
             selected.contains(&id),
@@ -933,6 +934,59 @@ fn handle_hint(
     div().absolute().overlay(hint)
 }
 
+pub(super) fn open_menu(
+    app: App,
+    event: Option<&PointerEvent>,
+    cx: &mut Context<'_>,
+) -> Result<()> {
+    let studio = cx.read(app.state)?;
+    let Some(editor) = studio.editor() else {
+        return Ok(());
+    };
+    let screen = if let Some(event) = event {
+        pos(event.content_position())
+    } else {
+        let size = studio.gesture.size.get();
+        let (left, right) = super::insets(app, cx)?;
+        let right = size.width.get() - right;
+        editor
+            .content_bounds(true)
+            .map(|bounds| editor.view.project(center(bounds)))
+            .filter(|p| (left..right).contains(&p.x) && (0.0..size.height.get()).contains(&p.y))
+            .unwrap_or_else(|| point((left + right) / 2., size.height.get() / 2.))
+    };
+    let origin = editor.view.unproject(screen);
+    let hits = editor.layers_at(origin);
+    app.picker.prepare(cx, hits)?;
+    cx.update_in_place(app.state, |studio| {
+        studio.gesture.context_origin = origin;
+        studio.gesture.clicks.clear();
+        studio.gesture.inactive_layer = None;
+        // A keyboard invocation keeps the current selection, including groups.
+        let Some(event) = event else { return };
+        let Some(e) = studio.editor_mut() else { return };
+        if let Some(id) = e.vector_edit
+            && let Some(hit) = vector::hit(e, origin)
+        {
+            if let vector::Hit::Handle(i, ..) = hit {
+                e.selected_node = Some((id, i));
+            }
+            return;
+        }
+        let target = Gesture::hit_layer(e, origin, screen).map(|id| {
+            if event.sample.modifiers.secondary() || e.is_selected(id) {
+                id
+            } else {
+                e.group_target(id)
+            }
+        });
+        context_target(studio, target);
+    })?;
+    super::clipboard::refresh(app, cx)?;
+    cx.set(app.picker.position, super::render::origin(screen))?;
+    cx.set(app.picker.context, true)
+}
+
 pub fn bind(app: App, cx: &mut Context<'_>, canvas: Div) -> Div {
     let s = app.state;
     let port = cx
@@ -1009,39 +1063,6 @@ pub fn bind(app: App, cx: &mut Context<'_>, canvas: Div) -> Div {
         })
         .on_pointer_down(move |event, cx| {
             cx.set(hint, None)?;
-            if event.button == Some(PointerButton::Secondary) && cx.read(s)?.gesture.idle() {
-                cx.focus(app.focus)?;
-                let screen = pos(event.content_position());
-                if let Some(e) = cx.read(s)?.editor() {
-                    let hits = e.layers_at(e.view.unproject(screen));
-                    app.picker.prepare(cx, hits)?;
-                }
-                return cx.update_in_place(s, |studio| {
-                    let Some(e) = studio.editor_mut() else { return };
-                    let origin = e.view.unproject(screen);
-                    if let Some(id) = e.vector_edit
-                        && let Some(hit) = vector::hit(e, origin)
-                    {
-                        if let vector::Hit::Handle(i, ..) = hit {
-                            e.selected_node = Some((id, i));
-                        }
-                        studio.gesture.inactive_layer = None;
-                        studio.gesture.context_origin = origin;
-                        studio.gesture.clicks.clear();
-                        return;
-                    }
-                    let target = Gesture::hit_layer(e, origin, screen).map(|id| {
-                        if event.sample.modifiers.secondary() || e.is_selected(id) {
-                            id
-                        } else {
-                            e.group_target(id)
-                        }
-                    });
-                    studio.gesture.context_origin = origin;
-                    studio.gesture.clicks.clear();
-                    context_target(studio, target);
-                });
-            }
             if event.is_primary_action() || event.button == Some(PointerButton::Middle) {
                 cx.focus(app.focus)?;
                 cx.capture_pointer();
@@ -1301,7 +1322,13 @@ pub fn key(app: App, event: &KeyEvent, cx: &mut KeyDownContext<'_>) -> Result<()
     let selecting = !sidebar_drag && studio.gesture.selection_shortcuts(editor);
     let pen_tool = editor.tools.drawing == Some(DrawTool::Shape(ShapeKind::Bezier));
     let shortcut = Shortcut::from(event.key.clone());
-    if let Some(format) = typography::format_shortcut(event)
+    if Key::F10.with(Modifier::Shift).matches(event)
+        || Shortcut::from(Key::Named(NamedKey::ContextMenu)).matches(event)
+    {
+        if !event.repeat && !sidebar_drag && studio.gesture.idle() {
+            open_menu(app, None, cx)?;
+        }
+    } else if let Some(format) = typography::format_shortcut(event)
         && !dragging
         && editor.selected_text.is_some()
     {
