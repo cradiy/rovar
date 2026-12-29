@@ -43,6 +43,8 @@
           nativeBuildInputs = with pkgs; [ pkg-config makeWrapper ]
             ++ lib.optionals stdenv.hostPlatform.isDarwin [ apple-sdk_26 ];
           buildInputs = with pkgs; lib.optionals stdenv.hostPlatform.isLinux [
+            dbus
+            wayland
             fontconfig
             freetype
             libxkbcommon
