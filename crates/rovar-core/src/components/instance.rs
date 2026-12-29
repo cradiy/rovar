@@ -1,0 +1,486 @@
+use super::{Binding, Definition, ids, merge_assets, merge_map, merge_objects, subtree};
+use crate::{document::Page, geometry::Rect, presentation::paint::ImageAsset};
+use std::collections::{BTreeMap, BTreeSet};
+
+pub type Definitions<A> = BTreeMap<String, Definition<Page<A>>>;
+
+impl<A: Clone> Definition<Page<A>> {
+    pub fn master_binding(&self, component: String) -> anyhow::Result<Binding> {
+        Ok(Binding {
+            component,
+            master: true,
+            nodes: ids(&self.page).into_iter().map(|id| (id, id)).collect(),
+            baseline: serde_json::to_value(&self.page)?,
+        })
+    }
+
+    /// Allocate in the same stacking order as a mixed clipboard insertion.
+    pub fn placement_binding(
+        &self,
+        component: String,
+        master: bool,
+        first: usize,
+    ) -> anyhow::Result<Binding> {
+        let ids = ids(&self.page);
+        let end = first
+            .checked_add(ids.len())
+            .ok_or_else(|| anyhow::anyhow!("Node limit reached"))?;
+        Ok(Binding {
+            component,
+            master,
+            nodes: ids.into_iter().zip(first..end).collect(),
+            baseline: serde_json::to_value(&self.page)?,
+        })
+    }
+}
+
+fn origin<A>(page: &Page<A>, id: Option<usize>) -> [f32; 2] {
+    id.and_then(|id| page.boards.iter().find(|b| b.id == id))
+        .map_or([0., 0.], |b| [b.rect.x, b.rect.y])
+}
+
+pub fn bounds<A: Clone + PartialEq>(page: &Page<A>, id: usize) -> Option<Rect> {
+    if let Some(source) = crate::mask::source(&page.hierarchy, id) {
+        return crate::mask::outline(
+            &page.hierarchy,
+            &page.shapes,
+            &page.boards,
+            &mut Default::default(),
+            source,
+        )
+        .bounds();
+    }
+    if crate::boolean::is_boolean(&page.hierarchy, id)
+        && let Some(g) = crate::boolean::Cache::default()
+            .get(&page.hierarchy, &page.shapes, id)
+            .filter(|g| !g.contours.is_empty())
+    {
+        let offset = origin(page, g.shape.board);
+        return Some(Rect {
+            x: g.shape.rect.x + offset[0],
+            y: g.shape.rect.y + offset[1],
+            ..g.shape.rect
+        });
+    }
+    if let Some(b) = page.boards.iter().find(|b| b.id == id) {
+        return Some(b.rect);
+    }
+    let rect = page
+        .shapes
+        .iter()
+        .find(|x| x.id == id)
+        .map(|x| x.rect)
+        .or_else(|| page.texts.iter().find(|x| x.id == id).map(|x| x.rect))
+        .or_else(|| page.hierarchy.layouts.get(&id).map(|x| x.frame));
+    if let Some(mut rect) = rect {
+        let offset = origin(page, page.board(id));
+        rect.x += offset[0];
+        rect.y += offset[1];
+        return Some(rect);
+    }
+    let children = ids(page)
+        .into_iter()
+        .filter(|child| page.parent(*child) == Some(id))
+        .filter_map(|child| bounds(page, child))
+        .reduce(|a, b| {
+            let x = a.x.min(b.x);
+            let y = a.y.min(b.y);
+            Rect {
+                x,
+                y,
+                width: (a.x + a.width).max(b.x + b.width) - x,
+                height: (a.y + a.height).max(b.y + b.height) - y,
+            }
+        });
+    children.or_else(|| {
+        page.hierarchy.groups.contains_key(&id).then_some(Rect {
+            x: 0.,
+            y: 0.,
+            width: 0.,
+            height: 0.,
+        })
+    })
+}
+
+pub fn extract<A: Clone + PartialEq>(page: &Page<A>, root: usize) -> anyhow::Result<Page<A>> {
+    let bounds = bounds(page, root).ok_or_else(|| anyhow::anyhow!("Missing component root"))?;
+    let included = subtree(page, root);
+    let mut out = extract_layers(page, &included, bounds);
+    if let Some(sizing) = out.hierarchy.sizing.get_mut(&root) {
+        sizing.constraints = None;
+    }
+    Ok(out)
+}
+
+pub(super) fn extract_layers<A: Clone>(
+    page: &Page<A>,
+    included: &BTreeSet<usize>,
+    bounds: Rect,
+) -> Page<A> {
+    let mut out = Page {
+        id: page.id.clone(),
+        name: page.name.clone(),
+        next_id: page.next_id,
+        boards: page
+            .boards
+            .iter()
+            .filter(|b| included.contains(&b.id))
+            .cloned()
+            .collect(),
+        shapes: page
+            .shapes
+            .iter()
+            .filter(|s| included.contains(&s.id))
+            .cloned()
+            .collect(),
+        texts: page
+            .texts
+            .iter()
+            .filter(|t| included.contains(&t.id))
+            .cloned()
+            .collect(),
+        hierarchy: page.hierarchy.subset(included),
+        assets: page
+            .assets
+            .iter()
+            .filter(|a| included.contains(&a.object))
+            .cloned()
+            .collect(),
+    };
+    for b in &mut out.boards {
+        b.rect.x -= bounds.x;
+        b.rect.y -= bounds.y;
+    }
+    for s in &mut out.shapes {
+        if s.board.is_none_or(|id| !included.contains(&id)) {
+            let o = origin(page, s.board);
+            s.rect.x += o[0] - bounds.x;
+            s.rect.y += o[1] - bounds.y;
+            s.board = None;
+        }
+    }
+    for t in &mut out.texts {
+        if t.board.is_none_or(|id| !included.contains(&id)) {
+            let o = origin(page, t.board);
+            t.rect.x += o[0] - bounds.x;
+            t.rect.y += o[1] - bounds.y;
+            t.board = None;
+        }
+    }
+    for (id, g) in &mut out.hierarchy.groups {
+        if g.board.is_none_or(|b| !included.contains(&b)) {
+            if let Some(layout) = out.hierarchy.layouts.get_mut(id) {
+                let o = origin(page, g.board);
+                layout.frame.x += o[0] - bounds.x;
+                layout.frame.y += o[1] - bounds.y;
+            }
+            g.board = None;
+        }
+    }
+    out.hierarchy.retain_interactions(included);
+    out.hierarchy.components.clear();
+    out
+}
+
+/// Remap a normalized template into a page without retaining library paths.
+pub fn place<A: Clone>(
+    template: &Page<A>,
+    nodes: &BTreeMap<usize, usize>,
+    offset: [f32; 2],
+    external: Option<usize>,
+) -> Page<A> {
+    let mut out = template.clone();
+    for b in &mut out.boards {
+        b.id = nodes[&b.id];
+        b.rect.x += offset[0];
+        b.rect.y += offset[1];
+    }
+    for s in &mut out.shapes {
+        s.id = nodes[&s.id];
+        if s.board.is_none() {
+            s.rect.x += offset[0];
+            s.rect.y += offset[1];
+        }
+        s.board = s.board.map(|p| nodes[&p]).or(external);
+    }
+    for t in &mut out.texts {
+        t.id = nodes[&t.id];
+        if t.board.is_none() {
+            t.rect.x += offset[0];
+            t.rect.y += offset[1];
+        }
+        t.board = t.board.map(|p| nodes[&p]).or(external);
+    }
+    out.hierarchy = out.hierarchy.remapped(
+        nodes,
+        crate::geometry::point(offset[0], offset[1]),
+        external,
+        |_| false,
+    );
+    for a in &mut out.assets {
+        a.object = nodes[&a.object];
+    }
+    out.next_id = nodes.values().max().copied().unwrap_or(0) + 1;
+    out
+}
+
+/// Reuse existing template IDs and allocate new ones above the saved watermark.
+fn template_mapping<A>(
+    current: &Page<A>,
+    link: &Binding,
+    first: usize,
+) -> (BTreeMap<usize, usize>, usize) {
+    let mut reverse: BTreeMap<_, _> = link.nodes.iter().map(|(a, b)| (*b, *a)).collect();
+    let mut next = first.max(link.nodes.keys().last().copied().unwrap_or(0) + 1);
+    for id in ids(current) {
+        reverse.entry(id).or_insert_with(|| {
+            let id = next;
+            next += 1;
+            id
+        });
+    }
+
+    (reverse, next)
+}
+
+pub fn reset_instance<A: Clone + ImageAsset + PartialEq>(
+    page: &mut Page<A>,
+    root: usize,
+    definitions: &mut Definitions<A>,
+) -> anyhow::Result<()> {
+    let link = page
+        .hierarchy
+        .components
+        .get(&root)
+        .filter(|link| !link.master)
+        .ok_or_else(|| anyhow::anyhow!("Reset requires a component instance root"))?;
+    let definition = definitions
+        .get(&link.component)
+        .ok_or_else(|| anyhow::anyhow!("Missing component definition"))?;
+    let current = extract(page, root)?;
+    let (reverse, _) = template_mapping(&current, link, definition.page.next_id);
+    let template = place(&current, &reverse, [0., 0.], None);
+    let binding = page.hierarchy.components.get_mut(&root).unwrap();
+    binding
+        .nodes
+        .extend(reverse.into_iter().map(|(a, b)| (b, a)));
+    binding.baseline = serde_json::to_value(template)?;
+    synchronize(std::slice::from_mut(page), definitions)
+}
+
+pub fn synchronize<A: Clone + ImageAsset + PartialEq>(
+    pages: &mut [Page<A>],
+    definitions: &mut Definitions<A>,
+) -> anyhow::Result<()> {
+    // Refresh document masters before updating instances on any page.
+    for page in pages.iter_mut() {
+        let masters: Vec<_> = page
+            .hierarchy
+            .components
+            .iter()
+            .filter_map(|(&root, link)| link.master.then_some(root))
+            .collect();
+        for root in masters {
+            let link = &page.hierarchy.components[&root];
+            if !ids(page).contains(&root) {
+                continue;
+            }
+            let Some(definition) = definitions.get_mut(&link.component) else {
+                continue;
+            };
+            let template = extract(page, root)?;
+            let (inverse, next) = template_mapping(&template, link, definition.page.next_id);
+            definition.page = place(&template, &inverse, [0., 0.], None);
+            definition.page.next_id = next.max(definition.page.next_id);
+            let link = page.hierarchy.components.get_mut(&root).unwrap();
+            link.nodes = inverse.into_iter().map(|(a, b)| (b, a)).collect();
+            link.baseline = serde_json::to_value(&definition.page)?;
+        }
+    }
+    // Instances of the same component share one serialized baseline per pass.
+    let mut baselines = BTreeMap::new();
+    for page in pages {
+        for root in page
+            .hierarchy
+            .components
+            .keys()
+            .copied()
+            .collect::<Vec<_>>()
+        {
+            let link = &page.hierarchy.components[&root];
+            if link.master {
+                continue;
+            }
+            let Some(definition) = definitions.get(&link.component) else {
+                continue;
+            };
+            let baseline = match baselines.entry(link.component.clone()) {
+                std::collections::btree_map::Entry::Occupied(entry) => entry.into_mut(),
+                std::collections::btree_map::Entry::Vacant(entry) => {
+                    entry.insert(serde_json::to_value(&definition.page)?)
+                }
+            };
+
+            sync_instance(page, root, definition, baseline)?;
+        }
+    }
+    Ok(())
+}
+
+pub(super) fn sync_instance<A: Clone + ImageAsset + PartialEq>(
+    page: &mut Page<A>,
+    root: usize,
+    definition: &Definition<Page<A>>,
+    baseline: &serde_json::Value,
+) -> anyhow::Result<()> {
+    let link = &page.hierarchy.components[&root];
+    if *baseline == link.baseline {
+        return Ok(());
+    }
+    let Some(&root_uid) = page.node_ids().get(&root) else {
+        return Ok(());
+    };
+    let mut link = link.clone();
+    let mut old: Page<A> = serde_json::from_value(link.baseline)?;
+    old.upgrade_node_ids();
+    anyhow::ensure!(
+        ids(&old).iter().all(|id| link.nodes.contains_key(id)),
+        "Incomplete component mapping"
+    );
+    let Some(rect) = bounds(page, root) else {
+        return Ok(());
+    };
+    let external = page.board(root);
+    let o = origin(page, external);
+    let offset = [rect.x - o[0], rect.y - o[1]];
+    let mut previous = place(&old, &link.nodes, offset, external);
+    previous.instance_node_ids(root_uid);
+    for id in ids(&definition.page) {
+        link.nodes.entry(id).or_insert_with(|| {
+            let id = page.next_id;
+            page.next_id += 1;
+            id
+        });
+    }
+    let mut next = place(&definition.page, &link.nodes, offset, external);
+    next.instance_node_ids(root_uid);
+    // Preserve real media handles across JSON field merging.
+    let media: BTreeMap<_, _> = page
+        .media()
+        .chain(definition.page.media())
+        .map(|a| (a.hash().to_owned(), a.clone()))
+        .collect();
+    merge_objects(&mut page.boards, &previous.boards, &next.boards, |x| x.id)?;
+    merge_objects(&mut page.shapes, &previous.shapes, &next.shapes, |x| x.id)?;
+    merge_objects(&mut page.texts, &previous.texts, &next.texts, |x| x.id)?;
+    macro_rules! maps {
+        ($($field:ident),*) => {
+            $(merge_map(&mut page.hierarchy.$field, &previous.hierarchy.$field, &next.hierarchy.$field)?;)*
+        };
+    }
+    maps!(
+        groups,
+        parents,
+        names,
+        layouts,
+        sizing,
+        exports,
+        effects,
+        interactions
+    );
+    // A geometry update can invalidate a locally overridden backdrop.
+    // Keep the instance serializable when a primitive becomes a path.
+    for shape in page.shapes.iter().filter(|s| {
+        link.nodes.values().any(|id| *id == s.id) && !crate::effects::supports_backdrop(s)
+    }) {
+        if let Some(effects) = page.hierarchy.effects.get_mut(&shape.id) {
+            effects.retain(|e| !matches!(e, crate::effects::Effect::BackgroundBlur { .. }));
+            if effects.is_empty() {
+                page.hierarchy.effects.remove(&shape.id);
+            }
+        }
+    }
+    let removed: BTreeSet<_> = ids(&previous).difference(&ids(&next)).copied().collect();
+    page.hierarchy.groups.retain(|id, _| !removed.contains(id));
+    merge_assets(&mut page.assets, &previous.assets, &next.assets);
+    let live = ids(page);
+    page.hierarchy
+        .parents
+        .retain(|id, parent| live.contains(id) && page.hierarchy.groups.contains_key(parent));
+    page.hierarchy.names.retain(|id, _| live.contains(id));
+    page.hierarchy.layouts.retain(|id, _| live.contains(id));
+    page.hierarchy.sizing.retain(|id, _| live.contains(id));
+    page.hierarchy.exports.retain(|id, _| live.contains(id));
+    page.hierarchy.effects.retain(|id, _| live.contains(id));
+    page.hierarchy.retain_interactions(&live);
+    page.assets.retain(|a| live.contains(&a.object));
+    for a in &page.assets {
+        let asset = media.get(&a.hash).cloned();
+        if a.fill {
+            if let Some(b) = page.boards.iter_mut().find(|b| b.id == a.object) {
+                b.image_fill.asset = asset.clone();
+            }
+            if let Some(s) = page.shapes.iter_mut().find(|s| s.id == a.object) {
+                s.image_fill.asset = asset;
+            }
+        } else if let Some(s) = page.shapes.iter_mut().find(|s| s.id == a.object) {
+            s.asset = asset;
+        }
+    }
+    for fill in page
+        .boards
+        .iter_mut()
+        .flat_map(|b| &mut b.fill_layers)
+        .chain(page.shapes.iter_mut().flat_map(|s| &mut s.fill_layers))
+    {
+        fill.image_fill.asset = fill.image_hash.as_ref().and_then(|h| media.get(h).cloned());
+    }
+    for paint in page.action_paints_mut() {
+        if let Some(hash) = &paint.image_hash {
+            paint.image.asset = media.get(hash).cloned();
+        }
+    }
+    let old_ids = ids(&previous);
+    let ordered = |p: &Page<A>| {
+        let mut order = p.hierarchy.order.clone();
+        for id in ids(p) {
+            if !order.contains(&id) {
+                order.push(id);
+            }
+        }
+        order
+    };
+    let old_order: Vec<_> = ordered(&previous)
+        .into_iter()
+        .filter(|id| live.contains(id))
+        .collect();
+    let current_order: Vec<_> = ordered(page)
+        .into_iter()
+        .filter(|id| old_ids.contains(id) && live.contains(id))
+        .collect();
+    let next_order: Vec<_> = ordered(&next)
+        .into_iter()
+        .filter(|id| live.contains(id))
+        .collect();
+    if old_order == current_order {
+        let mut order = ordered(page);
+        let insertion = order
+            .iter()
+            .position(|id| old_ids.contains(id))
+            .unwrap_or(order.len());
+        order.retain(|id| !old_ids.contains(id) && !next_order.contains(id));
+        let insertion = insertion.min(order.len());
+        order.splice(insertion..insertion, next_order.clone());
+        page.hierarchy.order = order;
+    }
+    page.hierarchy.order.retain(|id| live.contains(id));
+    for id in &next_order {
+        if !page.hierarchy.order.contains(id) {
+            page.hierarchy.order.push(*id);
+        }
+    }
+    link.baseline = baseline.clone();
+
+    page.hierarchy.components.insert(root, link);
+    Ok(())
+}

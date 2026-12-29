@@ -43,9 +43,20 @@ fn append_reuses_blocks_streams_independently_and_compacts_live_data() {
 fn failed_stream_and_interrupted_publish_leave_last_complete_commit() {
     let root = tempfile::tempdir().unwrap();
     let path = root.path().join("a.rovar");
-    let mut writer = Writer::create(&path).unwrap();
-    writer.put_bytes("scene", "json", b"first").unwrap();
-    writer.commit().unwrap();
+    let publish = |bytes: &[u8], commit: bool| {
+        create_atomic(&path, |w| {
+            w.put_bytes("scene", "json", bytes)?;
+            if commit {
+                w.commit()?;
+            }
+            Ok(())
+        })
+    };
+    assert!(publish(b"unfinished", false).is_err());
+    assert!(!path.exists());
+    publish(b"first", true).unwrap();
+    assert!(publish(b"collision", true).is_err());
+    let mut writer = Writer::open(&path).unwrap();
     assert!(
         writer
             .put("scene", "json", &b"bad"[..], Some([0; 32]))

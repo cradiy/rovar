@@ -1,19 +1,36 @@
 [workspace]
 resolver = "2"
 members = [
+  "crates/rovar-agent",
+  "crates/rovar-core",
+  "crates/rovar-export",
+  "crates/rovar-client",
+  "crates/rovar-i18n",
   "crates/rovar",
   "crates/rovar-format",
   "crates/rovar-storage",
+  "crates/rovar-sync",
   "crates/rovar-api",
   "crates/rovar-server",
-  "crates/rovar-render",
   "crates/rovar-svg",
 ]
+exclude = ["crates/rovar-gpui"]
 default-members = ["crates/rovar"]
 
 [workspace.package]
 version = "0.5.1"
 authors = ["cradiy <cradiy.rs@gmail.com>"]
+
+[workspace.dependencies]
+solor-base = { git = "https://github.com/cradiy/solor.git", rev = "dec5114dc5dc1692b87e8d01ce928eb62c103460" }
+solor = { git = "https://github.com/cradiy/solor.git", rev = "dec5114dc5dc1692b87e8d01ce928eb62c103460" }
+solor-effects = { git = "https://github.com/cradiy/solor.git", rev = "dec5114dc5dc1692b87e8d01ce928eb62c103460" }
+solor-io = { git = "https://github.com/cradiy/solor.git", rev = "dec5114dc5dc1692b87e8d01ce928eb62c103460" }
+solor-media = { git = "https://github.com/cradiy/solor.git", rev = "dec5114dc5dc1692b87e8d01ce928eb62c103460" }
+solor-media-backend = { git = "https://github.com/cradiy/solor.git", rev = "dec5114dc5dc1692b87e8d01ce928eb62c103460" }
+solor-platform = { git = "https://github.com/cradiy/solor.git", rev = "dec5114dc5dc1692b87e8d01ce928eb62c103460" }
+solor-render-cpu = { git = "https://github.com/cradiy/solor.git", rev = "dec5114dc5dc1692b87e8d01ce928eb62c103460" }
+solor-widgets = { git = "https://github.com/cradiy/solor.git", rev = "dec5114dc5dc1692b87e8d01ce928eb62c103460" }
 
 [profile.dev]
 debug = 0

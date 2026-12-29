@@ -1,0 +1,86 @@
+use super::*;
+use crate::{i18n::t, scene::mask};
+use std::collections::BTreeSet;
+mod paint;
+#[cfg(test)]
+mod tests;
+
+impl Workspace {
+    pub(super) fn mask_hit(&self, id: usize, world: Point<f32>) -> bool {
+        self.model.mask_hit(id, crate::scene::bezier::local(world))
+    }
+
+    pub(super) fn can_mask(&self) -> bool {
+        !self.preview_read_only() && self.model.can_mask()
+    }
+
+    pub(super) fn create_mask(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if !self.can_mask() {
+            return;
+        }
+        self.suspend(window, cx);
+        self.create_group(
+            t("mask-group").into(),
+            rovar_core::editor::GroupKind::Mask,
+            cx,
+        );
+    }
+
+    pub(super) fn release_mask(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(id) = self
+            .selected_mask()
+            .filter(|id| !self.preview_read_only() && self.layer_editable(*id))
+        {
+            self.suspend(window, cx);
+            self.set_selection(BTreeSet::from([id]), cx);
+            self.ungroup_selection(cx);
+        }
+    }
+
+    pub(super) fn mask_controls(&self, cx: &mut Context<Self>) -> Option<gpui::AnyElement> {
+        let release = self.selected_mask().is_some();
+        if self.preview_read_only() || (!release && !self.can_mask()) {
+            return None;
+        }
+        Some(
+            inspector::composition::action(
+                "mask-action",
+                t(if release { "mask-release" } else { "mask-use" }),
+                if release {
+                    GpuiIcons::LucideUngroup
+                } else {
+                    GpuiIcons::LucideScan
+                },
+            )
+            .flex_1()
+            .on_click(cx.listener(move |this, _, window, cx| {
+                if release {
+                    this.release_mask(window, cx);
+                } else {
+                    this.create_mask(window, cx);
+                }
+            }))
+            .into_any_element(),
+        )
+    }
+
+    pub(super) fn mask_element(
+        id: usize,
+        view: Viewport,
+        children: Vec<gpui::AnyElement>,
+        outline: Rc<mask::Outline>,
+    ) -> gpui::AnyElement {
+        let element = div()
+            .absolute()
+            .inset_0()
+            .children(children)
+            .into_any_element();
+        paint::Masked {
+            id,
+            child: element,
+            outline,
+            view,
+        }
+        .into_any_element()
+    }
+}

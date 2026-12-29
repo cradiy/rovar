@@ -5,7 +5,7 @@ use usvg::{
 };
 
 pub fn parse(bytes: &[u8], options: &usvg::Options<'_>) -> Result<Svg, String> {
-    if bytes.len() > 16 * 1024 * 1024 {
+    if bytes.len() > crate::IMPORT_LIMIT {
         return Err("SVG exceeds the 16 MiB import limit".into());
     }
     let xml = std::str::from_utf8(bytes).map_err(|e| e.to_string())?;

@@ -5,7 +5,7 @@ inputs:
     description: Install native desktop dependencies
     default: 'true'
   web:
-    description: Install the WASM target
+    description: Install the WASM target and Web build tools
     default: 'false'
   cache-key:
     description: Separate caches by build purpose and target
@@ -45,3 +45,12 @@ runs:
       with:
         key: ${{ inputs.cache-key }}
         save-if: ${{ github.event_name != 'pull_request' }}
+    - name: Install Solor and wasm-bindgen for the locked Web dependencies
+      if: inputs.web == 'true'
+      shell: bash
+      run: |
+        revision=$(awk -F '"' '/^solor = / {print $4; exit}' Cargo.toml)
+        bindgen=$(awk -F '"' '/^name = "wasm-bindgen"$/ {getline; print $2; exit}' Cargo.lock)
+        cargo install --locked --git https://github.com/cradiy/solor.git --rev "$revision" cargo-solor --bin solor
+        cargo install --locked wasm-bindgen-cli --version "=$bindgen" --bin wasm-bindgen
+        solor doctor web -p rovar --locked

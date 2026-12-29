@@ -1,0 +1,308 @@
+use super::*;
+use crate::document::{AssetSource, Document, Loaded, Page};
+#[cfg(test)]
+mod tests;
+
+pub(crate) struct Transfer {
+    loaded: Loaded,
+    history: SharedHistory,
+    session: rovar_core::editor::Session,
+    tool: Option<DrawTool>,
+    vector_edit: Option<usize>,
+    selected_node: Option<(usize, usize)>,
+    videos: std::collections::HashMap<usize, media::VideoRuntime>,
+    sidebar: layers::Sidebar,
+    panels: panels::Panels,
+    hand: bool,
+}
+
+pub(crate) struct SyncView {
+    views: PageViews,
+    selection: std::collections::BTreeSet<uuid::Uuid>,
+    pub focused: bool,
+}
+
+impl Workspace {
+    pub(crate) fn sync_view(&self, window: &Window, cx: &gpui::App) -> SyncView {
+        SyncView {
+            views: self.page_views(),
+            selection: self.selected_uids(),
+            focused: self.focus.contains_focused(window, cx),
+        }
+    }
+
+    pub(crate) fn restore_sync_view(
+        &mut self,
+        state: SyncView,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let page_exists = self
+            .pages
+            .entries
+            .iter()
+            .any(|page| page.page.id == state.views.active);
+        self.restore_page_views(state.views, window, cx);
+        if page_exists {
+            let selection = self.layers_for_uids(&state.selection);
+            self.set_selection(selection, cx);
+        }
+    }
+
+    pub(crate) fn can_transfer(&self) -> bool {
+        !self.assets.inserting && !self.export.busy && !self.media.busy()
+    }
+    pub(crate) fn transfer(&self, id: &str, cx: &gpui::App) -> anyhow::Result<Transfer> {
+        Ok(Transfer {
+            loaded: self.resolved_snapshot(id, cx)?,
+            history: self.history.clone(),
+            session: self.capture_session(),
+            tool: self.tools.drawing,
+            vector_edit: self.vector_edit,
+            selected_node: self.selected_node,
+            videos: self.media.videos.clone(),
+            sidebar: self.sidebar.clone(),
+            panels: self.panels.clone(),
+            hand: self.tools.hand,
+        })
+    }
+    pub(crate) fn receive_transfer(
+        &mut self,
+        transfer: Transfer,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> anyhow::Result<()> {
+        self.history = transfer.history;
+        self.load_document(transfer.loaded, window, cx)?;
+        let active = self.restore_session(transfer.session);
+        self.activate_page(&active, window, cx);
+        self.tools.drawing = transfer.tool;
+        self.vector_edit = transfer.vector_edit;
+        self.selected_node = transfer.selected_node;
+        self.media.videos = transfer.videos;
+        self.sidebar = transfer.sidebar;
+        self.sidebar.renaming = None;
+        self.panels = transfer.panels;
+        self.tools.hand = transfer.hand;
+        self.focus_canvas(window, cx);
+        Ok(())
+    }
+    pub(crate) fn focus_canvas(&self, window: &mut Window, cx: &mut Context<Self>) {
+        self.focus.focus(window, cx);
+    }
+    pub(crate) fn dismiss_menus(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.close_tool_menus(window, cx);
+        self.close_export_menus(window, cx);
+        self.close_effect_menus(window, cx);
+    }
+    pub(crate) fn can_undo_redo(&self, redo: bool) -> bool {
+        if self.preview_read_only() {
+            return false;
+        }
+        if let Some(draft) = &self.bezier_draft {
+            return draft.can_replay(redo);
+        }
+        if redo {
+            self.history.borrow().can_redo()
+        } else {
+            self.history.borrow().can_undo()
+        }
+    }
+    pub(crate) fn undo_redo(&mut self, redo: bool, window: &mut Window, cx: &mut Context<Self>) {
+        if self.preview_read_only() {
+            return;
+        }
+        self.replay_history(redo, window, cx);
+    }
+    pub(crate) fn refresh_language(&mut self, old_mixed: &str, cx: &mut Context<Self>) {
+        self.refresh_assets_language(cx);
+        self.finish_inspector_input(cx);
+        for field in &self.inspector.fields {
+            field.update(cx, |input, cx| {
+                input.set_placeholder(if input.value().is_empty() {
+                    crate::i18n::t("mixed")
+                } else {
+                    ""
+                });
+                cx.notify();
+            });
+        }
+        self.inspector
+            .font_picker
+            .update(cx, |picker, cx| picker.refresh_language(old_mixed, cx));
+        if self
+            .selected_shape()
+            .is_some_and(|s| s.fill_mode == FillMode::Image)
+            || (self.selected_shape.is_none()
+                && self
+                    .selected_board()
+                    .is_some_and(|b| b.fill_mode == FillMode::Image))
+        {
+            self.sync_field(5, cx);
+        }
+        self.scene.update(cx, |_, cx| cx.notify());
+        cx.notify();
+    }
+    pub(crate) fn snapshot_document(
+        &self,
+        id: &str,
+        cx: &gpui::App,
+    ) -> anyhow::Result<(Vec<u8>, Vec<AssetSource>)> {
+        let snapshot = self.resolved_snapshot(id, cx)?;
+        let sources = snapshot.sources();
+        Ok((snapshot.json, sources))
+    }
+
+    fn resolved_snapshot(&self, id: &str, cx: &gpui::App) -> anyhow::Result<Loaded> {
+        #[cfg(test)]
+        self.snapshot_count.set(self.snapshot_count.get() + 1);
+        self.model.snapshot_document(id, self.snapshot_page(cx))
+    }
+
+    pub(crate) fn load_document(
+        &mut self,
+        loaded: Loaded,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> anyhow::Result<String> {
+        let document = loaded.into_document()?;
+        Ok(self.load_prepared_document(document, window, cx))
+    }
+
+    pub(crate) fn load_prepared_document(
+        &mut self,
+        document: Document,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> String {
+        #[cfg(any(unix, windows))]
+        {
+            self.agent = Default::default();
+        }
+        self.presentation.player = None;
+        self.components.rename = None;
+        self.components.revision = None;
+        self.suspend(window, cx);
+        let id = self.model.prepare_document(document);
+        self.load_page(self.pages.current().page.clone(), window, cx);
+        id
+    }
+
+    pub(super) fn snapshot_page_state(&self, cx: &gpui::App) -> Page {
+        self.model.capture_page(|text| text.read(cx))
+    }
+
+    pub(super) fn snapshot_page(&self, cx: &gpui::App) -> Page {
+        let mut page = self.snapshot_page_state(cx);
+        let text_system = gpui::WindowTextSystem::new(cx.text_system().clone());
+        match crate::scene::auto_layout::resolve(&mut page, &text_system) {
+            Ok(tracks) => *self.auto_layout.grid.tracks.borrow_mut() = tracks,
+            Err(error) => {
+                self.auto_layout.grid.tracks.borrow_mut().clear();
+                log::warn!("Could not resolve automatic layout: {error:#}");
+            }
+        }
+        page
+    }
+
+    pub(super) fn load_page(&mut self, page: Page, window: &mut Window, cx: &mut Context<Self>) {
+        self.auto_layout.grid.tracks.borrow_mut().clear();
+        self.apply_page(page, false, window, cx);
+        self.select(None, cx);
+        cx.notify();
+    }
+
+    pub(super) fn apply_page(
+        &mut self,
+        page: Page,
+        sync: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.auto_layout.revision = None;
+        let history = self.history.clone();
+        let retain = sync || self.presentation.playback.is_some();
+        let invalidated = self.model.install_page(page, retain, |text, previous| {
+            if let Some(binding) = previous {
+                let editor = binding.read(cx);
+                if (sync || !editor.editing) && editor.matches_document(&text) {
+                    return binding;
+                }
+                if sync {
+                    binding.update(cx, |editor, cx| {
+                        editor.load_document_text(text);
+                        cx.notify();
+                    });
+                    return binding;
+                }
+            }
+            let editor = Self::bind_text(text.id, history.clone(), window, cx);
+            editor.update(cx, |editor, cx| {
+                editor.load_document_text(text);
+                cx.notify();
+            });
+            editor
+        });
+        for id in invalidated {
+            self.invalidate_media_source(id, cx);
+        }
+    }
+
+    pub(crate) fn suspend(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.finish_image_crop(false, window, cx);
+        self.duplicate = None;
+        self.finish_spacing_input(false, cx);
+        self.finish_corner_input(false, cx);
+        self.corner_editor.clear_hover();
+        self.measure_target = None;
+        self.pick_hover = None;
+        self.suspend_assets();
+        self.colors.dialog = None;
+        self.components.rename = None;
+        for menu in &self.colors.menu {
+            menu.update(cx, |menu, cx| menu.close(window, cx));
+        }
+        self.cancel_gesture(window, cx);
+        self.finish_inspector_input(cx);
+        self.seal_text_edits(cx);
+        self.finish_bezier(cx);
+        self.close_tool_menus(window, cx);
+        for popover in &self.inspector.paint_popovers {
+            popover.update(cx, |p, cx| p.close(window, cx));
+        }
+        self.zoom_menu
+            .popover
+            .update(cx, |p, cx| p.close(window, cx));
+        self.pause_media(cx);
+    }
+    fn finish_inspector_input(&mut self, cx: &mut Context<Self>) {
+        self.history.borrow_mut().break_group();
+        for index in 0..self.inspector.fields.len() {
+            if self.inspector.invalid[index] {
+                self.sync_input_field(index, cx);
+            }
+        }
+    }
+    pub(crate) fn save_ready(&self, cx: &gpui::App) -> bool {
+        self.gesture.is_none()
+            && self
+                .texts
+                .iter()
+                .all(|text| !text.editor.read(cx).is_composing())
+    }
+    pub(crate) fn sync_ready(&self, cx: &gpui::App) -> bool {
+        self.save_ready(cx)
+            && self.can_transfer()
+            && self.image_crop.is_none()
+            && self.bezier_draft.is_none()
+    }
+    pub(crate) fn view_state(&self) -> [f32; 3] {
+        self.view.state()
+    }
+    pub(crate) fn document_revision(&self) -> u64 {
+        self.history.borrow().revision()
+    }
+    pub(crate) fn restore_view(&mut self, view: [f32; 3]) {
+        self.view.restore(view);
+    }
+}

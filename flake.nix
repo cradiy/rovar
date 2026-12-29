@@ -23,7 +23,7 @@
             in
             craneLib.filterCargoSources path type
             || lib.hasInfix "/assets" sourcePath
-            || lib.hasInfix "/crates/rovar/locales" sourcePath
+            || lib.hasInfix "/crates/rovar-i18n/locales" sourcePath
             || lib.hasInfix "/skills" sourcePath
             || lib.hasSuffix ".wgsl" sourcePath;
         };
@@ -43,6 +43,8 @@
           nativeBuildInputs = with pkgs; [ pkg-config makeWrapper ]
             ++ lib.optionals stdenv.hostPlatform.isDarwin [ apple-sdk_26 ];
           buildInputs = with pkgs; lib.optionals stdenv.hostPlatform.isLinux [
+            dbus
+            wayland
             fontconfig
             freetype
             libxkbcommon

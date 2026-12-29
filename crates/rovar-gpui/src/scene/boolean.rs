@@ -1,0 +1,2 @@
+pub(crate) use rovar_core::boolean::{Contours, Operation, consumed, is_boolean};
+pub(crate) type Cache = rovar_core::boolean::Cache<std::sync::Arc<crate::asset::FileAsset>>;

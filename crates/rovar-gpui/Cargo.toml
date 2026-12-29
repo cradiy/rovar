@@ -1,0 +1,88 @@
+[package]
+name = "rovar-gpui"
+build = "../../packaging/windows/build.rs"
+version = "0.5.1"
+edition = "2024"
+authors = ["cradiy <cradiy.rs@gmail.com>"]
+license = "MIT"
+description = "A canvas-first desktop design editor"
+
+[dependencies]
+gpui = { git = "https://github.com/cradiy/gpui-fusion.git", rev = "38dc856387eeb9e7540cb92351da95d0dd541081" }
+gpui_icons = { git = "https://github.com/cradiy/gpui-fusion.git", rev = "38dc856387eeb9e7540cb92351da95d0dd541081", features = ["all"] }
+gpui_effects = { git = "https://github.com/cradiy/gpui-fusion.git", rev = "38dc856387eeb9e7540cb92351da95d0dd541081" }
+gpui_media = { git = "https://github.com/cradiy/gpui-fusion.git", rev = "38dc856387eeb9e7540cb92351da95d0dd541081", default-features = false, features = [
+  "video",
+  "audio",
+] }
+gpui_media_backend = { git = "https://github.com/cradiy/gpui-fusion.git", rev = "38dc856387eeb9e7540cb92351da95d0dd541081" }
+image = { version = "0.25", default-features = false, features = [
+  "png",
+  "jpeg",
+  "webp",
+  "gif",
+  "bmp",
+  "tiff",
+] }
+anyhow = "1"
+log = "0.4"
+serde_json = "1"
+serde = { version = "1", features = ["derive", "rc"] }
+rovar-format = { path = "../rovar-format" }
+rovar-client = { path = "../rovar-client" }
+rovar-core = { path = "../rovar-core", features = ["audio-cover"] }
+rovar-export = { path = "../rovar-export" }
+rovar-i18n = { path = "../rovar-i18n" }
+rovar-api = { path = "../rovar-api" }
+futures-channel = "0.3"
+futures-util = "0.3"
+base64 = "0.23"
+sha2 = "0.11"
+hex = "0.4"
+uuid = { version = "1", features = ["v4", "serde"] }
+rovar-storage = { path = "../rovar-storage", features = ["logging"] }
+rovar-sync = { path = "../rovar-sync" }
+web-time = "1"
+time = { version = "0.3", features = ["formatting"] }
+uic = { git = "https://github.com/cradiy/gpui-fusion.git", rev = "38dc856387eeb9e7540cb92351da95d0dd541081" }
+unicode-segmentation = "1.12"
+
+[target.'cfg(any(unix, windows))'.dependencies]
+rovar-agent = { path = "../rovar-agent" }
+tempfile = "3"
+
+[target.'cfg(all(target_os = "windows", target_arch = "x86_64", target_env = "msvc"))'.dependencies]
+wgpu = { version = "30", default-features = false, features = ["static-dxc"] }
+
+[target.'cfg(not(target_family = "wasm"))'.dependencies]
+solor-io = { git = "https://github.com/cradiy/solor.git", rev = "dec5114dc5dc1692b87e8d01ce928eb62c103460" }
+dirs = "7"
+resvg = "0.48"
+rovar-svg = { path = "../rovar-svg", features = ["parse","render"] }
+reqwest = { version = "0.13", default-features = false, features = ["json", "rustls", "stream"] }
+tokio = { version = "1", features = ["rt-multi-thread", "time", "net", "io-util"] }
+gpui_platform = { git = "https://github.com/cradiy/gpui-fusion.git", rev = "38dc856387eeb9e7540cb92351da95d0dd541081" }
+font-kit = { git = "https://github.com/cradiy/font-kit", rev = "ef41ce125c6d92ce7af6c153df42dc3de81c8437" }
+
+[dev-dependencies.tempfile]
+version = "3"
+
+[dev-dependencies.rovar-sync]
+path = "../rovar-sync"
+features = ["test-support"]
+
+[target.'cfg(any(unix, windows))'.dev-dependencies]
+pollster = "0.4"
+rovar-agent = { path = "../rovar-agent", features = ["test-support"] }
+
+[target.'cfg(not(target_family = "wasm"))'.dev-dependencies]
+gpui_wgpu = { git = "https://github.com/cradiy/gpui-fusion.git", rev = "38dc856387eeb9e7540cb92351da95d0dd541081" }
+
+[build-dependencies]
+embed-resource = "3"
+
+[dev-dependencies]
+naga = { version = "30", features = ["wgsl-in"] }
+gpui = { git = "https://github.com/cradiy/gpui-fusion.git", rev = "38dc856387eeb9e7540cb92351da95d0dd541081", features = [
+  "test-support",
+] }

@@ -1,0 +1,427 @@
+//! Authoring and isolated playback of page-local frame navigation.
+
+use super::*;
+use crate::{
+    i18n::t,
+    scene::presentation::{Action, HoverExit, MediaCommand, Transition, Trigger},
+    ui::theme::Color,
+};
+use std::collections::BTreeSet;
+use uic::components::dropdown::DropdownState;
+use uic::components::popover::PopoverState;
+mod actions;
+mod authoring;
+mod chrome;
+mod connections;
+mod controls;
+mod hover_exit;
+mod input;
+mod media;
+mod overlay;
+mod properties;
+mod scroll;
+#[cfg(test)]
+mod tests;
+mod transition;
+mod variants;
+
+pub(super) struct State {
+    pub tab: bool,
+    pub(in crate::editor) trigger: Trigger,
+    action: Option<(usize, usize, Trigger, usize)>,
+    connection: Option<connections::Connection>,
+    pub player: Option<Entity<Workspace>>,
+    pub playback: Option<Playback>,
+    menus: [Entity<DropdownState>; 8],
+    editor: Entity<PopoverState>,
+    transition_editor: Entity<PopoverState>,
+    timing: transition::Controls,
+    media: media::State,
+    properties: properties::State,
+    pub(in crate::editor) scroll: scroll::State,
+    press: Option<rovar_core::presentation::scroll::Press<std::sync::Arc<crate::asset::FileAsset>>>,
+}
+
+pub(super) struct Playback {
+    owner: gpui::WeakEntity<Workspace>,
+    pub current: usize,
+    start: usize,
+    history: Vec<usize>,
+    hotspot_hovered: bool,
+    entered: Option<usize>,
+    hover: Option<variants::Hover>,
+    initial_page: crate::document::Page,
+    stage: Rc<Cell<Bounds<Pixels>>>,
+    transition_boards: Rc<Cell<[Option<usize>; 4]>>,
+    window_size: gpui::Size<Pixels>,
+    transition: Transition,
+    visual: transition::Visual,
+    overlay: Option<overlay::Overlay>,
+    overlay_transition: Transition,
+}
+
+impl State {
+    pub fn new(window: &mut Window, cx: &mut Context<Workspace>) -> Self {
+        Self {
+            tab: false,
+            trigger: Trigger::Click,
+            action: None,
+            connection: None,
+            player: None,
+            playback: None,
+            menus: std::array::from_fn(|_| cx.new(|cx| DropdownState::new(window, cx))),
+            editor: cx.new(|cx| PopoverState::new(window, cx)),
+            transition_editor: cx.new(|cx| PopoverState::new(window, cx)),
+            timing: transition::Controls::new(window, cx),
+            media: media::State::new(window, cx),
+            properties: properties::State::new(window, cx),
+            scroll: scroll::State::default(),
+            press: None,
+        }
+    }
+}
+
+impl Workspace {
+    pub(super) fn set_presentation_tab(
+        &mut self,
+        tab: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.commit_transition_duration(window, cx);
+        self.suspend(window, cx);
+        self.presentation.tab = tab;
+        if tab {
+            self.choose_tool(toolbar::Tool::Move, window, cx);
+        }
+        cx.notify();
+    }
+
+    pub(super) fn presentation_start(&self) -> Option<usize> {
+        let visible = |id: &usize| self.boards.iter().any(|b| b.id == *id && !b.layer.hidden);
+        self.hierarchy
+            .start
+            .filter(visible)
+            .or_else(|| self.selected.filter(visible))
+            .or_else(|| self.canvas_layer_order().into_iter().find(visible))
+    }
+
+    pub(super) fn start_presentation(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.preview_read_only() || self.presentation_start().is_none() {
+            return;
+        }
+        self.suspend(window, cx);
+        self.sync_components(window, cx);
+        self.reflow_layout(cx);
+        let start = self.presentation_start().unwrap();
+        let mut page = self.snapshot_page_state(cx);
+        for binding in page.hierarchy.components.values_mut() {
+            binding.master = false;
+        }
+        let initial_page = page.clone();
+        let definitions = self.pages.components.clone();
+        let sets = self.pages.component_sets.clone();
+        let owner = cx.entity().downgrade();
+        let player = cx.new(|cx| {
+            let mut player = Workspace::new(window, cx);
+            player.load_page(page, window, cx);
+            player.pages.components = definitions;
+            player.pages.component_sets = sets;
+            player.set_selection(BTreeSet::new(), cx);
+            for text in &player.texts {
+                text.editor
+                    .update(cx, |editor, _| editor.set_editing(false));
+            }
+            player.presentation.playback = Some(Playback {
+                owner,
+                current: start,
+                start,
+                history: Vec::new(),
+                hotspot_hovered: false,
+                entered: None,
+                hover: None,
+                initial_page,
+                stage: Rc::new(Cell::new(Bounds::default())),
+                transition_boards: Rc::default(),
+                window_size: window.viewport_size(),
+                transition: Transition::Instant,
+                visual: transition::Visual::default(),
+                overlay: None,
+                overlay_transition: Transition::Instant,
+            });
+            player.presentation.scroll.active = true;
+            player.refresh_playback_scroll();
+            player
+        });
+        player.read(cx).focus.clone().focus(window, cx);
+        self.presentation.player = Some(player);
+        cx.notify();
+    }
+
+    fn stop_presentation(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(player) = self.presentation.player.take() {
+            player.update(cx, |player, cx| player.pause_media(cx));
+        }
+        self.focus.focus(window, cx);
+        cx.notify();
+    }
+
+    pub(super) fn presentation_view(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
+        div()
+            .size_full()
+            .flex()
+            .flex_col()
+            .bg(WORKSPACE.color())
+            .text_color(TEXT.color())
+            .font_family(crate::ui::font::family(cx))
+            .capture_key_down(cx.listener(|this, event: &gpui::KeyDownEvent, window, cx| {
+                if event.keystroke.key == "escape" {
+                    let closed = this.presentation.player.as_ref().is_some_and(|player| {
+                        player.update(cx, |player, cx| player.dismiss_overlay(cx))
+                    });
+                    if !closed {
+                        this.stop_presentation(window, cx);
+                    }
+                }
+                // Keep editing shortcuts out of the isolated playback scene.
+                cx.stop_propagation();
+                window.prevent_default();
+            }))
+            .child(self.presentation.player.as_ref().unwrap().clone())
+    }
+
+    fn playback_action(&mut self, action: Action, cx: &mut Context<Self>) {
+        if let Action::Navigate { target } | Action::OpenOverlay { target, .. } = action
+            && !self
+                .boards
+                .iter()
+                .any(|b| b.id == target && !b.layer.hidden)
+        {
+            return;
+        }
+        let Some(playback) = &mut self.presentation.playback else {
+            return;
+        };
+        match action {
+            Action::Navigate { target } => {
+                if target == playback.current && playback.overlay.is_none() {
+                    return;
+                }
+                if target != playback.current {
+                    playback.history.push(playback.current);
+                    playback.current = target;
+                }
+                playback.overlay = None;
+            }
+            Action::Back => {
+                playback.overlay = None;
+                if let Some(previous) = playback.history.pop() {
+                    playback.current = previous;
+                }
+            }
+            Action::OpenOverlay { target, settings } => {
+                playback.overlay = Some(overlay::Overlay { target, settings });
+                playback.overlay_transition = playback.transition;
+            }
+            Action::CloseOverlay => {
+                if playback.overlay.take().is_none() {
+                    return;
+                }
+            }
+            _ => return,
+        }
+        playback.hotspot_hovered = false;
+        playback.entered = None;
+        self.pause_media(cx);
+        cx.notify();
+    }
+
+    fn playback_hover(&mut self, hovered: bool, cx: &mut Context<Self>) {
+        if let Some(playback) = &mut self.presentation.playback
+            && playback.hotspot_hovered != hovered
+        {
+            playback.hotspot_hovered = hovered;
+            cx.notify();
+        }
+    }
+
+    pub(super) fn playback_view(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement + use<> {
+        self.refresh_playback_scroll();
+        if self.presentation.playback.as_ref().unwrap().window_size != window.viewport_size() {
+            self.leave_playback_hover(window, cx);
+            self.playback_hover(false, cx);
+            self.presentation.playback.as_mut().unwrap().window_size = window.viewport_size();
+            self.presentation.playback.as_mut().unwrap().transition = Transition::Instant;
+        }
+        let playback = self.presentation.playback.as_ref().unwrap();
+        let board = self
+            .boards
+            .iter()
+            .find(|b| b.id == playback.current)
+            .unwrap();
+        let rect = board.rect;
+        let cursor = if playback.hotspot_hovered {
+            gpui::CursorStyle::PointingHand
+        } else {
+            gpui::CursorStyle::Arrow
+        };
+        let stage = playback.stage.clone();
+        let transition_boards = playback.transition_boards.clone();
+        let frame = transition::FrameKey {
+            board: playback.current,
+            visual: playback.visual.clone(),
+            overlay: playback.overlay,
+        };
+        let transition = playback.transition;
+        let available = stage.get().size;
+        self.view = Viewport::presentation(rect, available.width.into(), available.height.into());
+        let zoom = self.view.zoom;
+        self.load_playback_media(frame.board, cx);
+        if let Some(overlay) = frame.overlay {
+            self.load_playback_media(overlay.target, cx);
+        }
+        let weak = cx.entity().downgrade();
+        let pointer = weak.clone();
+        let frame_bounds = self.bounds.clone();
+        let frames = transition::Surface {
+            workspace: cx.entity().downgrade(),
+            key: frame,
+            transition,
+            boards: transition_boards,
+        };
+        div()
+            .on_paint_before_children(move |_, _, window, _| {
+                let moving = pointer.clone();
+                window.on_mouse_event(move |event: &gpui::MouseMoveEvent, phase, window, cx| {
+                    if phase != gpui::DispatchPhase::Capture {
+                        return;
+                    }
+                    let _ = moving.update(cx, |this, cx| {
+                        if event.pressed_button != Some(gpui::MouseButton::Left) {
+                            this.presentation.press = None;
+                        } else if this.playback_drag(event.position, window, cx) {
+                            cx.stop_propagation();
+                            return;
+                        }
+                        if this
+                            .presentation
+                            .playback
+                            .as_ref()
+                            .is_some_and(|p| p.hover.is_some())
+                        {
+                            this.playback_pointer(event.position, window, cx);
+                            cx.stop_propagation();
+                        }
+                    });
+                });
+                let releasing = pointer.clone();
+                window.on_mouse_event(move |event: &gpui::MouseUpEvent, phase, window, cx| {
+                    if phase == gpui::DispatchPhase::Capture
+                        && event.button == gpui::MouseButton::Left
+                    {
+                        let _ = releasing.update(cx, |this, cx| {
+                            if this.presentation.press.is_some() {
+                                this.playback_release(event.position, window, cx);
+                            }
+                        });
+                    }
+                });
+                let leaving = pointer.clone();
+                window.on_mouse_event(move |_: &gpui::MouseExitEvent, phase, window, cx| {
+                    if phase != gpui::DispatchPhase::Capture {
+                        return;
+                    }
+                    let _ = leaving.update(cx, |this, cx| {
+                        this.playback_hover(false, cx);
+                        this.presentation.press = None;
+                        this.leave_playback_hover(window, cx);
+                    });
+                });
+            })
+            .id("playback")
+            .debug_selector(|| "playback".into())
+            .track_focus(&self.focus)
+            .flex_1()
+            .min_h_0()
+            .w_full()
+            .flex()
+            .flex_col()
+            .relative()
+            .child(self.playback_toolbar(cx))
+            .child(
+                div()
+                    .on_paint_before_children(move |bounds, _, window, _| {
+                        if stage.replace(bounds).size != bounds.size {
+                            // Layout used the previous stage size. Invalidate after this paint.
+                            let weak = weak.clone();
+                            window.on_next_frame(move |_, cx| {
+                                let _ = weak.update(cx, |_, cx| cx.notify());
+                            });
+                        }
+                    })
+                    .id("playback-stage")
+                    .relative()
+                    .flex_1()
+                    .min_h_0()
+                    .w_full()
+                    .overflow_hidden()
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .on_click(cx.listener(|this, event: &gpui::ClickEvent, _, cx| {
+                        this.overlay_outside_click(event.position(), cx);
+                        cx.stop_propagation();
+                    }))
+                    .on_scroll_wheel(
+                        cx.listener(|this, event, window, cx| {
+                            this.playback_wheel(event, window, cx)
+                        }),
+                    )
+                    .child(div().absolute().inset_0().child(frames))
+                    .child(
+                        div()
+                            .relative()
+                            .flex_shrink_0()
+                            .w(px(rect.width * zoom))
+                            .h(px(rect.height * zoom))
+                            .overflow_hidden()
+                            .on_paint_before_children(move |bounds, _, _, _| {
+                                frame_bounds.set(bounds)
+                            })
+                            .child(
+                                div()
+                                    .id("playback-surface")
+                                    .debug_selector(|| "playback-surface".into())
+                                    .absolute()
+                                    .inset_0()
+                                    .occlude()
+                                    .cursor(cursor)
+                                    .on_scroll_wheel(cx.listener(|this, event, window, cx| {
+                                        this.playback_wheel(event, window, cx)
+                                    }))
+                                    .on_any_mouse_down(cx.listener(
+                                        |this, event: &gpui::MouseDownEvent, _, cx| {
+                                            if event.button == gpui::MouseButton::Left {
+                                                this.playback_press(event.position, cx);
+                                            }
+                                            cx.stop_propagation();
+                                        },
+                                    ))
+                                    .on_mouse_move(cx.listener(
+                                        |this, event: &gpui::MouseMoveEvent, window, cx| {
+                                            this.playback_pointer(event.position, window, cx);
+                                        },
+                                    ))
+                                    .on_click(|_, _, cx| cx.stop_propagation()),
+                            ),
+                    ),
+            )
+            .when(self.media.error.is_some(), |el| {
+                el.child(self.media_status(cx))
+            })
+    }
+}

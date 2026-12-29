@@ -1,0 +1,34 @@
+[package]
+name = "rovar-client"
+version.workspace = true
+authors.workspace = true
+edition = "2024"
+publish = false
+
+[dependencies]
+anyhow = "1"
+futures-util = "0.3"
+hex = "0.4"
+log = "0.4"
+rovar-api = { path = "../rovar-api" }
+rovar-format = { path = "../rovar-format" }
+rovar-i18n = { path = "../rovar-i18n" }
+rovar-storage = { path = "../rovar-storage" }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+sha2 = "0.11"
+web-time = "1"
+
+[target.'cfg(not(target_family = "wasm"))'.dependencies]
+whoami = "2.1.3"
+futures-channel = "0.3"
+semver = "1"
+reqwest = { version = "0.13", default-features = false, features = ["json", "rustls", "stream"] }
+tokio = { version = "1", features = ["rt-multi-thread", "time", "net", "io-util"] }
+
+[target.'cfg(target_family = "wasm")'.dependencies]
+web-sys = { version = "0.3", features = ["Window", "Navigator"] }
+reqwest = { version = "0.13", default-features = false, features = ["json", "stream"] }
+
+[dev-dependencies]
+tempfile = "3"

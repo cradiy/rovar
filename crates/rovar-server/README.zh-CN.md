@@ -6,7 +6,7 @@
 
 ## 运行
 
-安装 just 和 Nushell 后，在仓库根目录执行：
+先准备好 [Web 构建环境](../../README.zh-CN.md#web)，再在仓库根目录运行以下命令。
 
 ```nu
 just build-server

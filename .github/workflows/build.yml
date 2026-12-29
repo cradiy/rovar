@@ -118,9 +118,6 @@ jobs:
       - name: Package macOS
         if: runner.os == 'macOS'
         run: nu scripts/build.nu macos zip dmg
-      - name: Install Web build tools
-        if: matrix.id == 'web-server'
-        run: cargo binstall --no-confirm --locked trunk@0.21.14
       - name: Build Web editor and embedded server
         if: matrix.id == 'web-server'
         run: nu scripts/server.nu
@@ -128,12 +125,12 @@ jobs:
         if: matrix.id == 'web-server'
         shell: bash
         run: |
-          tar -czf dist/rovar-web.tar.gz -C dist/web .
+          tar -czf dist/rovar-web.tar.gz --exclude='.solor-web-build' -C dist/server-web .
           cp LICENSE dist/LICENSE
           tar -czf dist/rovar-server-linux-x64.tar.gz -C dist rovar-server rovar-server.example.toml LICENSE
           cd dist
           sha256sum rovar-web.tar.gz rovar-server-linux-x64.tar.gz > SHA256SUMS
-          rm -r web rovar-server rovar-server.example.toml LICENSE
+          rm -r server-web rovar-server rovar-server.example.toml LICENSE
       - name: Record build source
         shell: bash
         env:

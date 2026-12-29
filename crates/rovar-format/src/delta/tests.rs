@@ -28,7 +28,7 @@ fn single_property_changes_do_not_resend_unchanged_nodes_and_roundtrip_through_c
     let Data::Json(node) = &mut next.blocks.get_mut("page/main/shape/42").unwrap().data else {
         unreachable!()
     };
-    node["rect"]["x"] = 123.into();
+    node["rect"]["x"] = f64::from(0.12_f32).into();
     let delta = base.difference(&next).unwrap();
     assert_eq!(delta.changes.len(), 1);
     assert!(

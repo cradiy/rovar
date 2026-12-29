@@ -60,7 +60,8 @@ def build-rovar [formats: list<string>, profile: string, skip_build: bool, outpu
         if $windows { preflight-windows $selected } else if $macos { preflight-macos $selected } else { preflight $selected }
     }
     let metadata = (capture cargo metadata --no-deps --format-version 1 | from json)
-    let package = ($metadata.packages | where name == rovar | first)
+    let package_name = "rovar"
+    let package = ($metadata.packages | where name == $package_name | first)
     let host = (capture rustc -vV | lines | parse 'host: {host}' | get host | first)
     let supported_host = if $windows { '^x86_64-pc-windows-msvc$' } else if $macos { '^aarch64-apple-darwin$' } else { '^(x86_64|aarch64)-unknown-linux-gnu$' }
     if $host !~ $supported_host {
@@ -71,15 +72,15 @@ def build-rovar [formats: list<string>, profile: string, skip_build: bool, outpu
     # An explicit target prevents CARGO_BUILD_TARGET or Cargo config from silently cross-compiling.
     if not $skip_build {
         print $"Building Rovar: ($profile), ($host)"
-        let args = [build --locked -p rovar --bin rovar --profile $profile --target $host]
+        let args = [build --locked -p $package_name --bin $package_name --profile $profile --target $host]
         run-tool cargo ...$args
     }
     let profile_dir = if $profile == "dev" { "debug" } else { "release" }
-    let executable = if $windows { "rovar.exe" } else { "rovar" }
+    let executable = if $windows { $"($package_name).exe" } else { $package_name }
     mut binary = ($metadata.target_directory | path join $host $profile_dir $executable)
     if $macos and $skip_build and not ($binary | path exists) {
         # Also accept the native binary produced by a plain cargo build.
-        $binary = ($metadata.target_directory | path join $profile_dir rovar)
+        $binary = ($metadata.target_directory | path join $profile_dir $executable)
     }
     if not ($binary | path exists) { error make {msg: $"Missing ($binary). Run without --skip-build first."} }
     print $"Built: ($binary)"

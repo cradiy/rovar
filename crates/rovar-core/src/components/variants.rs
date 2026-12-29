@@ -1,0 +1,143 @@
+use super::{
+    ids,
+    instance::{Definitions, sync_instance},
+    node_kind, place,
+};
+use crate::{
+    document::{Page, Sets},
+    presentation::paint::ImageAsset,
+};
+use std::collections::{BTreeMap, BTreeSet};
+
+// A semantic path pairs equally named siblings by occurrence and node type.
+fn paths<A: Clone>(page: &Page<A>, root: usize) -> BTreeMap<Vec<(u8, String, usize)>, usize> {
+    fn visit<A: Clone>(
+        page: &Page<A>,
+        id: usize,
+        path: Vec<(u8, String, usize)>,
+        out: &mut BTreeMap<Vec<(u8, String, usize)>, usize>,
+    ) {
+        out.insert(path.clone(), id);
+        let mut children: Vec<_> = ids(page)
+            .into_iter()
+            .filter(|child| page.parent(*child) == Some(id))
+            .collect();
+        children.sort_by_key(|id| {
+            (
+                page.hierarchy
+                    .order
+                    .iter()
+                    .position(|n| n == id)
+                    .unwrap_or(usize::MAX),
+                *id,
+            )
+        });
+        let mut occurrences = BTreeMap::new();
+        for child in children {
+            let name = page
+                .hierarchy
+                .names
+                .get(&child)
+                .cloned()
+                .or_else(|| {
+                    page.boards
+                        .iter()
+                        .find(|n| n.id == child)
+                        .map(|n| n.name.clone())
+                })
+                .or_else(|| {
+                    page.shapes
+                        .iter()
+                        .find(|n| n.id == child)
+                        .map(|n| n.name.clone())
+                })
+                .or_else(|| page.hierarchy.groups.get(&child).map(|n| n.name.clone()))
+                .unwrap_or_default();
+            let kind = node_kind(page, child);
+            let count = occurrences.entry((kind, name.clone())).or_insert(0);
+            let mut next = path.clone();
+            next.push((kind, name, *count));
+            *count += 1;
+            visit(page, child, next, out);
+        }
+    }
+    let mut result = BTreeMap::new();
+    visit(page, root, Vec::new(), &mut result);
+    result
+}
+
+pub fn switch<A: Clone + ImageAsset + PartialEq>(
+    page: &mut Page<A>,
+    root: usize,
+    target: &str,
+    definitions: &Definitions<A>,
+    sets: &Sets,
+) -> anyhow::Result<()> {
+    let link = page
+        .hierarchy
+        .components
+        .get(&root)
+        .ok_or_else(|| anyhow::anyhow!("Missing instance"))?;
+    anyhow::ensure!(!link.master, "Main components cannot switch variants");
+    anyhow::ensure!(
+        sets.values()
+            .any(|set| set.variants.contains_key(&link.component)
+                && set.variants.contains_key(target)),
+        "Variants must belong to the same set"
+    );
+    if link.component == target {
+        return Ok(());
+    }
+    let definition = &definitions[target];
+    let old: Page<A> = serde_json::from_value(link.baseline.clone())?;
+    let old_root = *link
+        .nodes
+        .iter()
+        .find(|(_, id)| **id == root)
+        .ok_or_else(|| anyhow::anyhow!("Missing root mapping"))?
+        .0;
+    let next_paths = paths(&definition.page, definition.root);
+    let old_uids = old.node_ids();
+    let next_uids: BTreeMap<_, _> = definition
+        .page
+        .node_ids()
+        .into_iter()
+        .map(|(id, uid)| (uid, id))
+        .collect();
+    let mut matched = BTreeSet::new();
+    let mut fresh = ids(&definition.page).last().copied().unwrap_or(0) + 1;
+    let mut mapping = BTreeMap::new();
+    for (path, id) in paths(&old, old_root) {
+        let candidate = if id == old_root {
+            Some(definition.root)
+        } else {
+            next_uids
+                .get(&old_uids[&id])
+                .or_else(|| next_paths.get(&path))
+                .copied()
+        };
+        let target_id = candidate
+            .filter(|target| {
+                node_kind(&old, id) == node_kind(&definition.page, *target)
+                    && matched.insert(*target)
+            })
+            .unwrap_or_else(|| {
+                let id = fresh;
+                fresh += 1;
+                id
+            });
+        mapping.insert(id, target_id);
+    }
+    let nodes = mapping
+        .iter()
+        .map(|(old, new)| (*new, link.nodes[old]))
+        .collect();
+    let baseline = place(&old, &mapping, [0., 0.], None);
+    let binding = page.hierarchy.components.get_mut(&root).unwrap();
+    binding.component = target.into();
+    binding.nodes = nodes;
+    binding.baseline = serde_json::to_value(baseline)?;
+    let baseline = serde_json::to_value(&definition.page)?;
+    sync_instance(page, root, definition, &baseline)?;
+    page.validate()
+}

@@ -1,0 +1,200 @@
+use super::paint::{PaintBackground, PointPaint};
+use super::paint_layers::FillPaint;
+use crate::scene::image_fill::ImagePaint;
+use gpui::{Background, Div, Point, checkerboard, div, prelude::*, px, rgb};
+
+pub use rovar_core::paint::{FillMode, LinearGradient, default_seam_width};
+
+pub use rovar_core::geometry::{MAX_SIZE, MIN_SIZE, Rect};
+
+pub type Artboard = rovar_core::shape::Artboard<std::sync::Arc<crate::asset::FileAsset>>;
+pub(crate) trait ArtboardPaint {
+    fn background(&self) -> Background;
+    /// Child content must stay unclipped while editing.
+    fn surface(&self, zoom: f32) -> Div;
+}
+impl ArtboardPaint for Artboard {
+    fn background(&self) -> Background {
+        if !self.fill_enabled || self.fill_hidden {
+            return gpui::rgba(0).into();
+        }
+        let background: Background = match self.fill_mode {
+            FillMode::Solid => super::paint::color(self.color).into(),
+            FillMode::Linear => self.gradient.background(),
+            FillMode::Image | FillMode::Points(_) => gpui::rgba(0).into(),
+        };
+        background.opacity(self.fill_opacity)
+    }
+
+    fn surface(&self, zoom: f32) -> Div {
+        div()
+            .relative()
+            .w(px(self.rect.width * zoom))
+            .h(px(self.rect.height * zoom))
+            .bg(rgb(0xffffff))
+            .child(
+                div()
+                    .absolute()
+                    .inset_0()
+                    .bg(checkerboard(rgb(0xd9dce2), 8.)),
+            )
+            .child(div().absolute().inset_0().bg(self.background()))
+            .when_some(
+                match self.fill_mode {
+                    FillMode::Points(g) if self.fill_enabled && !self.fill_hidden => {
+                        Some(super::paint_layers::point_opacity(g, self.fill_opacity))
+                    }
+                    _ => None,
+                },
+                |el, g| {
+                    el.child(
+                        gpui_effects::point_gradient(g.gpu_points())
+                            .absolute()
+                            .inset_0(),
+                    )
+                },
+            )
+            .when(
+                self.fill_enabled && !self.fill_hidden && self.fill_mode == FillMode::Image,
+                |el| {
+                    el.child(
+                        self.image_fill
+                            .element()
+                            .opacity(self.image_fill.opacity * self.fill_opacity)
+                            .absolute()
+                            .inset_0(),
+                    )
+                },
+            )
+            .children(
+                self.fill_layers
+                    .iter()
+                    .filter(|f| f.enabled && !f.hidden)
+                    .map(|fill| {
+                        div()
+                            .absolute()
+                            .inset_0()
+                            .bg(fill.background())
+                            .when_some(
+                                match fill.fill_mode {
+                                    FillMode::Points(g) => {
+                                        Some(super::paint_layers::point_opacity(g, fill.opacity))
+                                    }
+                                    _ => None,
+                                },
+                                |el, g| {
+                                    el.child(
+                                        gpui_effects::point_gradient(g.gpu_points())
+                                            .absolute()
+                                            .inset_0(),
+                                    )
+                                },
+                            )
+                            .when(fill.fill_mode == FillMode::Image, |el| {
+                                el.child(
+                                    fill.image_fill
+                                        .element()
+                                        .opacity(fill.image_fill.opacity * fill.opacity)
+                                        .absolute()
+                                        .inset_0(),
+                                )
+                            })
+                    }),
+            )
+    }
+}
+
+use super::bezier::{local, ui};
+pub use rovar_core::viewport::Viewport;
+
+pub(crate) trait ViewportExt {
+    fn screen(&self, world: Point<f32>) -> Point<f32>;
+    fn world(&self, screen: Point<f32>) -> Point<f32>;
+}
+
+impl ViewportExt for Viewport {
+    fn screen(&self, world: Point<f32>) -> Point<f32> {
+        ui(self.project(local(world)))
+    }
+    fn world(&self, screen: Point<f32>) -> Point<f32> {
+        ui(self.unproject(local(screen)))
+    }
+}
+
+pub use rovar_core::selection::resize::Handle;
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn angular_seam_is_continuous_without_replacing_stops_or_changing_other_segments() {
+        let mut g = LinearGradient::default();
+        g.kind = rovar_core::paint::GradientKind::Angular;
+        g.stop_mut(0).unwrap().color = rovar_core::paint::rgba(0xff0066ff);
+        g.stop_mut(1).unwrap().color = rovar_core::paint::rgba(0x2200ff40);
+        g.set_midpoint(0, 0.3);
+        let stops = g.stops().to_vec();
+        for seam in [0.01, 0.12, 0.5] {
+            g.seam_width = seam;
+            let left = g.sample_angular(1. - 0.000001);
+            let right = g.sample_angular(0.000001);
+            for (a, b) in [(left.r, right.r), (left.b, right.b), (left.a, right.a)] {
+                assert!((a - b).abs() < 0.001);
+            }
+            for t in [0.3, 0.5, 0.7] {
+                assert_eq!(g.sample_angular(t), g.sample(t));
+            }
+            assert_eq!(g.stops(), stops);
+        }
+        g.seam_width = 0.;
+        assert!((g.sample_angular(0.000001).r - g.sample_angular(0.999999).r).abs() > 0.8);
+    }
+
+    #[test]
+    fn gradient_midpoints_use_segment_local_coordinates_and_survive_reverse() {
+        let mut g = LinearGradient::default();
+        g.stop_mut(0).unwrap().color = rovar_core::paint::rgb(0xff0000);
+        g.stop_mut(1).unwrap().color = rovar_core::paint::rgb(0x0000ff);
+        g.set_position(0, 0.2);
+        g.set_position(1, 0.8);
+        assert!(g.set_midpoint(0, 0.25));
+        let mix = g.sample(0.35);
+        assert!((mix.r - 0.5).abs() < 0.0001);
+        assert!((mix.b - 0.5).abs() < 0.0001);
+        g.reverse();
+        assert_eq!(g.stops()[0].id, 1);
+        assert_eq!(g.stops()[0].midpoint, 0.75);
+        let mix = g.sample(0.65);
+        assert!((mix.r - 0.5).abs() < 0.0001);
+        for invalid in [0., 1., f32::NAN, f32::INFINITY] {
+            assert!(!g.set_midpoint(1, invalid));
+        }
+    }
+
+    #[test]
+    fn gradient_reorders_by_position_without_changing_stop_identity() {
+        let mut gradient = LinearGradient::default();
+        gradient.stop_mut(1).unwrap().color.a = 0.;
+        assert!(gradient.set_position(1, 0.75));
+        let inserted = gradient.add_stop().unwrap();
+        let original_color = gradient.stop(inserted).unwrap().color;
+        assert_eq!(original_color.a, 0.5);
+        assert!(gradient.set_position(inserted, 1.));
+        assert_eq!(gradient.stops().last().unwrap().id, inserted);
+        assert_eq!(gradient.stop(inserted).unwrap().color, original_color);
+        let snapshot = gradient.clone();
+        for position in [-0.1, 1.1, f32::NAN, f32::INFINITY] {
+            assert!(!gradient.set_position(inserted, position));
+            assert_eq!(gradient, snapshot);
+        }
+        // Equal-position stops are valid hard transitions in the renderer.
+        assert!(gradient.set_position(1, 1.));
+        let _ = gradient.background();
+        let fourth = gradient.add_stop().unwrap();
+        assert!(gradient.remove_stop(fourth));
+        assert!(gradient.remove_stop(inserted));
+        assert!(!gradient.remove_stop(0));
+        assert_eq!(gradient.stops().len(), 2);
+    }
+}

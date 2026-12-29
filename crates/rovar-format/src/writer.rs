@@ -76,6 +76,10 @@ impl Writer {
     pub fn snapshot(&self) -> Reader {
         self.committed.clone()
     }
+    /// Borrow the latest committed index without copying the block table.
+    pub fn committed(&self) -> &Reader {
+        &self.committed
+    }
     pub fn contains(&self, key: &str) -> bool {
         self.index.contains_key(key)
     }
@@ -92,7 +96,11 @@ impl Writer {
         }) {
             return Ok(());
         }
-        self.put(key, kind, bytes, Some(hash))
+        layout::validate_key(key, kind)?;
+        let offset = self.file.metadata()?.len();
+        write_at(&self.file, bytes, offset)?;
+        self.index_block(key, kind, offset, bytes.len() as u64, hash);
+        Ok(())
     }
     /// Streams bytes with bounded memory and verifies their expected digest.
     /// The key is changed only when the entire stream has been written.
@@ -124,6 +132,10 @@ impl Writer {
             expected.is_none_or(|expected| expected == hash),
             "Source checksum changed"
         );
+        self.index_block(key, kind, offset, length, hash);
+        Ok(())
+    }
+    fn index_block(&mut self, key: &str, kind: &str, offset: u64, length: u64, hash: [u8; 32]) {
         self.index.insert(
             key.into(),
             Block {
@@ -133,7 +145,6 @@ impl Writer {
                 hash,
             },
         );
-        Ok(())
     }
     pub fn commit(&mut self) -> Result<()> {
         let bytes = serde_json::to_vec(&self.index.iter().collect::<Vec<_>>())?;
@@ -178,21 +189,7 @@ impl Writer {
         if self.committed.commit.end.saturating_sub(live) < threshold.max(live) {
             return Ok(());
         }
-        let directory = path.parent().unwrap_or(Path::new("."));
-        let temporary = rovar_storage::tempfile::NamedTempFile::new_in(directory)?.into_temp_path();
-        let mut output = Self::create(&temporary)?;
-        for (key, block) in self.committed.entries() {
-            output.put(
-                key,
-                &block.kind,
-                self.committed.block(key)?.reader(),
-                Some(block.hash),
-            )?;
-        }
-        output.commit()?;
-        drop(output);
-        rovar_storage::fs::rename(&temporary, path)?;
-        crate::sync_parent(path)?;
+        crate::rewrite(&self.committed, path)?;
         self.finish();
         Ok(())
     }

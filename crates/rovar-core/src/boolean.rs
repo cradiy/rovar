@@ -1,0 +1,225 @@
+//! Non-destructive composition of closed contours. Operands stay in the layer tree.
+
+use super::{
+    geometry::{Point, Rect, around, center, point},
+    layer::Hierarchy,
+    shape::{Shape, ShapeKind},
+};
+
+use i_overlay::{
+    core::{fill_rule::FillRule, overlay_rule::OverlayRule},
+    float::single::SingleFloatOverlay,
+};
+use std::{
+    collections::{BTreeSet, HashMap},
+    sync::Arc,
+};
+
+pub use crate::layer::Operation;
+fn rule(operation: Operation) -> OverlayRule {
+    match operation {
+        Operation::Union => OverlayRule::Union,
+        Operation::Subtract => OverlayRule::Difference,
+        Operation::Intersect => OverlayRule::Intersect,
+        Operation::Exclude => OverlayRule::Xor,
+    }
+}
+
+pub type Contours = Arc<Vec<Vec<Point>>>;
+
+#[derive(Clone)]
+pub struct Geometry<A> {
+    /// Appearance follows the bottom operand; its identity still belongs to that operand.
+    pub source: usize,
+    /// A transient shape provides shared paint, bounds and stroke behavior.
+    pub shape: Shape<A>,
+    /// Normalized to shape.rect, with even-odd holes and disjoint contours.
+    pub contours: Contours,
+}
+
+#[derive(Clone, PartialEq)]
+enum Input<A> {
+    Shape(Box<Shape<A>>),
+    Group(Operation, Vec<Input<A>>),
+}
+
+pub struct Cache<A>(HashMap<usize, (Input<A>, Geometry<A>)>);
+impl<A> Default for Cache<A> {
+    fn default() -> Self {
+        Self(HashMap::new())
+    }
+}
+
+pub use crate::shape::{is_boolean, supports_boolean as supported};
+
+/// Suppress operands only when their composed ancestor is also being exported/painted.
+pub fn consumed<A>(h: &Hierarchy<A>, id: usize, included: &BTreeSet<usize>) -> bool {
+    let mut parent = h.parents.get(&id).copied();
+    let mut seen = BTreeSet::new();
+    while let Some(id) = parent.filter(|id| seen.insert(*id)) {
+        if included.contains(&id) && is_boolean(h, id) {
+            return true;
+        }
+        parent = h.parents.get(&id).copied();
+    }
+    false
+}
+
+fn input<A: Clone>(
+    h: &Hierarchy<A>,
+    shapes: &[Shape<A>],
+    id: usize,
+    ranks: &HashMap<usize, usize>,
+    seen: &mut BTreeSet<usize>,
+) -> Option<Input<A>> {
+    if !seen.insert(id) {
+        return None;
+    }
+    if let Some(s) = shapes.iter().find(|s| s.id == id) {
+        return supported(s).then(|| Input::Shape(Box::new(s.clone())));
+    }
+    let operation = h.groups.get(&id)?.boolean.unwrap_or(Operation::Union);
+
+    let mut ids: Vec<_> = h
+        .parents
+        .iter()
+        .filter_map(|(child, parent)| (*parent == id).then_some(*child))
+        .collect();
+    ids.sort_by_key(|id| ranks.get(id).map_or((1, *id), |rank| (0, *rank)));
+    let children = ids
+        .into_iter()
+        .filter(|id| {
+            !shapes
+                .iter()
+                .find(|s| s.id == *id)
+                .is_some_and(|s| s.layer.hidden)
+                && !h.groups.get(id).is_some_and(|g| g.layer.hidden)
+        })
+        .filter_map(|id| input(h, shapes, id, ranks, seen))
+        .collect();
+    Some(Input::Group(operation, children))
+}
+
+type Polygons = Vec<Vec<[f64; 2]>>;
+fn evaluate<A>(input: &Input<A>) -> Option<(&Shape<A>, Polygons)> {
+    match input {
+        Input::Shape(shape) => Some((shape, vec![flatten(shape)])),
+        Input::Group(operation, children) => {
+            let mut children = children.iter().filter_map(evaluate);
+            let (style, mut result) = children.next()?;
+            // Normalize even a single remaining operand, including self intersections.
+            let empty: Polygons = Vec::new();
+            result = result
+                .overlay(&empty, OverlayRule::Union, FillRule::EvenOdd)
+                .into_iter()
+                .flatten()
+                .collect();
+            for (_, operand) in children {
+                result = result
+                    .overlay(&operand, rule(*operation), FillRule::EvenOdd)
+                    .into_iter()
+                    .flatten()
+                    .collect();
+            }
+            Some((style, result))
+        }
+    }
+}
+
+pub(super) fn flatten<A>(shape: &Shape<A>) -> Vec<[f64; 2]> {
+    let nodes = shape.editable_nodes();
+    let center = center(shape.rect);
+    let p = |p| {
+        let p = around(p, center, shape.layer.rotation);
+        kurbo::Point::new(p.x as f64, p.y as f64)
+    };
+    let mut path = kurbo::BezPath::new();
+    path.move_to(p(nodes[0].anchor));
+    for (a, b) in nodes
+        .iter()
+        .zip(nodes.iter().cycle().skip(1))
+        .take(nodes.len())
+    {
+        path.curve_to(p(a.outgoing), p(b.incoming), p(b.anchor));
+    }
+    path.close_path();
+    let mut points = Vec::new();
+    kurbo::flatten(path, 0.01, |el| {
+        if let kurbo::PathEl::MoveTo(p) | kurbo::PathEl::LineTo(p) = el {
+            points.push([p.x, p.y]);
+        }
+    });
+    points
+}
+
+impl<A: Clone + PartialEq> Cache<A> {
+    pub fn retain(&mut self, h: &Hierarchy<A>) {
+        self.0.retain(|id, _| is_boolean(h, *id));
+    }
+    pub fn get(&mut self, h: &Hierarchy<A>, shapes: &[Shape<A>], id: usize) -> Option<Geometry<A>> {
+        if !is_boolean(h, id) {
+            return None;
+        }
+        let ranks: HashMap<_, _> = h.order.iter().enumerate().map(|(i, id)| (*id, i)).collect();
+        let key = input(h, shapes, id, &ranks, &mut BTreeSet::new())?;
+        if let Some((old, geometry)) = self.0.get(&id)
+            && *old == key
+        {
+            return Some(geometry.clone());
+        }
+        let (style, contours) = evaluate(&key)?;
+        let mut shape = style.clone();
+        let source = shape.id;
+        let mut bounds: Option<(f64, f64, f64, f64)> = None;
+        for &[x, y] in contours.iter().flatten() {
+            bounds = Some(bounds.map_or((x, y, x, y), |(l, t, r, b)| {
+                (l.min(x), t.min(y), r.max(x), b.max(y))
+            }));
+        }
+        let (x, y, r, b) = bounds.unwrap_or((
+            shape.rect.x as f64,
+            shape.rect.y as f64,
+            shape.rect.x as f64,
+            shape.rect.y as f64,
+        ));
+        shape.rect = Rect {
+            x: x as f32,
+            y: y as f32,
+            width: ((r - x) as f32).max(0.001),
+            height: ((b - y) as f32).max(0.001),
+        };
+        shape.id = id;
+        shape.board = h.groups.get(&id).and_then(|g| g.board);
+        shape.layer = h.groups.get(&id)?.layer;
+        shape.layer.rotation = 0.;
+        shape.kind = ShapeKind::Bezier;
+        shape.closed = true;
+        shape.stroke.align = super::shape::StrokeAlign::Center;
+        let contours = Arc::new(
+            contours
+                .into_iter()
+                .map(|c| {
+                    c.into_iter()
+                        .map(|[x, y]| {
+                            point(
+                                (x as f32 - shape.rect.x) / shape.rect.width,
+                                (y as f32 - shape.rect.y) / shape.rect.height,
+                            )
+                        })
+                        .collect()
+                })
+                .collect(),
+        );
+        let geometry = Geometry {
+            source,
+            shape,
+            contours,
+        };
+        self.retain(h);
+        self.0.insert(id, (key, geometry.clone()));
+        Some(geometry)
+    }
+}
+
+#[cfg(test)]
+mod tests;

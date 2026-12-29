@@ -1,40 +1,66 @@
 #![cfg_attr(windows, windows_subsystem = "windows")]
 
-fn main() {
-    #[cfg(windows)]
-    if std::env::args_os().nth(1).is_some() {
-        attach_parent_console();
+mod app;
+mod assets;
+mod canvas;
+mod chrome;
+mod document;
+mod export;
+mod home;
+mod inspector;
+mod layers;
+mod media;
+mod present;
+mod servers;
+mod settings;
+mod storage;
+mod ui;
+#[cfg(target_family = "wasm")]
+mod web;
+
+#[solor_platform::main]
+#[cfg(not(target_family = "wasm"))]
+fn main() -> anyhow::Result<()> {
+    #[cfg(any(unix, windows))]
+    if std::env::args_os()
+        .nth(1)
+        .is_some_and(|arg| arg.as_encoded_bytes().starts_with(b"-"))
+        && rovar_agent::run_cli()?
+    {
+        return Ok(());
     }
-    rovar::run();
+    #[cfg(all(target_os = "linux", target_env = "gnu"))]
+    configure_allocator();
+    let _logging = rovar_storage::logging::init();
+    let startup = pollster::block_on(storage::Library::open())?;
+    app::run(startup, solor::Ui::new())
 }
 
-#[cfg(windows)]
-fn attach_parent_console() {
-    use windows_sys::Win32::{
-        Storage::FileSystem::{FILE_TYPE_UNKNOWN, GetFileType},
-        System::Console::{
-            ATTACH_PARENT_PROCESS, AttachConsole, GetStdHandle, STD_ERROR_HANDLE, STD_INPUT_HANDLE,
-            STD_OUTPUT_HANDLE, SetStdHandle,
-        },
-    };
-
-    // SAFETY: Called at startup before threads or Rust stdio are initialized.
-    // These handles are borrowed from the process table, never owned or closed.
-    unsafe {
-        let redirected = [STD_INPUT_HANDLE, STD_OUTPUT_HANDLE, STD_ERROR_HANDLE].map(|kind| {
-            let handle = GetStdHandle(kind);
-            (kind, handle, GetFileType(handle) != FILE_TYPE_UNKNOWN)
-        });
-        // A GUI launch has no console; an agent may only supply redirected pipes.
-        // Neither case needs a newly allocated console window.
-        if AttachConsole(ATTACH_PARENT_PROCESS) != 0 {
-            // Attaching can replace standard handles. Preserve the caller's pipes
-            // and files, including independently redirected stdout and stderr.
-            for (kind, handle, valid) in redirected {
-                if valid {
-                    SetStdHandle(kind, handle);
-                }
-            }
-        }
+#[cfg(all(target_os = "linux", target_env = "gnu"))]
+fn configure_allocator() {
+    if std::env::var_os("MALLOC_MMAP_THRESHOLD_").is_some()
+        || std::env::var("GLIBC_TUNABLES").is_ok_and(|v| {
+            v.split(':')
+                .any(|k| k.starts_with("glibc.malloc.mmap_threshold="))
+        })
+    {
+        return;
     }
+    // Keep large image decode buffers out of long-lived worker arenas.
+    // SAFETY: the glibc allocator is configured before starting any workers.
+    unsafe { libc::mallopt(libc::M_MMAP_THRESHOLD, 4 * 1024 * 1024) };
+}
+
+const WEB_SERVER: bool = cfg!(all(target_family = "wasm", feature = "web-server"));
+const LOCAL_WEB: bool = cfg!(target_family = "wasm") && !WEB_SERVER;
+
+#[cfg(target_family = "wasm")]
+#[solor_platform::main]
+fn main() {
+    console_error_panic_hook::set_once();
+    wasm_bindgen_futures::spawn_local(async {
+        if let Err(error) = web::start().await {
+            rovar_storage::browser::report_error(&format!("{error:#}"));
+        }
+    });
 }

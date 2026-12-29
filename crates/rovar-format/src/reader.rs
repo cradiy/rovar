@@ -20,7 +20,8 @@ impl Reader {
     pub fn open(path: impl AsRef<Path>) -> Result<Self> {
         Self::from_file(File::open(path)?)
     }
-    pub(crate) fn from_file(mut file: File) -> Result<Self> {
+    /// Opens a snapshot using an existing seekable file supplied by the host.
+    pub fn from_file(mut file: File) -> Result<Self> {
         let (commit, index) = layout::read_commit(&mut file)?;
         Ok(Self {
             file: Arc::new(Mutex::new(file)),
@@ -88,7 +89,7 @@ impl BlockHandle {
     }
     pub fn copy_verified(&self, output: &mut impl io::Write) -> Result<u64> {
         let mut reader = self.reader();
-        let mut buffer = vec![0; 1024 * 1024];
+        let mut buffer = vec![0; self.info.length.min(1024 * 1024) as usize];
         let mut hash = Sha256::new();
         loop {
             let count = reader.read(&mut buffer)?;

@@ -1,0 +1,106 @@
+use super::*;
+use crate::i18n::t;
+use crate::scene::layer::LayerState;
+use crate::ui::theme::Color;
+
+impl Workspace {
+    fn toggle_layer(
+        &mut self,
+        id: usize,
+        visibility: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if !self.can_toggle_layer(id, visibility) {
+            return;
+        }
+        self.choose_tool(toolbar::Tool::Move, window, cx);
+        self.model.toggle_layer(id, visibility);
+        let ids = self.selection_ids();
+        self.set_selection(ids, cx);
+        cx.notify();
+    }
+
+    pub(super) fn layer_controls(
+        &self,
+        id: usize,
+        own: LayerState,
+        parent: Option<usize>,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement + use<> {
+        let inherited = self.effective_layer(LayerState::default(), parent);
+        let effective = self.effective_layer(own, parent);
+        div()
+            .on_any_mouse_down(|_, _, cx| cx.stop_propagation())
+            .flex()
+            .items_center()
+            .gap(px(2.))
+            .flex_shrink_0()
+            .children([false, true].map(|visibility| {
+                let (active, disabled, glyph, label) = if visibility {
+                    (
+                        effective.hidden,
+                        inherited.hidden,
+                        if effective.hidden {
+                            GpuiIcons::LucideEyeOff
+                        } else {
+                            GpuiIcons::LucideEye
+                        },
+                        if inherited.hidden {
+                            t("parent-hidden")
+                        } else if own.hidden {
+                            t("show-layer")
+                        } else {
+                            t("hide-layer")
+                        },
+                    )
+                } else {
+                    (
+                        effective.locked,
+                        inherited.locked,
+                        if effective.locked {
+                            GpuiIcons::LucideLock
+                        } else {
+                            GpuiIcons::LucideLockOpen
+                        },
+                        if inherited.locked {
+                            t("parent-locked")
+                        } else if own.locked {
+                            t("unlock-layer")
+                        } else {
+                            t("lock-layer")
+                        },
+                    )
+                };
+                let action = if visibility { "visibility" } else { "lock" };
+                div()
+                    .id((action, id))
+                    .debug_selector(move || format!("layer-{action}-{id}"))
+                    .size(px(22.))
+                    .flex_shrink_0()
+                    .rounded(px(7.))
+                    .opacity(if active || self.is_selected(id) || disabled {
+                        1.
+                    } else {
+                        0.5
+                    })
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .when(!disabled, |el| {
+                        el.cursor_pointer()
+                            .hover(|s| s.opacity(1.).bg(Color::Text.color().opacity(0.0941)))
+                    })
+                    .tooltip(move |_, cx| cx.new(|_| toolbar::ToolTip(label.into())).into())
+                    .child(icon(glyph, 14.).text_color(if active && !disabled {
+                        ACCENT.color()
+                    } else {
+                        MUTED.color()
+                    }))
+                    .on_click(cx.listener(move |this, _, window, cx| {
+                        cx.stop_propagation();
+                        this.toggle_layer(id, visibility, window, cx);
+                    }))
+            }))
+    }
+}

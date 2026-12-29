@@ -1,0 +1,34 @@
+[package]
+name = "rovar-sync"
+version.workspace = true
+authors.workspace = true
+edition = "2024"
+publish = false
+
+[features]
+test-support = []
+
+[dependencies]
+anyhow = "1"
+base64 = "0.23"
+futures-channel = "0.3"
+hex = "0.4"
+log = "0.4"
+rovar-api = { path = "../rovar-api" }
+rovar-client = { path = "../rovar-client" }
+rovar-core = { path = "../rovar-core" }
+rovar-format = { path = "../rovar-format" }
+rovar-i18n = { path = "../rovar-i18n" }
+rovar-storage = { path = "../rovar-storage" }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+sha2 = "0.11"
+uuid = { version = "1", features = ["v4"] }
+web-time = "1"
+
+[target.'cfg(not(target_family = "wasm"))'.dependencies]
+solor-io = { workspace = true, features = ["wait-for-capacity"] }
+
+[dev-dependencies]
+tempfile = "3"
+pollster = "0.4"

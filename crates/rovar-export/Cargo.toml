@@ -1,0 +1,14 @@
+[package]
+name = "rovar-export"
+version.workspace = true
+authors.workspace = true
+edition = "2024"
+publish = false
+
+[dependencies]
+anyhow = "1"
+base64 = "0.23"
+image = { version = "0.25", default-features = false, features = ["png"] }
+rovar-core = { path = "../rovar-core" }
+rovar-i18n = { path = "../rovar-i18n" }
+serde_json = "1"

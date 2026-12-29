@@ -1,186 +1,307 @@
-use super::*;
-use crate::agent::{
-    protocol::{self, Error, Request},
+mod editor;
+mod service;
+pub(super) use service::{Call, Service, service};
+
+use super::{App, Documents, Studio};
+use crate::{canvas, export::Host};
+use rovar_agent::{
+    Command, Operation,
+    protocol::{Error, Reply, Result},
     transport,
 };
-use futures_util::StreamExt;
-use serde_json::json;
-mod tabs;
-#[cfg(test)]
-mod tests;
+use serde_json::{Value, json};
+use solor::{AsyncContext, Context, Signal};
 
-pub(super) fn start(base: &std::path::Path, cx: &mut gpui::App) -> anyhow::Result<()> {
-    let (server, mut requests) = transport::listen(base)?;
-    log::info!("Agent endpoint started");
-    let stop = server.stop.clone();
-    cx.set_global(server);
-    cx.set_global(tabs::Receipts::default());
-    cx.on_app_quit(|cx| {
-        cx.remove_global::<transport::Server>();
-        async {}
-    })
-    .detach();
-    cx.spawn(async move |cx| {
-        while let Some(pending) = requests.next().await {
-            let started = std::time::Instant::now();
-            let mut prepared = cx.update(|cx| {
-                if stop.load(std::sync::atomic::Ordering::Acquire) {
-                    return Err(Error::new("SESSION_CLOSED", "Editor endpoint has closed"));
-                }
-                if std::time::Instant::now() >= pending.deadline {
-                    return Err(Error::new("BUSY", "Request expired before execution"));
-                }
-                dispatch(&pending.request, None, cx)
-            });
-            if let Ok(protocol::Reply::PrepareImports(sources)) = prepared {
-                let imports = cx
-                    .background_executor()
-                    .spawn(async move { crate::agent::imports::prepare(sources) })
-                    .await;
-                prepared = imports.and_then(|imports| {
-                    cx.update(|cx| {
-                        if stop.load(std::sync::atomic::Ordering::Acquire) {
-                            return Err(Error::new("SESSION_CLOSED", "Editor endpoint has closed"));
-                        }
-                        if std::time::Instant::now() >= pending.deadline {
-                            return Err(Error::new("BUSY", "Import expired before execution"));
-                        }
-                        dispatch(&pending.request, Some(&imports), cx)
-                    })
-                });
-            }
-            let result = match prepared {
-                Ok(protocol::Reply::Ready(value)) => Ok(value),
-                Ok(capture) => {
-                    cx.background_executor()
-                        .spawn(async move { capture.finish() })
-                        .await
-                }
-                Err(error) => Err(error),
-            };
-            match &result {
-                Ok(_) => log::debug!(
-                    "Agent request method={} id={} elapsed_ms={}",
-                    pending.request.method,
-                    pending.request.request_id,
-                    started.elapsed().as_millis()
-                ),
-                Err(error) => log::warn!(
-                    "Agent request failed method={} id={} elapsed_ms={} code={} message={}",
-                    pending.request.method,
-                    pending.request.request_id,
-                    started.elapsed().as_millis(),
-                    error.code,
-                    error.message
-                ),
-            }
-            let _ = pending
-                .reply
-                .send(protocol::response(&pending.request, result));
-        }
-    })
-    .detach();
-    Ok(())
+#[derive(Clone, Copy, PartialEq)]
+struct Ui {
+    busy: bool,
+    insets: (f32, f32),
 }
 
-fn dispatch(
-    request: &Request,
-    imports: Option<&crate::agent::imports::Prepared>,
-    cx: &mut gpui::App,
-) -> protocol::Result<protocol::Reply> {
-    if request.request_id.is_empty() || request.request_id.len() > 128 {
-        return Err(Error::invalid("request_id must contain 1 to 128 bytes"));
-    }
-    if request.method == "schema.get" {
-        let params: protocol::Schema = protocol::parse(request.params.clone())?;
-        return protocol::schema(params.method.as_deref()).map(protocol::Reply::Ready);
-    }
-    if request.method.starts_with("tabs.") {
-        return tabs::dispatch(request, cx).map(protocol::Reply::Ready);
-    }
-    let mut sessions = Vec::new();
-    let mut target = None;
-    for handle in cx
-        .windows()
-        .into_iter()
-        .filter_map(|w| w.downcast::<Studio>())
-    {
-        let _ = handle.update(cx, |studio, window, cx| {
-            for tab in &studio.tabs {
-                let Some(editor) = &tab.editor else {
-                    continue;
-                };
-                let active = Some(tab.token) == studio.active;
-                let blocked = tabs::blocked(studio)
-                    || tab.loading
-                    || tab.checking_remote
-                    || tab.close_after_save;
-                if request.method == "session.describe" {
-                    let mut session = editor.read(cx).agent_session(
-                        &tab.document_id,
-                        &tab.file.title,
-                        window,
-                        cx,
-                    );
-                    session["window_id"] = json!(studio.window_id.to_string());
-                    session["tab_id"] = json!(tab.token.to_string());
-                    session["active"] = json!(active);
-                    session["busy"] = json!(blocked || session["busy"] == true);
-                    sessions.push(session);
-                }
-                if request.session_id.as_deref() == Some(editor.read(cx).agent_session_id())
-                    && request.document_id.as_deref() == Some(tab.document_id.as_str())
-                {
-                    target = Some((handle, editor.clone(), active, blocked));
-                }
-            }
-        });
-    }
-    if request.method == "session.describe" {
-        let _: protocol::Empty = protocol::parse(request.params.clone())?;
-        return Ok(protocol::Reply::Ready(
-            json!({"sessions":sessions,"capabilities":{
-                "methods":["session.describe","schema.get","tabs.list","tabs.create","tabs.open","tabs.activate","tabs.close","tabs.save","pages.list","pages.apply","pages.activate","colors.list","components.list","nodes.get","nodes.find","document.apply","document.undo","document.redo","canvas.capture","selection.set","canvas.focus","canvas.fit"],
-                "page_operations":["create","duplicate","rename","delete","reorder"],
-                "create_types":["frame","rectangle","ellipse","bezier","text","group"],
-                "operations":["create","update","delete","set_interaction","set_start_frame","set_prototype","import","replace_source",
-                    "duplicate","reparent","set_mask","set_boolean","create_component","instantiate_component","detach_component","edit_text",
-                    "create_color_style","update_color_style","delete_color_style","bind_color_style",
-                    "create_variant_set","add_variant","rename_variant_set","rename_variant","switch_variant","reset_component"],
-                "import_types":["image","svg","video","audio"],
-                "import_data_types":["image","svg"],"max_import_data_bytes":crate::agent::imports::MAX_DATA_BYTES,
-                "appearance_properties":["fills","strokes","effects","blend"],
-                "fill_paints":["solid","gradient","points","image"],"stroke_paints":["solid","gradient"],
-                "max_effects":crate::scene::effects::MAX_EFFECTS,
-                "text_offset_unit":"unicode_scalar","layout_directions":["horizontal","vertical","grid"],
-                "sizing_modes":["fixed","hug","fill"],"max_grid_tracks":crate::scene::auto_layout::MAX_GRID_TRACKS,
-                "interaction_triggers":["click","hover"],
-                "interaction_actions":["none","navigate","back","open_overlay","close_overlay","change_variant","media","set_property","scroll_to","multiple"],
-                "prototype_easings":["linear","ease_in","ease_out","ease_in_out"],
-                "prototype_transition_effects":["slide","push","zoom_in","zoom_out","rotate","flip","iris","blinds","pixelate","noise"],
-                "prototype_scroll_axes":["none","vertical","horizontal","both"],
-                "coordinates":"page","atomic_apply":true,"undo":"one apply per undo entry",
-                "max_operations":protocol::MAX_OPERATIONS,"max_read_nodes":protocol::MAX_NODES,
-                "max_apply_receipts":protocol::MAX_RECEIPTS,"max_request_bytes":transport::MAX_REQUEST_BYTES,
-            "max_receipt_bytes":protocol::MAX_RECEIPT_BYTES,
-                "capture_renderer":"export","capture_media":false,
-                "scope":"all pages in loaded tabs; view operations require the active tab and page","assets_import":true
-            }}),
-        ));
-    }
-    let (handle, editor, active, blocked) = target.ok_or_else(|| Error::new("SESSION_CLOSED",
-        "No matching loaded session; call session.describe and use its document_id and session_id"))?;
-    if blocked {
-        return Err(Error::new(
-            "BUSY",
-            "Window or tab has a pending dialog, drag, load, comparison, or close",
-        ));
-    }
-    handle
-        .update(cx, |_, window, cx| {
-            editor.update(cx, |editor, cx| {
-                editor.agent_request(request, imports, active, window, cx)
+/// The workspace stays mounted behind settings and reports busy while covered.
+#[derive(Clone, Copy)]
+pub(super) struct Endpoint(Signal<Option<Signal<Ui>>>);
+
+impl Endpoint {
+    pub(super) fn bind(self, cx: &mut Context<'_>, app: App) {
+        let state = cx
+            .derived(move |r| {
+                Ok(Ui {
+                    busy: app.workspace_busy(r)? || *r.read(app.typing)?,
+                    insets: *r.read(app.panels.insets)?,
+                })
             })
+            .expect("workspace controls");
+        cx.set(self.0, Some(state)).expect("workspace route");
+    }
+
+    fn ui(self, cx: &AsyncContext) -> Result<Ui> {
+        match cx.read(self.0, |state| *state).map_err(closed)? {
+            Some(signal) => cx.read(signal, |ui| *ui).map_err(closed),
+            None => Ok(Ui {
+                busy: true,
+                insets: (0., 0.),
+            }),
+        }
+    }
+}
+
+pub(super) fn start(
+    cx: &mut Context<'_>,
+    documents: Documents,
+    handle: solor_platform::WindowHandle,
+) -> (Endpoint, async_channel::Sender<Call>) {
+    let endpoint = Endpoint(cx.signal(None));
+    let service = documents.window.desktop.agent.clone();
+    cx.spawn(move |_| async move {
+        service.await;
+        Ok(())
+    });
+    let (send, receive) = async_channel::bounded::<Call>(1);
+    cx.spawn(move |cx| async move {
+        let mut client = Client {
+            window: documents.window.id.to_string(),
+            handle,
+            endpoint,
+            documents,
+            fonts: None,
+        };
+        while let Ok(call) = receive.recv().await {
+            let result = client.dispatch(&cx, &call.pending, call.command).await;
+            let _ = call.reply.try_send(result);
+        }
+        Ok(())
+    });
+    (endpoint, send)
+}
+
+struct Client {
+    window: String,
+    handle: solor_platform::WindowHandle,
+    endpoint: Endpoint,
+    documents: Documents,
+    fonts: Option<Vec<String>>,
+}
+
+fn closed(error: anyhow::Error) -> Error {
+    Error::new("WINDOW_CLOSED", error.to_string())
+}
+
+fn editing(s: &Studio, index: usize) -> bool {
+    s.tabs[index].editor().is_none() || s.tabs[index].pending_reload() || s.editing(index)
+}
+
+fn tab_info(s: &Studio, index: usize, busy: bool) -> Value {
+    let tab = &s.tabs[index];
+    let editor = tab.editor();
+    let active = s.active == Some(index);
+    json!({
+        "tab_id":tab.token,"document_id":tab.document_id(),"title":tab.file.title,
+        "path":tab.file.path,"active":active,"loaded":editor.is_some(),
+        "loading":active && editor.is_none(),"checking_remote":tab.reloading || tab.pending_reload(),"saving":tab.saving,
+        "closing":tab.closing,"error":tab.error,"ready":!busy && !tab.deleted && !editing(s,index),
+        "session":editor.map(|e|tab.agent.scope(tab.document_id(),e)),"dirty":tab.dirty()
+    })
+}
+
+impl Client {
+    fn list(&self, s: &Studio, ui: Ui) -> Value {
+        let busy = ui.busy || s.quitting;
+        let tabs = (0..s.tabs.len())
+            .map(|i| tab_info(s, i, busy))
+            .collect::<Vec<_>>();
+        json!({
+            "window_id":self.window,"source":s.source_id(),"busy":busy,
+            "active_tab_id":s.tab().map(|tab|tab.token),
+            "tabs":tabs,"open_errors":s.open_errors
         })
-        .map_err(|e| Error::new("SESSION_CLOSED", e.to_string()))?
+    }
+
+    fn describe(&self, s: &Studio, ui: Ui) -> Value {
+        let mut sessions = Vec::new();
+        for (i, tab) in s.tabs.iter().enumerate() {
+            let Some(e) = tab.editor() else { continue };
+            let busy = ui.busy || s.quitting || tab.deleted || editing(s, i);
+            let mut session = tab
+                .agent
+                .describe(tab.document_id(), &tab.file.title, e, busy);
+            session["window_id"] = json!(self.window);
+            session["tab_id"] = json!(tab.token);
+            session["active"] = json!(s.active == Some(i));
+            sessions.push(session);
+        }
+        sessions.into()
+    }
+
+    async fn dispatch(
+        &mut self,
+        cx: &AsyncContext,
+        pending: &transport::Pending,
+        command: Command<Host>,
+    ) -> Result<Reply<Host>> {
+        pending.check_deadline()?;
+        let request = &pending.request;
+        let state = self.documents.state;
+        let mut ui = self.endpoint.ui(cx)?;
+        ui.busy |= self.documents.window.transferring();
+        let result = match command {
+            Command::List { .. } => cx.read(state, |s| self.list(s, ui)).map_err(closed)?,
+            Command::Describe => cx.read(state, |s| self.describe(s, ui)).map_err(closed)?,
+            Command::Tab { operation, .. } => self.tab(cx, pending, operation, ui).await?,
+            Command::Edit(imports) => {
+                if let Some(reply) = cx
+                    .read(state, |s| editor::query(s, ui, request))
+                    .map_err(closed)??
+                {
+                    return Ok(reply);
+                }
+                let apply = |ui, fonts: &[String]| {
+                    cx.update_in_place(state, |s| {
+                        editor::request(s, ui, request, imports.as_ref(), fonts)
+                    })
+                    .map_err(closed)?
+                };
+                let result = apply(ui, self.fonts.as_deref().unwrap_or_default());
+                // Font validation precedes commit. Only scan when a named family was used.
+                if self.fonts.is_none()
+                    && result.as_ref().is_err_and(|e| e.code == "FONT_NOT_FOUND")
+                {
+                    let fonts = canvas::font_families()
+                        .await
+                        .map_err(|e| Error::new("FONT_NOT_FOUND", e.to_string()))?;
+                    pending.check_deadline()?;
+                    self.fonts = Some(fonts);
+                    return apply(
+                        self.endpoint.ui(cx)?,
+                        self.fonts.as_deref().unwrap_or_default(),
+                    );
+                }
+                return result;
+            }
+        };
+        Ok(Reply::Ready(result))
+    }
+
+    fn check_tabs(&self, cx: &AsyncContext, ui: Ui) -> Result<()> {
+        if ui.busy
+            || self.documents.window.transferring()
+            || cx
+                .read(self.documents.state, |s| {
+                    s.quitting
+                        || s.active
+                            .is_some_and(|i| s.tabs[i].editor().is_some() && editing(s, i))
+                })
+                .map_err(closed)?
+        {
+            return Err(Error::new(
+                "BUSY",
+                "Finish the current interaction before changing tabs",
+            ));
+        }
+        Ok(())
+    }
+
+    async fn tab(
+        &self,
+        cx: &AsyncContext,
+        pending: &transport::Pending,
+        operation: Operation,
+        ui: Ui,
+    ) -> Result<Value> {
+        let state = self.documents.state;
+        let request = &pending.request;
+        self.check_tabs(cx, ui)?;
+        let index = match operation {
+            Operation::Create(title) => {
+                let (index, item) = cx
+                    .update_in_place(state, |s| {
+                        let item = s.create(title);
+                        (s.tabs.len() - 1, item)
+                    })
+                    .map_err(closed)?;
+                cx.extend(self.documents.headers, [item]).map_err(closed)?;
+                index
+            }
+            Operation::Open(path) => {
+                let imported = self
+                    .documents
+                    .import_external(cx, &path)
+                    .await
+                    .map_err(|e| Error::new("OPEN_FAILED", e.to_string()))?;
+                pending.check_deadline()?;
+                self.check_tabs(cx, self.endpoint.ui(cx)?)?;
+                if self.documents.window.other_owner(&path).is_some()
+                    || cx
+                        .read(state, |s| {
+                            s.tabs.iter().any(|t| t.matches_path(&path) && t.closing)
+                        })
+                        .map_err(closed)?
+                {
+                    return Err(Error::new("BUSY", "The existing tab is closing"));
+                }
+                let index = self
+                    .documents
+                    .open(cx, &path, imported)
+                    .map_err(|e| Error::new("OPEN_FAILED", e.to_string()))?;
+                cx.read(state, |s| s.request(super::Request::Change))
+                    .map_err(closed)?;
+                index
+            }
+            Operation::Target(id) => cx
+                .update_in_place(state, |s| {
+                    let index = s
+                        .tabs
+                        .iter()
+                        .position(|t| t.token.to_string() == id)
+                        .ok_or_else(|| {
+                            Error::new("TAB_CLOSED", "Tab no longer exists; call tabs.list")
+                        })?;
+                    let tab = &mut s.tabs[index];
+                    if tab.closing
+                        || tab.reloading
+                        || (s.active == Some(index) && tab.editor().is_none())
+                    {
+                        return Err(Error::new("BUSY", "Tab is loading or closing"));
+                    }
+                    match request.method.as_str() {
+                        "tabs.activate" => s.activate(Some(index)),
+                        "tabs.close" => {
+                            let path = tab.file.path.clone();
+                            tab.closing = true;
+                            s.request(super::Request::Close(path));
+                        }
+                        "tabs.save" => {
+                            if tab.deleted {
+                                return Err(Error::new(
+                                    "SESSION_CLOSED",
+                                    "The document was deleted on the server",
+                                ));
+                            }
+                            if tab.editor().is_none() {
+                                return Err(Error::new(
+                                    "BUSY",
+                                    "Activate the tab to load it before saving",
+                                ));
+                            }
+                            let path = tab.file.path.clone();
+                            s.request(super::Request::Save(path));
+                        }
+                        _ => unreachable!(),
+                    }
+                    Ok(index)
+                })
+                .map_err(closed)??,
+        };
+        if matches!(
+            request.method.as_str(),
+            "tabs.create" | "tabs.open" | "tabs.activate"
+        ) {
+            self.handle.activate();
+        }
+        cx.read(state, |s| {
+            json!({"window_id":self.window,"tab_id":s.tabs[index].token,
+            "status":"accepted","tab":tab_info(s,index,false)})
+        })
+        .map_err(closed)
+    }
 }

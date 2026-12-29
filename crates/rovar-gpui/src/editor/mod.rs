@@ -1,0 +1,135 @@
+//! Editor state and feature composition. Application windows and shared UI live outside this module.
+
+#[cfg(any(unix, windows))]
+mod agent;
+mod assets;
+mod auto_layout;
+mod blend;
+mod boards;
+mod boolean;
+mod canvas;
+mod color_styles;
+mod components;
+mod context_menu;
+mod creation;
+mod document;
+mod editing;
+mod export;
+mod gradient_editor;
+mod history;
+mod image_crop;
+mod initialize;
+mod inspector;
+mod interaction;
+mod layers;
+mod layout;
+mod mask;
+mod media;
+mod organization;
+mod pages;
+mod panels;
+mod presentation;
+mod preview;
+mod rotation;
+mod scene_index;
+mod selection;
+mod shapes;
+mod svg;
+#[cfg(test)]
+mod tests;
+mod text_boxes;
+mod toolbar;
+mod view;
+mod zoom;
+
+use creation::{BoxDraft, DrawTool};
+use inspector::PROPERTY_COUNT;
+use interaction::{Gesture, GestureKind, resize_cursor};
+pub(crate) use pages::PageViews;
+
+use crate::scene::artboard::{Artboard, FillMode, Handle, Rect, Viewport, ViewportExt};
+use crate::scene::history::{Change, Group, SharedHistory};
+use crate::scene::property::{Property, TextProperty};
+use crate::scene::shape::{Shape, ShapeExt, ShapeKind};
+use crate::scene::text::{StyleChange, TextBox, TextEditor};
+use crate::ui::{ACCENT, BORDER, MUTED, PANEL, TEXT, WORKSPACE, font_picker, icon};
+#[cfg(test)]
+use gpui::size;
+use gpui::{
+    Bounds, Context, Div, Entity, FocusHandle, Focusable, FontWeight, HitboxId, IntoElement,
+    MouseButton, Pixels, Point, Render, Subscription, Window, div, point, prelude::*, px, rgb,
+};
+use gpui_icons::GpuiIcons;
+use std::{cell::Cell, rc::Rc};
+use uic::components::{
+    color_picker::{ColorPickerEvent, ColorPickerState},
+    input::{InputEvent, TextInput},
+};
+
+type Editor = rovar_core::editor::Editor<
+    std::sync::Arc<crate::asset::FileAsset>,
+    crate::scene::text::TextBinding,
+>;
+
+// The window owns subscriptions and controls. Its editable state lives in the shared model.
+impl std::ops::Deref for Workspace {
+    type Target = Editor;
+    fn deref(&self) -> &Editor {
+        &self.model
+    }
+}
+
+impl std::ops::DerefMut for Workspace {
+    fn deref_mut(&mut self) -> &mut Editor {
+        &mut self.model
+    }
+}
+
+pub(crate) struct Workspace {
+    model: Editor,
+    #[cfg(any(unix, windows))]
+    agent: agent::State,
+    inspector: inspector::State,
+    page_panel: pages::Panel,
+    assets: assets::State,
+    colors: color_styles::State,
+    export: export::ExportState,
+    snapping: layout::Snapping,
+    spacing: layout::Spacing,
+    corner_editor: shapes::Corners,
+    image_crop: Option<image_crop::State>,
+    measure_target: Option<usize>,
+    pick_hover: Option<usize>,
+    auto_layout: auto_layout::State,
+    components: components::State,
+    rename_input: Entity<TextInput>,
+    layer_drag: Option<organization::LayerDrag>,
+    layer_row_bounds: Rc<std::cell::RefCell<std::collections::HashMap<usize, Bounds<Pixels>>>>,
+    selection_resize: Option<selection::Resize>,
+    marquee: Option<selection::Marquee>,
+    batch_before: Vec<Change>,
+    batch_values: Vec<(usize, f32)>,
+    shape_paths: shapes::ShapePaths,
+    media: media::State,
+    svg: svg::State,
+    box_draft: Option<BoxDraft>,
+    toolbar: toolbar::Toolbar,
+    sidebar: layers::Sidebar,
+    panels: panels::Panels,
+    zoom_menu: zoom::ZoomMenu,
+    scene: Entity<canvas::CanvasScene>,
+    artwork: Entity<canvas::ArtworkScene>,
+    draft: Option<shapes::Draft>,
+    path_before: Option<Shape>,
+    bezier_draft: Option<shapes::BezierDraft>,
+    #[cfg(test)]
+    pub(crate) snapshot_count: Cell<usize>,
+    preview: Option<preview::State>,
+    presentation: presentation::State,
+    bounds: Rc<Cell<Bounds<Pixels>>>,
+    capture: Rc<Cell<Option<HitboxId>>>,
+    gesture: Option<Gesture>,
+    space_down: bool,
+    focus: FocusHandle,
+    _subscriptions: Vec<Subscription>,
+}
