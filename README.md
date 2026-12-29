@@ -2,104 +2,97 @@
 
 English | [简体中文](README.zh-CN.md)
 
-A design editor built with Rust and GPUI, available on desktop and the Web. Create editable interfaces by hand or with an AI agent in the desktop editor.
+Rovar is a UI design and prototyping tool built with Rust and [Solor](https://github.com/cradiy/solor). Design on a canvas, turn screens into interactive prototypes, and export your work as PNG or SVG. On desktop, an AI agent can edit the same layers you work with by hand.
 
-Supports artboards, vectors, text, images, audio and video, auto layout, reusable components, interactive prototypes, multi-page documents, and PNG/SVG export. Use it locally or connect to a server with personal and team workspaces. Available in English and Simplified Chinese.
+Rovar runs on Linux (Wayland), macOS, Windows, and the Web. The interface is available in English and Simplified Chinese. You can work locally or connect to a self-hosted server for personal and team workspaces.
 
-I want to build a beautiful, cross-platform UI design tool that is easy for AI agents to operate, while using the project's real-world needs to improve and extend the GPUI framework.
+**Solor is the default for both desktop and Web.** The [previous GPUI editor](crates/rovar-gpui) is kept for reference and is no longer maintained.
 
 ![Forma analytics dashboard](docs/screenshots/analytics.png)
+
+<details>
+<summary>More designs made with Rovar</summary>
 
 ![Still music player](docs/screenshots/music.png)
 
 ![Sora interface components](docs/screenshots/components.png)
 
-## Features
+</details>
 
-- **AI-assisted design** — use an AI agent with the `rovar-design` skill to create editable interfaces, refine selected elements and layouts, import assets, and configure prototype interactions, with visual checks and undo support.
-- **Canvas editing** — artboards, layers, multi-page documents, vector shapes, Bézier paths, and text.
-- **Auto layout** — horizontal and vertical layouts, wrapping, alignment, padding, gaps, fixed/hug/fill sizing, and minimum/maximum dimensions.
-- **Grid layouts** — fixed or equal column widths, row and column gaps, automatic placement, and row/column spans.
-- **Responsive layouts** — edge, center, stretch, and scale constraints, plus frame size presets for phones, tablets, desktop screens, and more.
-- **Precision tools** — snapping, distance measurements, equal spacing, multi-selection resizing, repeated duplication, and on-canvas corner editing.
-- **Colors and gradients** — document color styles, color libraries, linear, radial, angular, and diamond gradients, plus four-point fills with draggable color sources.
-- **Reusable components** — component libraries, instances, overrides, and updates.
-- **Boolean operations** — union, subtract top layers, intersection, and exclusion for closed shapes and Bézier paths. Operands remain editable and can be released; combinations use the bottom layer's appearance and support PNG/SVG export.
-- **Vector masks** — use the bottom closed shape or Boolean group to clip selected artwork. Edit the mask and content independently, nest or release mask groups, and export to PNG/SVG.
-- **Layer blending** — Normal, Multiply, Screen, Overlay, Darken, and Lighten modes with independent layer opacity. Apply opacity to whole groups and preserve blending in PNG/SVG exports.
-- **Component variants** — named versions in component sets, edited on canvas with the property panel, and instance switching that preserves matching overrides.
-- **Shadows** — stacked outer and inner shadows for frames, shapes, images, and text, with offset, blur, spread, color, opacity, and PNG/SVG export.
-- **Layer blur** — adjustable blur for shapes, images, and text, including shadows, with PNG/SVG export.
-- **Contour glow** — colored light around frame, shape, text, and image outlines, including holes, with adjustable radius, edge width, intensity, and alpha threshold. PNG follows the export scale; SVG embeds the light at 1× and retains the vector artwork.
-- **Background blur** — blur behind frames, rectangles, ellipses, and images, clipped to their rotated outlines and rounded corners. PNG follows the export scale; SVG embeds the blurred background at 1× while retaining vector foregrounds. Converting a primitive to a path removes its background blur; undo restores both.
-- **SVG import** — keep artwork as a vector asset or convert supported SVGs into editable paths and groups.
-- **Images, audio, and video** — media import, image fills, non-destructive cropping, audio cover artwork, and audio/video playback.
-- **Interactive prototypes** — click and hover actions for frame navigation, component variants, overlays, media controls, and element property changes. Configure dissolve transitions and hover exit behavior, then play the prototype without changing the source design.
-- **Local and self-hosted workspaces** — personal and team spaces, document and library synchronization, and version-conflict comparison.
-- **Export** — `.rovar` documents, PNG, and SVG.
-- **Desktop and Web** — a shared GPUI interface, English and Simplified Chinese; Web support is experimental.
+## Run the desktop editor
 
-## Planned
-
-- [ ] **Android support**.
-- [ ] **Visual effects** — glass and mixed effect stacks.
-- [ ] **Animation** — keyframes, easing, animated gradients, and layer effects.
-- [ ] **Advanced interactions** — additional triggers, scrollable areas, and more transition styles.
-- [ ] **Presentation sharing** — standalone playback and browser sharing through a self-hosted server.
-- [ ] **GPUI DSL export** — layouts, styles, components, and assets for GPUI applications.
-
-## Run
-
-Open **Prototype** in the right panel, choose a starting frame, and select a layer. Add an **On click** or **On hover** action, then choose its target and settings. Connect frames or variants on canvas, or use the panel to configure overlays, media controls, and property changes. Press **Present** beside the inspector tabs to play; press **Esc** to return to editing.
+Install stable Rust and the [system dependencies for your platform](.github/actions/setup-rust/action.yml). Run the following command from the repository root.
 
 ```sh
 cargo run --locked -p rovar
 ```
 
+With Nix flakes, use `nix run .#rovar` to launch the editor or `nix develop` to enter the development shell. The flake supports Linux (x86-64 and ARM64) and Apple silicon Macs.
+
+## Features
+
+- **Canvas and layout** — Organize frames and layers across pages. Use snapping, distance measurements, alignment, auto layout, grids, and responsive constraints.
+- **Vectors and media** — Draw Bézier paths, combine shapes with Boolean operations, and clip artwork with masks. Import SVGs as assets or convert supported shapes into editable paths. Crop images and play audio and video.
+- **Text and appearance** — Format or highlight selected text. Layer fills and strokes, edit gradient stops on the canvas, and apply blend modes, shadows, glow, and layer or background blur.
+- **Components and styles** — Reuse components and color styles across documents. Switch component variants while keeping matching instance overrides.
+- **Prototypes** — Trigger several actions with one click or hover. Open overlays, switch variants, change properties, and control media. Build nested scrolling areas with fixed layers and animate transitions with adjustable timing and easing.
+- **Files and sync** — Export editable `.rovar` documents or save selections as PNG or SVG. Connect to a self-hosted server to sync documents and libraries and compare conflicting versions.
+
+## Try a prototype
+
+1. Choose **New design**. Draw two frames and add a button or shape inside the first.
+2. Open **Prototype** in the right panel and set **Starting frame** to the first frame.
+3. Select the button or shape. Choose **On click → Add action → Navigate to** and set the second frame as the target.
+4. Choose a **Transition** and press **Present**. Click the button or shape to test the interaction. Press **Esc** to return to editing.
+
 ## Design with AI
 
-Use an AI agent that supports skills and local command execution to work in the running Windows, macOS, or Linux desktop editor. The agent can inspect your selection, create and refine editable layers, import assets, set prototype actions, and check rendered previews. Edits participate in the editor's normal undo and save/sync flow.
+In the desktop editor, open **Settings → AI design** and install or update the [`rovar-design` skill](skills/rovar-design/SKILL.md). Choose your agent's skills folder if it differs from `~/.agents/skills`.
 
-Install the bundled skill from **Settings → AI design**. The default destination is `~/.agents/skills`; choose another skills folder if your agent uses a different location. Settings checks both the software version and skill contents, and offers an update when they differ from the running build.
+Open a document and start a new session with an agent that supports skills and local commands. Select a card on the canvas and try this prompt.
 
-For installation from source, install [just](https://github.com/casey/just) and [Nushell](https://www.nushell.sh/), then run from the repository root:
+> Use rovar-design to improve the spacing and typography of the selected card. Keep the existing content.
 
-```sh
-just install-skill
+The agent can inspect the selection, edit layers, import assets, configure interactions, and check rendered previews. You can undo its edits in the editor. For custom integrations, see the [local editor protocol](docs/agent-protocol.md).
+
+To install the skill from source with [just](https://github.com/casey/just) and [Nushell](https://www.nushell.sh/), run `just install-skill` or `just install-skill-to /path/to/skills`.
+
+## Web
+
+The Web editor is experimental. Open it over HTTPS or localhost, preferably in a browser with WebGPU. Use one browser tab per Rovar site. You can open multiple documents inside that tab.
+
+For Web builds, install [just](https://github.com/casey/just) and [Nushell](https://www.nushell.sh/). Run these commands in Nushell from the repository root to install the Solor CLI at the revision used by Rovar and check the Web toolchain.
+
+```nu
+rustup target add wasm32-unknown-unknown
+let solor = (open Cargo.toml).workspace.dependencies.solor
+cargo install --locked --git $solor.git --rev $solor.rev cargo-solor --bin solor
+solor doctor web -p rovar --locked
 ```
 
-The command installs or updates the [Rovar design skill](skills/rovar-design/SKILL.md) in `~/.agents/skills`. For another skills directory, run `just install-skill-to /path/to/skills`. Both installers stamp the corresponding Rovar version into the skill.
+If `wasm-bindgen` is missing or its version differs from `Cargo.lock`, run the install command printed by `solor doctor`.
 
-Start a new agent session to load the skill, open a document in Rovar, and ask the agent to use `rovar-design`. For example:
+| Command | Result |
+| --- | --- |
+| `just serve` | Start the local Web editor at the URL printed in the terminal. Documents stay in this browser. |
+| `just build-web` | Build the standalone site in `dist/rovar-web/` with browser storage. |
+| `just build-server` | Build Rovar Server with the Web editor embedded. See [server setup](crates/rovar-server/README.md) for PostgreSQL, accounts, and deployment. |
 
-- "Use rovar-design to create a travel planner with an itinerary and destination cards."
-- "Use rovar-design to improve the spacing and typography of the selected card while keeping its content."
+For the local Web editor, export a `.rovar` copy before clearing site data or switching browsers.
 
-The skill connects to the running editor and checks its supported operations before making changes. This integration is available in desktop builds. See the [local protocol](docs/agent-protocol.md) for custom integrations.
+## Desktop packages
 
-## Build
+With just and Nushell installed, run `just` to list all recipes. Packages are written to `dist/`.
 
-Run `just` to list all build commands.
+| Platform | Command | Output |
+| --- | --- | --- |
+| Linux | `just build-linux` | Release binary in Cargo's target directory |
+| Linux | `just build-linux-all` | AppImage, tar.gz, RPM, DEB, and Arch packages |
+| [macOS](packaging/macos/README.md) | `just build-macos` | Apple silicon app, ZIP, and DMG |
+| [Windows](packaging/windows/README.md) | `just build-windows` | x64 installer and portable ZIP |
 
-```sh
-just build-linux       # Desktop binary
-just build-linux-rpm   # RPM package
-just build-macos       # App, ZIP and DMG
-just build-windows     # Installer and portable ZIP
-just build-server      # Server with the Web editor embedded
-```
+## Contributing
 
-Packages are written to `dist/`. macOS builds require Apple Silicon and Xcode Command Line Tools; see [macOS packaging](packaging/macos/README.md).
-Windows packaging requires x64 MSVC, 7-Zip and Inno Setup; see [Windows packaging](packaging/windows/README.md).
-
-## Web and server
-
-The Web editor is experimental. Open your server's address in a browser that supports WebGPU, using HTTPS or localhost.
-
-Building the Web editor requires [Trunk](https://trunkrs.dev/) and the Rust `wasm32-unknown-unknown` target. See [server setup](crates/rovar-server/README.md) for deployment and registration settings.
-
-## Development and contributions
-
-Issues and pull requests are welcome! Feel free to report bugs, suggest features, discuss design improvements, or contribute code and documentation.
+Issues and pull requests are welcome. You can report a bug, suggest a design improvement, or contribute code or documentation.
 
 [File format](crates/rovar-format/FORMAT.md) · [MIT License](LICENSE)

@@ -6,7 +6,7 @@ Hosts the Web editor and provides accounts, personal and team workspaces, and do
 
 ## Run
 
-From the repository root, with just and Nushell installed:
+Set up the [Web build tools](../../README.md#web) first. Then run these commands from the repository root.
 
 ```nu
 just build-server
