@@ -84,9 +84,9 @@ jobs:
           web: 'true'
           cache-key: ci-web
       - name: WASM Clippy
-        run: cargo clippy -p rovar-solor --target wasm32-unknown-unknown --bins --locked -- -D warnings
+        run: cargo clippy -p rovar --target wasm32-unknown-unknown --bins --locked -- -D warnings
       - name: Build the hosted Web editor
-        run: solor build web -p rovar-solor --locked --features web-server --profile dev --out-dir dist/server-web
+        run: solor build web -p rovar --locked --features web-server --profile dev --out-dir dist/server-web
       - name: Check embedded Web server
         run: cargo clippy -p rovar-server --all-targets --features embedded-web --locked -- -D warnings
 

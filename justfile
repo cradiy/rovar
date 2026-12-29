@@ -60,7 +60,7 @@ build-macos-dmg:
 
 # Build the Web release.
 build-web:
-    solor build web -p rovar-solor --locked --out-dir dist/rovar-web
+    solor build web -p rovar --locked --out-dir dist/rovar-web
 
 # Build the server with the Web editor embedded.
 build-server:
@@ -68,4 +68,4 @@ build-server:
 
 # Start the Web development server.
 serve:
-    solor run web -p rovar-solor --locked
+    solor run web -p rovar --locked

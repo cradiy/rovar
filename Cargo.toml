@@ -1,13 +1,12 @@
 [workspace]
 resolver = "2"
 members = [
-  "crates/rovar",
   "crates/rovar-agent",
   "crates/rovar-core",
   "crates/rovar-export",
   "crates/rovar-client",
   "crates/rovar-i18n",
-  "crates/rovar-solor",
+  "crates/rovar",
   "crates/rovar-format",
   "crates/rovar-storage",
   "crates/rovar-sync",
@@ -15,6 +14,7 @@ members = [
   "crates/rovar-server",
   "crates/rovar-svg",
 ]
+exclude = ["crates/rovar-gpui"]
 default-members = ["crates/rovar"]
 
 [workspace.package]

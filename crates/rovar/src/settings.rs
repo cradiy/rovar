@@ -1,160 +1,428 @@
-use std::{
-    io::Write,
-    path::{Path, PathBuf},
+use crate::{
+    app::App,
+    chrome::{Frame, Mode},
+    inspector::{field, typography},
+    ui::{self, Menu, Palette, alpha, center, icon, row},
 };
-use uic::desktop::TitleBarMode;
+use rovar_core::text::SYSTEM_FONT;
+use rovar_i18n::{Language, t};
+use solor::{Context, Div, Styled, component, div, percent, px, rgba, text};
+use solor_platform::ColorScheme;
+use solor_widgets::SelectOption;
 
-pub(crate) fn path() -> Option<PathBuf> {
-    std::env::var_os("ROVAR_CONFIG")
-        .map(PathBuf::from)
-        .or_else(|| dirs::config_dir().map(|dir| dir.join("rovar/settings.json")))
+#[cfg(any(unix, windows))]
+mod skill;
+#[cfg(any(unix, windows))]
+mod updates;
+#[cfg(any(unix, windows))]
+pub use updates::Updates;
+
+#[derive(Clone, Copy, PartialEq)]
+pub enum Section {
+    General,
+    Appearance,
+    #[cfg(any(unix, windows))]
+    Ai,
+    About,
 }
 
-pub(crate) fn read(path: Option<&Path>) -> std::io::Result<serde_json::Value> {
-    let Some(path) = path else {
-        return Ok(serde_json::json!({}));
-    };
-    match rovar_storage::fs::read_to_string(path) {
-        Ok(source) => {
-            let config: serde_json::Value = serde_json::from_str(&source)?;
-            if !config.is_object() {
-                return Err(std::io::Error::new(
-                    std::io::ErrorKind::InvalidData,
-                    "Settings must be a JSON object",
-                ));
-            }
-            Ok(config)
+impl Section {
+    fn labels(self) -> (&'static str, &'static str, &'static str) {
+        match self {
+            Self::General => (
+                "settings-2",
+                "settings-general",
+                "settings-general-description",
+            ),
+            Self::Appearance => (
+                "palette",
+                "settings-appearance",
+                "settings-appearance-description",
+            ),
+            #[cfg(any(unix, windows))]
+            Self::Ai => (
+                "sparkles",
+                "settings-skill-title",
+                "settings-ai-description",
+            ),
+            Self::About => ("info", "settings-about", "settings-about-description"),
         }
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(serde_json::json!({})),
-        Err(error) => Err(error),
     }
 }
 
-pub(crate) fn write(path: &Path, config: &serde_json::Value) -> std::io::Result<()> {
-    let directory = path
-        .parent()
-        .filter(|p| !p.as_os_str().is_empty())
-        .unwrap_or(Path::new("."));
-    rovar_storage::fs::create_dir_all(directory)?;
-    let mut file = rovar_storage::tempfile::NamedTempFile::new_in(directory)?;
-    serde_json::to_writer_pretty(&mut file, config)?;
-    writeln!(file)?;
-    file.as_file().sync_all()?;
-    file.persist(path).map_err(|error| error.error)?;
-    Ok(())
-}
-
-pub(crate) fn titlebar(
-    path: &Path,
-    detect: impl FnOnce() -> TitleBarMode,
-) -> std::io::Result<TitleBarMode> {
-    let mut config = read(Some(path))?;
-    if let Some(value) = config.get("titlebar") {
-        return serde_json::from_value(value.clone()).map_err(Into::into);
+pub fn dark_theme(config: &serde_json::Value, system: Option<ColorScheme>) -> bool {
+    match config["theme"].as_str() {
+        Some("dark") => true,
+        Some("light") => false,
+        _ => system == Some(ColorScheme::Dark),
     }
-    let mode = detect();
-    config["titlebar"] = serde_json::to_value(mode)?;
-    write(path, &config)?;
-    Ok(mode)
 }
 
-pub(crate) fn set(key: &str, value: serde_json::Value) -> std::io::Result<()> {
-    let path =
-        path().ok_or_else(|| std::io::Error::other("Could not locate settings directory"))?;
-    let mut config = read(Some(&path))?;
-    config[key] = value;
-    write(&path, &config)
-}
-
-pub(crate) fn ui_font(path: &Path, detect: impl FnOnce() -> String) -> std::io::Result<String> {
-    let mut config = read(Some(path))?;
-    if let Some(value) = config.get("ui_font") {
-        return value
+pub fn font(config: &serde_json::Value) -> &str {
+    if cfg!(target_os = "linux") {
+        config["ui_font"]
             .as_str()
-            .filter(|name| !name.trim().is_empty())
-            .map(str::to_owned)
-            .ok_or_else(|| {
-                std::io::Error::new(
-                    std::io::ErrorKind::InvalidData,
-                    "UI font must be a nonempty family name",
-                )
-            });
+            .filter(|s| !s.is_empty())
+            .unwrap_or(SYSTEM_FONT)
+    } else {
+        SYSTEM_FONT
     }
-    let family = detect();
-    config["ui_font"] = family.clone().into();
-    write(path, &config)?;
-    Ok(family)
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
+fn card(c: Palette) -> Div {
+    div()
+        .items_stretch()
+        .flex_shrink(0.)
+        .p(px(22.))
+        .rounded(px(14.))
+        .bg(c.panel)
+        .border(px(1.))
+        .border_color(alpha(c.text, 15))
+}
 
-    #[test]
-    fn ui_font_is_initialized_once_without_replacing_other_settings() {
-        let root = rovar_storage::tempfile::tempdir().unwrap();
-        let path = root.path().join("settings.json");
-        write(
-            &path,
-            &serde_json::json!({"titlebar":"hide", "language":"en-US"}),
-        )
-        .unwrap();
-        assert_eq!(
-            ui_font(&path, || "Desktop Sans".into()).unwrap(),
-            "Desktop Sans"
-        );
-        assert_eq!(
-            ui_font(&path, || panic!("must retain the configured font")).unwrap(),
-            "Desktop Sans"
-        );
-        let config = read(Some(&path)).unwrap();
-        assert_eq!(config["titlebar"], "hide");
-        assert_eq!(config["language"], "en-US");
-        for invalid in [serde_json::json!(""), serde_json::json!(true)] {
-            let mut config = config.clone();
-            config["ui_font"] = invalid;
-            write(&path, &config).unwrap();
-            let before = rovar_storage::fs::read(&path).unwrap();
-            assert!(ui_font(&path, || panic!("must not overwrite invalid settings")).is_err());
-            assert_eq!(rovar_storage::fs::read(&path).unwrap(), before);
-        }
-    }
+#[cfg(any(unix, windows))]
+fn action(
+    cx: &mut Context<'_>,
+    c: Palette,
+    primary: impl Into<solor::style::Property<bool>>,
+) -> Div {
+    let hover = cx.signal(false);
+    let primary = primary.into();
+    let state = cx
+        .derived(move |r| Ok((r.read_prop(&primary)?, *r.read(hover)?)))
+        .expect("settings action");
+    center()
+        .h(px(34.))
+        .px(px(14.))
+        .gap(px(7.))
+        .flex_shrink(0.)
+        .rounded(px(8.))
+        .cursor_pointer()
+        .on_hover(move |over, cx| cx.set(hover, over))
+        .bg(state.map(move |(primary, over)| {
+            if *over {
+                c.hover
+            } else if *primary {
+                c.selected
+            } else {
+                c.input
+            }
+        }))
+        .text_color(state.map(move |(primary, _)| if *primary { c.accent } else { c.text }))
+}
 
-    #[test]
-    fn titlebar_is_detected_once_and_preserves_other_preferences() {
-        let root = rovar_storage::tempfile::tempdir().unwrap();
-        let path = root.path().join("settings.json");
-        write(
-            &path,
-            &serde_json::json!({"language":"zh-CN", "language_directories":["locales"]}),
+#[cfg(any(unix, windows))]
+fn footer(c: Palette) -> Div {
+    row()
+        .justify_between()
+        .gap(px(16.))
+        .pt(px(22.))
+        .border_t(px(1.))
+        .border_color(c.border)
+}
+
+fn choice(
+    app: App,
+    label: &'static str,
+    key: &'static str,
+    value: &str,
+    options: impl IntoIterator<Item = SelectOption>,
+) -> Div {
+    row()
+        .justify_between()
+        .gap(px(20.))
+        .child(text(t(label)))
+        .child(
+            div().w(px(230.)).child(
+                field::select(app, value, options)
+                    .style_with_cx(|style, _, _| {
+                        style.height = px(34.);
+                        style.radius = px(6.);
+                        Ok(())
+                    })
+                    .on_change(move |value, cx| {
+                        if key == "language"
+                            && let Some(lang) = Language::available()
+                                .into_iter()
+                                .find(|l| l.id() == value.as_str())
+                        {
+                            rovar_i18n::set_language(lang);
+                        }
+                        app.preference(cx, key, value.as_str())
+                    }),
+            ),
         )
-        .unwrap();
-        assert_eq!(
-            titlebar(&path, || TitleBarMode::Hide).unwrap(),
-            TitleBarMode::Hide
-        );
-        assert_eq!(
-            titlebar(&path, || panic!("must not detect again")).unwrap(),
-            TitleBarMode::Hide
-        );
-        let mut config = read(Some(&path)).unwrap();
-        assert_eq!(config["language"], "zh-CN");
-        assert_eq!(config["language_directories"][0], "locales");
-        for mode in ["compact", "system", "hide"] {
-            config["titlebar"] = mode.into();
-            write(&path, &config).unwrap();
-            assert_eq!(
-                titlebar(&path, || panic!("explicit setting")).unwrap(),
-                mode.parse().unwrap()
+}
+
+fn general(app: App) -> Div {
+    card(app.colors).child(choice(
+        app,
+        "language",
+        "language",
+        rovar_i18n::preference().id(),
+        Language::available()
+            .into_iter()
+            .map(|lang| SelectOption::new(lang.id(), lang.label())),
+    ))
+}
+
+fn appearance(app: App, cx: &mut Context<'_>, window_mode: Mode) -> Div {
+    let c = app.colors;
+    let shared = cx
+        .read(app.state)
+        .expect("preferences")
+        .library
+        .config
+        .clone();
+    let config = &shared.borrow();
+    let mut content = div().items_stretch().gap(px(28.)).child(
+        card(c).child(choice(
+            app,
+            "settings-theme",
+            "theme",
+            config["theme"].as_str().unwrap_or("system"),
+            [
+                ("system", "theme-system"),
+                ("light", "theme-light"),
+                ("dark", "theme-dark"),
+            ]
+            .map(|(value, key)| SelectOption::new(value, t(key))),
+        )),
+    );
+    if cfg!(target_os = "linux") {
+        let family = typography::family_name(font(config)).to_owned();
+        let mode = Mode::from_config(config);
+        let pending = mode != window_mode;
+        let field = ui::input_frame(app, cx)
+            .px(px(9.))
+            .h(px(32.))
+            .gap(px(8.))
+            .child(text(family).flex_1().truncate())
+            .child(icon("chevron-down", 12.).text_color(c.muted));
+        content = content
+            .child(
+                card(c)
+                    .gap(px(10.))
+                    .child(
+                        row()
+                            .justify_between()
+                            .child(text(t("settings-ui-font")))
+                            .child(
+                                center()
+                                    .text_size(px(11.))
+                                    .text_color(c.accent)
+                                    .cursor_pointer()
+                                    .child(text(t("settings-use-system-font")))
+                                    .on_click(move |cx| app.preference(cx, "ui_font", SYSTEM_FONT)),
+                            ),
+                    )
+                    .child(ui::menu_button(app, Menu::InterfaceFont, field))
+                    .child(
+                        div()
+                            .px(px(14.))
+                            .h(px(54.))
+                            .rounded(px(8.))
+                            .bg(c.workspace)
+                            .justify_center()
+                            .text_size(px(16.))
+                            .child(text(t("settings-font-preview"))),
+                    ),
+            )
+            .child(
+                card(c)
+                    .gap(px(8.))
+                    .child(choice(
+                        app,
+                        "settings-titlebar",
+                        "titlebar",
+                        mode.id(),
+                        [
+                            (Mode::Compact, "settings-titlebar-inline"),
+                            (Mode::Hidden, "settings-titlebar-hidden"),
+                            (Mode::System, "settings-titlebar-system"),
+                        ]
+                        .map(|(value, label)| SelectOption::new(value.id(), t(label))),
+                    ))
+                    .child(
+                        text(t(if pending {
+                            "settings-restart-pending"
+                        } else {
+                            "settings-titlebar-hint"
+                        }))
+                        .text_size(px(11.))
+                        .text_color(if pending {
+                            c.accent
+                        } else {
+                            c.muted
+                        }),
+                    ),
             );
-        }
-        config["titlebar"] = "invalid".into();
-        write(&path, &config).unwrap();
-        let before = rovar_storage::fs::read(&path).unwrap();
-        assert!(titlebar(&path, || TitleBarMode::Compact).is_err());
-        assert_eq!(rovar_storage::fs::read(&path).unwrap(), before);
-        let first = root.path().join("fresh/settings.json");
-        titlebar(&first, || TitleBarMode::Compact).unwrap();
-        assert_eq!(read(Some(&first)).unwrap()["titlebar"], "compact");
     }
+    content
+}
+
+fn about(app: App) -> Div {
+    let c = app.colors;
+    let info = card(c)
+        .gap(px(5.))
+        .child(text(format!("Rovar {}", env!("CARGO_PKG_VERSION"))))
+        .child(
+            text(format!(
+                "{} ({})",
+                std::env::consts::OS,
+                std::env::consts::ARCH
+            ))
+            .text_size(px(11.))
+            .text_color(c.muted),
+        );
+    #[cfg(any(unix, windows))]
+    let info = info.child(app.updates.panel(app));
+    info
+}
+
+fn entry(cx: &mut Context<'_>, c: Palette, active: impl Into<solor::style::Property<bool>>) -> Div {
+    let hover = cx.signal(false);
+    let active = active.into();
+    let state = cx
+        .derived(move |r| Ok((r.read_prop(&active)?, *r.read(hover)?)))
+        .expect("settings entry");
+    row()
+        .gap(px(10.))
+        .px(px(12.))
+        .h(px(40.))
+        .rounded(px(9.))
+        .cursor_pointer()
+        .on_hover(move |v, cx| cx.set(hover, v))
+        .bg(state.map(move |&(active, over)| {
+            if active {
+                c.selected
+            } else if over {
+                c.hover
+            } else {
+                rgba(0)
+            }
+        }))
+        .text_color(state.map(move |&(active, over)| if active || over { c.text } else { c.muted }))
+}
+
+fn section_view(app: App, cx: &mut Context<'_>, section: Section, mode: Mode) -> Div {
+    let (_, title, description) = section.labels();
+    let content = match section {
+        Section::General => general(app),
+        Section::Appearance => appearance(app, cx, mode),
+        #[cfg(any(unix, windows))]
+        Section::Ai => skill::panel(app, cx),
+        Section::About => about(app),
+    };
+    div()
+        .flex_1()
+        .min_w(px(0.))
+        .overflow_y_scroll()
+        .items_center()
+        .px(px(28.))
+        .py(px(48.))
+        .child(
+            div()
+                .items_stretch()
+                .w_full()
+                .max_w(px(720.))
+                .gap(px(34.))
+                .flex_shrink(0.)
+                .child(
+                    div()
+                        .gap(px(10.))
+                        .child(text(t(title)).font_weight(600).text_size(px(26.)))
+                        .child(text(t(description)).text_color(app.colors.muted)),
+                )
+                .child(content),
+        )
+}
+
+pub fn view(app: App, cx: &mut Context<'_>, frame: &Frame) -> Div {
+    let c = app.colors;
+    let active = app.settings_section;
+    let mode = frame.mode;
+    let mut sidebar = div()
+        .items_stretch()
+        .gap(px(4.))
+        .w(percent(20.))
+        .min_w(px(176.))
+        .max_w(px(224.))
+        .flex_shrink(0.)
+        .border_r(px(1.))
+        .border_color(alpha(c.text, 13))
+        .py(px(24.))
+        .px(px(16.))
+        .child(
+            div()
+                .px(px(12.))
+                .mb(px(22.))
+                .child(text(t("settings")).font_weight(600).text_size(px(20.))),
+        );
+    for section in [
+        Section::General,
+        Section::Appearance,
+        #[cfg(any(unix, windows))]
+        Section::Ai,
+        Section::About,
+    ] {
+        let (glyph, title, _) = section.labels();
+        sidebar = sidebar.child(
+            entry(cx, c, active.map(move |current| *current == section))
+                .child(icon(glyph, 16.))
+                .child(text(t(title)))
+                .on_click(move |cx| {
+                    cx.set(app.menu, None)?;
+                    cx.focus(app.focus)?;
+                    cx.set(active, section)
+                }),
+        );
+    }
+    let back = entry(cx, c, false)
+        .gap(px(8.))
+        .px(px(10.))
+        .h(px(32.))
+        .child(icon("arrow-left", 16.))
+        .child(text(t("settings-back")))
+        .on_click(move |cx| app.back(cx));
+    div()
+        .w_full()
+        .h_full()
+        .items_stretch()
+        .bg(c.workspace)
+        .text_size(px(13.))
+        .text_color(c.text)
+        .track_focus(app.focus)
+        .focusable()
+        .auto_focus()
+        .on_key_down(move |event, cx| {
+            #[cfg(any(unix, windows))]
+            if *cx.read(app.updates.open)? {
+                return Ok(());
+            }
+            if !cx.is_default_prevented() && event.key == solor::keyboard::Key::Escape {
+                if cx.read(app.menu)?.is_some() {
+                    cx.set(app.menu, None)?;
+                    cx.focus(app.focus)?;
+                } else {
+                    app.back(cx)?;
+                }
+                cx.prevent_default();
+            }
+            Ok(())
+        })
+        .child(frame.bar(c, row().pl(px(16.)).child(back)))
+        .child(ui::error_banner(app))
+        .child(
+            div()
+                .flex_1()
+                .min_h(px(0.))
+                .flex_row()
+                .items_stretch()
+                .child(sidebar)
+                .child_match(active, move |&section| {
+                    Some(component(move |cx| section_view(app, cx, section, mode)))
+                }),
+        )
+        .child(ui::overlay(app))
 }

@@ -1,276 +1,357 @@
-use super::tabs::{DragTab, SpringSlot, slot_left};
-use super::*;
+use super::{Request, Studio, Tab, workspace};
+use crate::{canvas::Clipboard, chrome, storage::Startup, ui};
+use anyhow::Result;
+use async_channel::Sender;
+use solor::{Ui, px};
+use solor_platform::{WindowHandle, WindowOptions};
+use std::{
+    cell::{Cell, RefCell},
+    collections::BTreeMap,
+    path::{Path, PathBuf},
+    rc::Rc,
+};
 
-fn find_window(id: u64, cx: &gpui::App) -> Option<gpui::WindowHandle<Studio>> {
-    cx.windows()
-        .into_iter()
-        .find(|window| window.window_id().as_u64() == id)?
-        .downcast::<Studio>()
+#[cfg(any(target_os = "linux", target_os = "macos", windows))]
+mod drag;
+
+struct OpenFile {
+    path: PathBuf,
+    imported_from: Option<PathBuf>,
+    protected: bool,
+    #[cfg(any(unix, windows))]
+    session: String,
 }
 
-impl Studio {
-    pub(super) fn receive_tab(
-        &mut self,
-        payload: &DragTab,
-        index: Option<usize>,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        let owner = payload.transaction.borrow().owner;
-        if let Some((owner, token)) = owner {
-            if owner == self.window_id {
-                self.select_tab(Some(token), window, cx);
-                self.dragging = None;
-                self.strip.snap_index = None;
-                self.strip.snap_left = None;
-                self.persist_session();
-                return;
-            }
-            if let Some(source) = find_window(owner, cx) {
-                let _ = source.update(cx, |source, window, cx| {
-                    source.detach_owned_tab(payload, window, cx)
-                });
-            }
-        }
-        let is_source = payload.window.window_id().as_u64() == self.window_id;
-        let prepared = (|| -> anyhow::Result<Option<Entity<Workspace>>> {
-            let transaction = payload.transaction.borrow();
-            let tab = transaction
-                .detached
-                .as_ref()
-                .ok_or_else(|| anyhow::anyhow!("Missing dragged document"))?;
-            let Some(editor) = &tab.editor else {
-                return Ok(None);
-            };
-            if is_source {
-                return Ok(Some(editor.clone()));
-            }
-            let transfer = editor.read(cx).transfer(&tab.document_id, cx)?;
-            let editor = cx.new(|cx| Workspace::new(window, cx));
-            let source = self
-                .remote
-                .read(cx)
-                .link(&tab.file.path)
-                .map(|link| link.connection.clone());
-            let library = self.source_library(source, cx);
-            editor.update(cx, |editor, cx| editor.attach_library(library, cx));
-            editor.update(cx, |editor, cx| {
-                editor.receive_transfer(transfer, window, cx)
-            })?;
-            Ok(Some(editor))
-        })();
-        let editor = match prepared {
-            Ok(editor) => editor,
-            Err(error) => {
-                self.error = Some(error.to_string());
-                cx.notify();
-                return;
-            }
+pub(super) struct Entry {
+    handle: WindowHandle,
+    tx: Sender<Request>,
+    files: Vec<OpenFile>,
+    #[cfg(any(unix, windows))]
+    pub(super) agent: Sender<super::agent::Call>,
+    #[cfg(any(target_os = "linux", target_os = "macos", windows))]
+    strip: solor_widgets::TabStripHandle,
+}
+
+pub(crate) struct Desktop {
+    pub(super) windows: RefCell<BTreeMap<u64, Entry>>,
+    pub(super) quitting: Cell<bool>,
+    clipboard: RefCell<Option<Rc<Clipboard>>>,
+    pub(super) metadata_writer: futures_util::lock::Mutex<()>,
+    #[cfg(any(unix, windows))]
+    pub(super) agent: super::agent::Service,
+    #[cfg(any(target_os = "linux", target_os = "macos", windows))]
+    platform: solor_platform::Application,
+    #[cfg(any(target_os = "linux", target_os = "macos", windows))]
+    drag: RefCell<Option<drag::Drag>>,
+    #[cfg(any(target_os = "linux", target_os = "macos", windows))]
+    delivery: RefCell<Option<drag::Delivery>>,
+    next: Cell<u64>,
+}
+
+#[derive(Clone)]
+pub(crate) struct Window {
+    pub(super) desktop: Rc<Desktop>,
+    pub(super) id: u64,
+}
+
+pub fn run(startup: Startup, ui: Ui) -> Result<()> {
+    #[cfg(any(target_os = "linux", target_os = "macos", windows))]
+    {
+        solor_platform::current_platform()?
+            .with_gpu_memory_policy(solor_platform::GpuMemoryPolicy::MemoryUsage)
+            .run(move |platform| Desktop::new(platform).open(startup, ui).map(|_| ()))
+    }
+    #[cfg(not(any(target_os = "linux", target_os = "macos", windows)))]
+    {
+        Desktop::new().open(startup, ui).map(|_| ())
+    }
+}
+
+impl Desktop {
+    fn new(
+        #[cfg(any(target_os = "linux", target_os = "macos", windows))]
+        platform: solor_platform::Application,
+    ) -> Rc<Self> {
+        Rc::new_cyclic(|_desktop| Self {
+            windows: Default::default(),
+            quitting: Cell::new(false),
+            clipboard: Default::default(),
+            metadata_writer: futures_util::lock::Mutex::new(()),
+            #[cfg(any(unix, windows))]
+            agent: super::agent::service(_desktop.clone()),
+            #[cfg(any(target_os = "linux", target_os = "macos", windows))]
+            platform,
+            #[cfg(any(target_os = "linux", target_os = "macos", windows))]
+            drag: RefCell::new(None),
+            #[cfg(any(target_os = "linux", target_os = "macos", windows))]
+            delivery: RefCell::new(None),
+            next: Cell::new(1),
+        })
+    }
+
+    fn open(self: &Rc<Self>, startup: Startup, ui: Ui) -> Result<u64> {
+        let id = self.next.get();
+        self.next.set(id + 1);
+        let mode = chrome::Mode::from_config(&startup.library.config.borrow());
+        let options = WindowOptions::new("Rovar")
+            .app_id("rovar")
+            .size(px(1280.), px(800.))
+            .min_size(px(840.), px(520.))
+            .decorations(mode == chrome::Mode::System);
+        // On Windows, let Solor select its native renderer. Forcing DX12 can select WARP.
+        #[cfg(not(windows))]
+        let options = options.renderer(solor_platform::Renderer::Gpu);
+        let ui = ui.with_assets(ui::Icons);
+        let key = Window {
+            desktop: self.clone(),
+            id,
         };
-        let Some(mut tab) = payload.transaction.borrow_mut().detached.take() else {
+        let root = move |window: WindowHandle| {
+            #[cfg(windows)]
+            if let Ok(display) = window.display() {
+                let area = display.work_area;
+                let scale = display.scale_factor;
+                if (f64::from(options.size.width) * scale > (area.right - area.left) as f64
+                    || f64::from(options.size.height) * scale > (area.bottom - area.top) as f64)
+                    && let Err(error) = window.set_maximized(true)
+                {
+                    log::warn!("Could not maximize the editor window: {error}");
+                }
+            }
+            workspace(chrome::Frame { window, mode }, key, startup)
+        };
+        #[cfg(any(target_os = "linux", target_os = "macos", windows))]
+        self.platform.open_window_with(options, ui, root)?;
+        #[cfg(not(any(target_os = "linux", target_os = "macos", windows)))]
+        solor_platform::run_window_with(options, ui, root)?;
+        Ok(id)
+    }
+
+    pub(super) fn owner(&self, path: &Path) -> Option<u64> {
+        #[cfg(any(target_os = "linux", target_os = "macos", windows))]
+        if let Some(moving) = self.delivery.borrow().as_ref()
+            && moving.tab.matches_path(path)
+        {
+            return Some(moving.target);
+        }
+        self.windows.borrow().iter().find_map(|(&id, window)| {
+            window
+                .files
+                .iter()
+                .any(|file| file.path == path || file.imported_from.as_deref() == Some(path))
+                .then_some(id)
+        })
+    }
+
+    pub(crate) fn protected_paths(&self) -> std::collections::BTreeSet<PathBuf> {
+        let windows = self.windows.borrow();
+        let paths = windows.values().flat_map(|w| {
+            w.files
+                .iter()
+                .filter(|f| f.protected)
+                .map(|f| f.path.clone())
+        });
+        #[cfg(any(target_os = "linux", target_os = "macos", windows))]
+        let paths = paths.chain(
+            self.delivery
+                .borrow()
+                .as_ref()
+                .map(|d| d.tab.file.path.clone()),
+        );
+        paths.collect()
+    }
+
+    pub(crate) fn refresh_servers(&self, updates: rovar_sync::Updates) {
+        let updates = std::sync::Arc::new(updates);
+        for entry in self.windows.borrow().values() {
+            let _ = entry.tx.try_send(Request::RefreshServers(updates.clone()));
+        }
+    }
+
+    #[cfg(any(unix, windows))]
+    pub(super) fn session_owner(&self, session: &str) -> Option<u64> {
+        self.windows.borrow().iter().find_map(|(&id, window)| {
+            window
+                .files
+                .iter()
+                .any(|file| file.session == session)
+                .then_some(id)
+        })
+    }
+}
+
+impl Window {
+    pub(crate) fn clipboard(&self) -> Option<Rc<Clipboard>> {
+        self.desktop.clipboard.borrow().clone()
+    }
+
+    pub(crate) fn set_clipboard(&self, value: Option<Clipboard>) {
+        let available = value.is_some();
+        if self.desktop.clipboard.replace(value.map(Rc::new)).is_some() != available {
+            self.broadcast(|| Request::ClipboardChanged);
+        }
+    }
+
+    pub(super) fn register(
+        &self,
+        handle: WindowHandle,
+        tx: Sender<Request>,
+        #[cfg(any(unix, windows))] agent: Sender<super::agent::Call>,
+    ) {
+        self.desktop.windows.borrow_mut().insert(
+            self.id,
+            Entry {
+                handle,
+                tx,
+                files: Vec::new(),
+                #[cfg(any(unix, windows))]
+                agent,
+                #[cfg(any(target_os = "linux", target_os = "macos", windows))]
+                strip: solor_widgets::TabStripHandle::new(),
+            },
+        );
+        #[cfg(any(target_os = "linux", target_os = "macos", windows))]
+        if self
+            .desktop
+            .delivery
+            .borrow()
+            .as_ref()
+            .is_some_and(|d| d.target == self.id)
+        {
+            self.send(self.id, Request::Receive);
+        }
+    }
+
+    pub(super) fn publish(&self, tabs: &[Tab]) {
+        let mut windows = self.desktop.windows.borrow_mut();
+        let entry = windows.get_mut(&self.id).expect("mounted window");
+        entry.files = tabs
+            .iter()
+            .map(|tab| OpenFile {
+                path: tab.file.path.clone(),
+                imported_from: tab.imported_from.clone(),
+                protected: true,
+                #[cfg(any(unix, windows))]
+                session: tab.agent.id().into(),
+            })
+            .collect();
+    }
+
+    pub(super) fn protect(&self, studio: &Studio) {
+        #[cfg(target_family = "wasm")]
+        rovar_storage::browser::set_unsaved(studio.tabs.iter().any(Tab::dirty));
+        let mut windows = self.desktop.windows.borrow_mut();
+        let Some(entry) = windows.get_mut(&self.id) else {
             return;
         };
-        if let Some(current) = self.active_editor() {
-            current.update(cx, |editor, cx| editor.suspend(window, cx));
-        }
-        if !is_source {
-            tab.token = self.next_token;
-            self.next_token += 1;
-        }
-        tab.editor = editor;
-        tab._subscription = tab
-            .editor
-            .as_ref()
-            .map(|editor| cx.observe(editor, |_, _, cx| cx.notify()));
-        let token = tab.token;
-        let index = index.unwrap_or(self.tabs.len()).min(self.tabs.len());
-        let width = self.tab_width(f32::from(window.viewport_size().width), self.tabs.len() + 1);
-        self.strip
-            .slots
-            .insert(token, SpringSlot::settled(slot_left(index, width)));
-        self.tabs.insert(index, tab);
-        payload.transaction.borrow_mut().owner = Some((self.window_id, token));
-        self.dragging = None;
-        self.strip.snap_index = None;
-        self.strip.snap_left = None;
-        self.select_tab(Some(token), window, cx);
-        self.persist_session();
-        window.activate_window();
-        cx.notify();
-    }
-
-    pub(super) fn open_detached_tab(
-        payload: &DragTab,
-        origin: Option<gpui::Point<gpui::Pixels>>,
-        cx: &mut gpui::App,
-    ) -> bool {
-        let owner = payload.transaction.borrow().owner;
-        if let Some((owner, _)) = owner
-            && let Some(source) = find_window(owner, cx)
-        {
-            let _ = source.update(cx, |source, window, cx| {
-                source.detach_owned_tab(payload, window, cx)
-            });
-        }
-        if payload.transaction.borrow().detached.is_none() {
-            return false;
-        }
-        let Ok((directory, session)) = payload.source.read_with(cx, |source, _| {
-            (source.directory.clone(), source.session.clone())
-        }) else {
-            return false;
-        };
-        let mut options = super::startup::window_options(cx);
-        if let Some(origin) = origin {
-            options.window_bounds = Some(gpui::WindowBounds::Windowed(gpui::Bounds::new(
-                origin,
-                gpui::size(px(1280.), px(800.)),
-            )));
-        }
-        let result = cx.open_window(options, |window, cx| {
-            cx.new(|cx| {
-                let mut studio = Self::new(directory, window, cx);
-                studio.tabs.clear();
-                studio.session = session;
-                studio.receive_tab(payload, None, window, cx);
-                studio
-            })
-        });
-        match result {
-            Ok(handle) if payload.transaction.borrow().owner.is_none() => {
-                let _ = handle.update(cx, |_, window, _| window.remove_window());
-                false
-            }
-            Ok(_) => true,
-            Err(error) => {
-                let _ = payload.source.update(cx, |source, cx| {
-                    source.error = Some(error.to_string());
-                    cx.notify();
-                });
-                false
+        for (index, file) in entry.files.iter_mut().enumerate() {
+            let was_protected = file.protected;
+            file.protected = studio
+                .tabs
+                .get(index)
+                .is_none_or(|tab| tab.file.path != file.path || studio.protected(index));
+            if was_protected && !file.protected && studio.tabs[index].pending_reload() {
+                studio.request(Request::ApplyReload(file.path.clone()));
             }
         }
     }
 
-    fn restore_drag_source(payload: &DragTab, cx: &mut gpui::App) -> bool {
-        payload
-            .window
-            .update(cx, |source, window, cx| {
-                let (index, selected) = {
-                    let tx = payload.transaction.borrow();
-                    (tx.origin_index, tx.origin_selected)
-                };
-                let owned = source
-                    .tabs
-                    .iter()
-                    .position(|tab| tab.token == payload.token)
-                    .map(|index| source.tabs.remove(index));
-                let tab = owned.or_else(|| payload.transaction.borrow_mut().detached.take());
-                let Some(tab) = tab else {
-                    return false;
-                };
-                let token = tab.token;
-                let index = index.min(source.tabs.len());
-                let width = source.tab_width(
-                    f32::from(window.viewport_size().width),
-                    source.tabs.len() + 1,
-                );
-                source
-                    .strip
-                    .slots
-                    .insert(token, SpringSlot::settled(slot_left(index, width)));
-                source.tabs.insert(index, tab);
-                payload.transaction.borrow_mut().owner = Some((source.window_id, token));
-                let selected = selected.map(|selected| {
-                    if source.tabs.iter().any(|tab| tab.token == selected) {
-                        selected
-                    } else {
-                        token
-                    }
-                });
-                source.select_tab(selected, window, cx);
-                source.persist_session();
-                cx.notify();
-                true
-            })
-            .unwrap_or(false)
-    }
-
-    pub(super) fn finish_tab_drag(payload: DragTab, event: gpui::DragEnd, cx: &mut gpui::App) {
-        let native = payload.transaction.borrow().native;
-        let finished = match event {
-            gpui::DragEnd::Dropped { .. } => payload.transaction.borrow().owner.is_some(),
-            gpui::DragEnd::Unaccepted if !native => {
-                // Occluding titlebar controls may leave a drop unclaimed. An internal
-                // release on the strip still commits its order instead of detaching.
-                let reordered = payload
-                    .window
-                    .update(cx, |studio, window, cx| {
-                        let position = window.mouse_position();
-                        if !tabs::over_strip(
-                            f32::from(position.x),
-                            f32::from(position.y),
-                            f32::from(window.viewport_size().width),
-                            false,
-                            false,
-                        ) {
-                            return false;
-                        }
-                        studio.receive_tab(&payload, None, window, cx);
-                        true
-                    })
-                    .unwrap_or(false);
-                reordered || Self::open_detached_tab(&payload, None, cx)
-            }
-            gpui::DragEnd::Unaccepted => Self::open_detached_tab(&payload, None, cx),
-            gpui::DragEnd::Cancelled if native => Self::open_detached_tab(&payload, None, cx),
-            gpui::DragEnd::Cancelled
-            | gpui::DragEnd::Failed(_)
-            | gpui::DragEnd::ExternalDropped { .. } => Self::restore_drag_source(&payload, cx),
-        };
-        if !finished {
-            Self::restore_drag_source(&payload, cx);
-        }
-        for handle in cx
-            .windows()
-            .into_iter()
-            .filter_map(|handle| handle.downcast::<Studio>())
-        {
-            let _ = handle.update(cx, |studio, _, cx| {
-                if studio
-                    .strip
-                    .drag
-                    .as_ref()
-                    .is_some_and(|drag| drag.same(&payload))
-                {
-                    studio.strip.drag = None;
-                    studio.strip.snap_index = None;
-                    studio.strip.snap_left = None;
-                    studio.dragging = None;
-                    studio.persist_session();
-                    cx.notify();
-                }
-            });
-        }
-        let source = payload.window;
-        if payload
-            .transaction
+    #[cfg(any(target_os = "linux", target_os = "macos", windows))]
+    pub(super) fn send(&self, id: u64, request: Request) -> bool {
+        self.desktop
+            .windows
             .borrow()
-            .owner
-            .is_some_and(|(owner, _)| owner != source.window_id().as_u64())
+            .get(&id)
+            .is_some_and(|window| window.tx.try_send(request).is_ok())
+    }
+
+    pub(super) fn transferring(&self) -> bool {
+        #[cfg(any(target_os = "linux", target_os = "macos", windows))]
         {
-            cx.spawn(async move |cx| {
-                cx.background_executor()
-                    .timer(Duration::from_millis(32))
-                    .await;
-                let _ = source.update(cx, |studio, window, _| {
-                    if studio.tabs.is_empty() {
-                        studio.persist_session();
-                        window.remove_window();
-                    }
-                });
-            })
-            .detach();
+            let desktop = &self.desktop;
+            desktop
+                .drag
+                .borrow()
+                .as_ref()
+                .is_some_and(|d| d.source == self.id)
+                || desktop
+                    .delivery
+                    .borrow()
+                    .as_ref()
+                    .is_some_and(|d| d.source == self.id || d.target == self.id)
         }
+        #[cfg(not(any(target_os = "linux", target_os = "macos", windows)))]
+        false
+    }
+
+    pub(super) fn other_owner(&self, path: &Path) -> Option<u64> {
+        self.desktop.owner(path).filter(|&owner| owner != self.id)
+    }
+
+    pub(super) fn open_paths(&self, closing: bool) -> Vec<PathBuf> {
+        let windows = self.desktop.windows.borrow();
+        let exclude_self = closing
+            && windows
+                .iter()
+                .any(|(&id, w)| id != self.id && w.handle.is_open());
+        let open = windows
+            .iter()
+            .filter(|(id, w)| w.handle.is_open() && !(exclude_self && **id == self.id))
+            .flat_map(|(_, w)| w.files.iter().map(|file| file.path.clone()));
+        #[cfg(any(target_os = "linux", target_os = "macos", windows))]
+        let open = open.chain(
+            self.desktop
+                .delivery
+                .borrow()
+                .as_ref()
+                .map(|d| d.tab.file.path.clone()),
+        );
+        open.collect()
+    }
+
+    pub(super) fn activate_owner(&self, path: &Path) -> bool {
+        #[cfg(any(target_os = "linux", target_os = "macos", windows))]
+        if self
+            .desktop
+            .delivery
+            .borrow()
+            .as_ref()
+            .is_some_and(|d| d.tab.matches_path(path))
+        {
+            return true;
+        }
+        let Some(id) = self.other_owner(path) else {
+            return false;
+        };
+        if let Some(owner) = self.desktop.windows.borrow().get(&id) {
+            // Request activation during the original click so Wayland can use its serial.
+            owner.handle.activate();
+            let _ = owner.tx.try_send(Request::Activate(path.to_owned()));
+        }
+        true
+    }
+
+    pub(super) fn broadcast(&self, request: impl Fn() -> Request) {
+        for (&id, win) in self.desktop.windows.borrow().iter() {
+            if id != self.id {
+                let _ = win.tx.try_send(request());
+            }
+        }
+    }
+
+    pub(super) fn refresh_others(&self) {
+        self.broadcast(|| Request::Refresh);
+    }
+}
+
+impl Drop for Studio {
+    fn drop(&mut self) {
+        self.window
+            .desktop
+            .windows
+            .borrow_mut()
+            .remove(&self.window.id);
+        #[cfg(any(target_os = "linux", target_os = "macos", windows))]
+        self.window.return_delivery(self.window.id);
     }
 }

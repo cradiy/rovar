@@ -12,7 +12,7 @@ use tokio::{
 
 #[test]
 fn gui_executable_supports_captured_cli_output_and_exit_codes() {
-    let help = Command::new(env!("CARGO_BIN_EXE_rovar"))
+    let help = Command::new(env!("CARGO_BIN_EXE_rovar-gpui"))
         .arg("--help")
         .output()
         .unwrap();
@@ -24,7 +24,7 @@ fn gui_executable_supports_captured_cli_output_and_exit_codes() {
     );
     assert!(help.stderr.is_empty());
 
-    let invalid = Command::new(env!("CARGO_BIN_EXE_rovar"))
+    let invalid = Command::new(env!("CARGO_BIN_EXE_rovar-gpui"))
         .arg("--invalid-option")
         .output()
         .unwrap();
@@ -32,7 +32,7 @@ fn gui_executable_supports_captured_cli_output_and_exit_codes() {
     assert!(invalid.stdout.is_empty());
     assert!(!invalid.stderr.is_empty());
 
-    let discovery = Command::new(env!("CARGO_BIN_EXE_rovar"))
+    let discovery = Command::new(env!("CARGO_BIN_EXE_rovar-gpui"))
         .arg("--list-sessions")
         .output()
         .unwrap();
@@ -85,7 +85,7 @@ fn gui_executable_preserves_redirected_unicode_input_and_protocol_errors() {
         }).await.unwrap();
     })
     });
-    let mut child = Command::new(env!("CARGO_BIN_EXE_rovar"))
+    let mut child = Command::new(env!("CARGO_BIN_EXE_rovar-gpui"))
         .args(["--connect", &endpoint])
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())

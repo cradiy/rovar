@@ -53,4 +53,4 @@ runs:
         bindgen=$(awk -F '"' '/^name = "wasm-bindgen"$/ {getline; print $2; exit}' Cargo.lock)
         cargo install --locked --git https://github.com/cradiy/solor.git --rev "$revision" cargo-solor --bin solor
         cargo install --locked wasm-bindgen-cli --version "=$bindgen" --bin wasm-bindgen
-        solor doctor web -p rovar-solor --locked
+        solor doctor web -p rovar --locked
