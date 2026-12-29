@@ -1,7 +1,6 @@
 use super::{Asset, File, Picture, Source};
 use anyhow::Result;
 use rovar_core::{asset, shape::ShapeKind};
-#[cfg(not(target_family = "wasm"))]
 use solor::ImageAsset;
 use solor_io::FileHandle;
 use std::{
@@ -80,13 +79,35 @@ mod native {
 
     pub(super) fn import(name: PathBuf, input: impl Read) -> Result<Asset> {
         let (clip, hash) = Clip::write(&name, |out| asset::copy_and_hash(input, out))?;
-        let decoded = super::decode(&name, clip.clone(), None)?;
+        let decoded = decode(&name, clip.clone(), None)?;
         Ok(File::decoded(
             name,
             Arc::new(Source::Cached(clip)),
             hash,
             decoded,
         ))
+    }
+
+    pub(super) fn decode(
+        name: &Path,
+        clip: Arc<Clip>,
+        dimensions: Option<[u32; 2]>,
+    ) -> Result<(u32, u32, Picture)> {
+        if asset::kind(name) == ShapeKind::Audio {
+            return Ok(audio(clip.open()?, clip, dimensions));
+        }
+        #[cfg(any(target_os = "linux", target_os = "macos"))]
+        match pollster::block_on(video_frame(&clip)) {
+            Ok(frame) => return Ok(video(clip, frame, dimensions)),
+            Err(error) if dimensions.is_none() => return Err(error),
+            Err(error) => log::warn!(
+                "Could not extract video preview for {}: {error:#}",
+                name.display()
+            ),
+        }
+        let [width, height] = dimensions.unwrap_or([320, 180]);
+        let poster = None.into();
+        Ok((width, height, Picture::Media { clip, poster }))
     }
 }
 
@@ -104,75 +125,79 @@ pub async fn import(file: FileHandle, name: PathBuf) -> Result<Asset> {
     }
     #[cfg(target_family = "wasm")]
     {
-        let data = file.read().await?;
+        let data: Arc<[u8]> = file.read().await?.into();
         let hash = asset::content_hash(&data);
-        let decoded = decode(&name, Arc::new(Clip(file)), None)?;
+        let clip = Arc::new(Clip(file));
+        let decoded = if asset::kind(&name) == ShapeKind::Audio {
+            audio(std::io::Cursor::new(data.clone()), clip, None)
+        } else {
+            let frame = video_frame(&clip).await?;
+            video(clip, frame, None)
+        };
         Ok(File::decoded(
             name,
-            Arc::new(Source::Imported(data.into())),
+            Arc::new(Source::Imported(data)),
             hash,
             decoded,
         ))
     }
 }
 
-#[cfg(target_family = "wasm")]
-impl Clip {
-    pub fn from_block(name: &Path, block: &rovar_format::BlockHandle) -> Result<Arc<Self>> {
+pub fn from_block(
+    name: &Path,
+    block: &rovar_format::BlockHandle,
+    dimensions: Option<[u32; 2]>,
+) -> Result<(u32, u32, Picture)> {
+    #[cfg(not(target_family = "wasm"))]
+    {
+        native::decode(name, Clip::from_block(name, block)?, dimensions)
+    }
+    #[cfg(target_family = "wasm")]
+    {
         let mut bytes = Vec::new();
         block.copy_verified(&mut bytes)?;
         let parts = js_sys::Array::of1(&js_sys::Uint8Array::from(bytes.as_slice()));
         let file = web_sys::File::new_with_u8_array_sequence(&parts, &name.to_string_lossy())
             .map_err(|e| anyhow::anyhow!("Could not prepare browser media: {e:?}"))?;
-        Ok(Arc::new(Clip(solor_io::web::selected_file(file)?)))
+        let clip = Arc::new(Clip(solor_io::web::selected_file(file)?));
+        if asset::kind(name) == ShapeKind::Audio {
+            return Ok(audio(std::io::Cursor::new(bytes), clip, dimensions));
+        }
+        // Playback can use the source immediately, before the browser returns the poster.
+        let [width, height] = dimensions.unwrap_or([320, 180]);
+        let poster = Default::default();
+        Ok((width, height, Picture::Media { clip, poster }))
     }
 }
 
-pub fn decode(
-    name: &Path,
+fn audio(
+    source: impl std::io::Read + std::io::Seek + Send + 'static,
     clip: Arc<Clip>,
     dimensions: Option<[u32; 2]>,
-) -> Result<(u32, u32, Picture)> {
-    let (size, poster) = if asset::kind(name) == ShapeKind::Audio {
-        #[cfg(not(target_family = "wasm"))]
-        let cover = asset::audio_cover(clip.open()?, ImageAsset::from_bytes)
-            .ok()
-            .flatten();
-        #[cfg(target_family = "wasm")]
-        let cover = None;
-        (dimensions.unwrap_or([64, 64]), cover)
-    } else {
-        #[cfg(any(target_os = "linux", target_os = "macos"))]
-        {
-            match video_frame(&clip) {
-                Ok((width, height, image)) => (dimensions.unwrap_or([width, height]), Some(image)),
-                Err(error) => {
-                    let Some(size) = dimensions else {
-                        return Err(error);
-                    };
-                    log::warn!(
-                        "Could not extract video preview for {}: {error:#}",
-                        name.display()
-                    );
-                    (size, None)
-                }
-            }
-        }
-        #[cfg(not(any(target_os = "linux", target_os = "macos")))]
-        {
-            (dimensions.unwrap_or([320, 180]), None)
-        }
-    };
-    Ok((size[0], size[1], Picture::Media { clip, poster }))
+) -> (u32, u32, Picture) {
+    let poster = asset::audio_cover(source, ImageAsset::from_bytes)
+        .ok()
+        .flatten()
+        .into();
+    let [width, height] = dimensions.unwrap_or([64, 64]);
+    (width, height, Picture::Media { clip, poster })
 }
 
-#[cfg(any(target_os = "linux", target_os = "macos"))]
-fn video_frame(clip: &Clip) -> Result<(u32, u32, ImageAsset)> {
+#[cfg(any(target_family = "wasm", target_os = "linux", target_os = "macos"))]
+fn video(clip: Arc<Clip>, frame: ImageAsset, dimensions: Option<[u32; 2]>) -> (u32, u32, Picture) {
+    let pixels = frame.dimensions();
+    let [width, height] = dimensions.unwrap_or([pixels.width, pixels.height]);
+    let poster = Some(frame).into();
+    (width, height, Picture::Media { clip, poster })
+}
+
+#[cfg(any(target_family = "wasm", target_os = "linux", target_os = "macos"))]
+pub(super) async fn video_frame(clip: &Clip) -> Result<ImageAsset> {
     use solor_media::{SeekMode, VideoBackend};
     use solor_media_backend::SystemVideoBackend;
     let mut preview = SystemVideoBackend::default().open_frame_extractor(&clip.0.clone().into())?;
-    let frame =
-        pollster::block_on(preview.frame_at(std::time::Duration::ZERO, SeekMode::Accurate))?;
-    let image = ImageAsset::from_rgba8(frame.width, frame.height, frame.rgba.into())?;
-    Ok((frame.width, frame.height, image))
+    let frame = preview
+        .frame_at(std::time::Duration::ZERO, SeekMode::Accurate)
+        .await?;
+    ImageAsset::from_rgba8(frame.width, frame.height, frame.rgba.into())
 }

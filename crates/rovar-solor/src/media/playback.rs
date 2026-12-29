@@ -154,6 +154,17 @@ impl Playback {
         }
     }
 
+    pub fn editor_command(&mut self, id: usize, asset: &Asset, command: MediaCommand) {
+        if command == MediaCommand::Toggle && asset.kind() == ShapeKind::Video {
+            for (&other, track) in &self.tracks {
+                if other != id && track.asset.kind() == ShapeKind::Video {
+                    let _ = track.tx.try_send(Request::Command(MediaCommand::Pause));
+                }
+            }
+        }
+        self.command(id, asset, command);
+    }
+
     pub fn command(&mut self, id: usize, asset: &Asset, command: MediaCommand) {
         if !command.supports(asset.kind()) {
             return;

@@ -429,13 +429,7 @@ pub fn input(app: App, cx: &mut Context<'_>, id: usize) -> Div {
     let initial = (project(editor.view, initial), editor.view.zoom);
     let style = t.editor.styles.default.clone();
     let uid = t.uid;
-    let mut buffer = TextInputState::new(t.editor.content.clone());
-    if !t.editor.content.is_empty() {
-        buffer
-            .set_runs(.., runs(&t.editor.styles, editor.view.zoom))
-            .expect("document styles");
-        buffer.select_all();
-    }
+    let buffer = editing::input_state(&t.editor, editor.view.zoom).expect("document text");
     let input = cx.signal(buffer);
     let line_height = style.size * style.line_height;
     let placement = app
@@ -495,21 +489,8 @@ pub fn input(app: App, cx: &mut Context<'_>, id: usize) -> Div {
                 .on_key_down(move |event, cx| edit.key(event, cx, &preferred_x))
                 .on_focus(move |cx| cx.set(app.typing, true))
                 .on_blur(move |cx| {
-                    cx.set(app.typing, false)?;
                     edit.sync(cx)?;
-                    cx.update_in_place(app.state, |s| {
-                        if s.gesture.text == Some(id) {
-                            s.gesture.text = None;
-                            if let Some(e) = s.editor_mut() {
-                                e.seal_text_edits();
-                                if let Some(t) = e.texts.iter_mut().find(|t| t.uid == uid) {
-                                    // Retain a non-empty range while focus moves to a property.
-                                    t.editor.editing = e.selected_text == Some(id)
-                                        && !t.editor.selection().is_empty();
-                                }
-                            }
-                        }
-                    })
+                    edit.finish(cx, true)
                 })
                 .child(
                     solor::text(input)

@@ -9,9 +9,9 @@ use rovar_core::{
     geometry::{Point, Rect, around, center, point, snap_line},
     history::Change,
     layer::LayerState,
-    presentation::connections::Connection,
+    presentation::{MediaCommand, connections::Connection},
     selection::{
-        Marquee, drag_rect,
+        Marquee, PointerAction, drag_rect, pointer_action,
         resize::{Drag, Handle, Item},
     },
     shape::{Shape, ShapeKind},
@@ -38,6 +38,7 @@ use crate::{
     app::{App, Studio},
     document::{Asset, Canvas},
     inspector::typography::toggle_format,
+    media::Playback,
 };
 
 #[derive(Default)]
@@ -101,10 +102,16 @@ pub(super) enum Action {
 }
 
 pub(super) fn split(studio: &mut Studio) -> Option<(&mut Canvas, &mut Gesture)> {
+    let (editor, gesture, _) = input_parts(studio)?;
+    Some((editor, gesture))
+}
+
+fn input_parts(studio: &mut Studio) -> Option<(&mut Canvas, &mut Gesture, &mut Playback)> {
     let index = studio.active?;
     Some((
         studio.tabs.get_mut(index)?.editor_mut()?,
         &mut studio.gesture,
+        &mut studio.playback,
     ))
 }
 
@@ -292,6 +299,10 @@ impl Gesture {
         self.drag.is_none() && self.pen.is_none()
     }
 
+    pub fn selection_shortcuts(&self, editor: &Canvas) -> bool {
+        self.idle() && editor.tools.drawing.is_none()
+    }
+
     pub(super) fn port(
         &self,
         e: &Canvas,
@@ -313,6 +324,7 @@ impl Gesture {
         let Some(draft) = self.pen.take() else {
             return false;
         };
+        self.drag = None;
         if draft.nodes().len() < 2 {
             editor.tools.choose(Tool::Move);
             return false;
@@ -322,7 +334,13 @@ impl Gesture {
         true
     }
 
-    fn press(&mut self, editor: &mut Canvas, event: &PointerEvent, handle: Option<Action>) {
+    fn press(
+        &mut self,
+        editor: &mut Canvas,
+        playback: &mut Playback,
+        event: &PointerEvent,
+        handle: Option<Action>,
+    ) {
         if self.drag.is_some() {
             return;
         }
@@ -374,7 +392,7 @@ impl Gesture {
                 ))),
                 _ => Action::Box(tool, drag_rect(start, start)),
             }
-        } else if let Some(action) = self.pick(editor, start, screen, mods) {
+        } else if let Some(action) = self.pick(editor, playback, start, screen, mods) {
             action
         } else {
             return;
@@ -392,6 +410,7 @@ impl Gesture {
     fn pick(
         &mut self,
         editor: &mut Canvas,
+        playback: &mut Playback,
         p: Point,
         screen: Point,
         mods: Modifiers,
@@ -458,48 +477,62 @@ impl Gesture {
                 before: editor.before_geometry(),
             });
         }
-        if let Some(id) = Self::hit_layer(editor, p, screen) {
-            let double = !mods.shift && self.clicks.press(id, screen);
-            if double && let Some(crop) = editor.layer_crop(id, 0) {
-                select(editor, id, false);
+        let Some(id) = Self::hit_layer(editor, p, screen) else {
+            self.clicks.clear();
+            if !mods.shift {
+                editor.select_layer(None);
+            }
+            return Some(Action::Marquee(Marquee::new(p, selected, mods.shift)));
+        };
+        let double = self.clicks.press(id, screen);
+        match pointer_action(
+            id,
+            selected.contains(&id),
+            &editor.multi_selection,
+            mods.control || mods.meta,
+            mods.shift,
+            double,
+            || editor.group_target(id),
+        ) {
+            PointerAction::Toggle(target) => {
                 self.clicks.clear();
-                self.crop = Some(Box::new(crop));
-                return None;
-            }
-            if double && editor.texts.iter().any(|item| item.id == id) {
-                select(editor, id, false);
-                self.text = Some(id);
-                return None;
-            }
-            if double && editor.start_vector_edit(id) {
-                editor.reveal_selected_layer();
-                return None;
-            }
-            let target = if mods.secondary() || double || selected.contains(&id) {
-                id
-            } else {
-                editor.group_target(id)
-            };
-            if mods.shift {
                 select(editor, target, true);
                 if editor.is_selected(target) {
                     editor.reveal_layer(target);
                 }
                 return None;
             }
-            if selected.contains(&target) {
-                editor.reveal_layer(target);
-            } else {
-                select(editor, target, false);
+            PointerAction::SelectChild => {
+                select(editor, id, false);
+                return None;
             }
-            Some(Action::Move(editor.before_geometry()))
-        } else {
-            self.clicks.clear();
-            if !mods.shift {
-                editor.select_layer(None);
+            PointerAction::SelectAndMove(target) => select(editor, target, false),
+            PointerAction::MoveSelection => editor.reveal_layer(id),
+            PointerAction::Pass if double => {
+                select(editor, id, false);
+                if let Some(crop) = editor.layer_crop(id, 0) {
+                    self.crop = Some(Box::new(crop));
+                    return None;
+                }
+                if editor.selected_text == Some(id) {
+                    self.text = Some(id);
+                    return None;
+                }
+                if let Some(shape) = editor.selected_shape() {
+                    if let Some(asset) = &shape.asset {
+                        if shape.kind.is_playable() {
+                            playback.editor_command(id, asset, MediaCommand::Toggle);
+                        }
+                    } else {
+                        editor.start_vector_edit(id);
+                    }
+                    return None;
+                }
             }
-            Some(Action::Marquee(Marquee::new(p, selected, mods.shift)))
+            PointerAction::Pass if selected.contains(&id) => editor.reveal_layer(id),
+            PointerAction::Pass => select(editor, id, false),
         }
+        Some(Action::Move(editor.before_geometry()))
     }
 
     fn hit_layer(editor: &Canvas, p: Point, screen: Point) -> Option<usize> {
@@ -740,15 +773,11 @@ impl Gesture {
     fn escape(&mut self, editor: &mut Canvas) {
         let dragging = self.drag.is_some();
         self.cancel_drag(editor);
-        if self.pen.take().is_some() {
+        if !dragging && editor.vector_edit.is_some() {
+            editor.end_vector_edit();
+        } else {
+            self.pen = None;
             editor.tools.choose(Tool::Move);
-        } else if !dragging {
-            if editor.vector_edit.is_some() {
-                editor.end_vector_edit();
-            } else {
-                editor.tools.choose(Tool::Move);
-                editor.select_layer(None);
-            }
         }
     }
 
@@ -1036,8 +1065,8 @@ pub fn bind(app: App, cx: &mut Context<'_>, canvas: Div) -> Div {
                     None
                 };
                 cx.update_in_place(s, |studio| {
-                    if let Some((e, g)) = split(studio) {
-                        g.press(e, event, handle);
+                    if let Some((e, g, playback)) = input_parts(studio) {
+                        g.press(e, playback, event, handle);
                     }
                 })?;
             }
@@ -1262,30 +1291,29 @@ pub fn key(app: App, event: &KeyEvent, cx: &mut KeyDownContext<'_>) -> Result<()
         return Ok(());
     }
     let mods = event.modifiers;
+    if (mods.alt && !matches!(event.key, Key::Escape | Key::Space))
+        || (!mods.secondary() && (mods.control || mods.meta))
+    {
+        return Ok(());
+    }
+    let dragging = studio.gesture.drag.is_some();
+    let selecting = studio.gesture.selection_shortcuts(editor);
+    let pen_tool = editor.tools.drawing == Some(DrawTool::Shape(ShapeKind::Bezier));
+    let shortcut = Shortcut::from(event.key.clone());
     if let Some(format) = typography::format_shortcut(event)
-        && studio.gesture.drag.is_none()
+        && !dragging
         && editor.selected_text.is_some()
     {
         if !event.repeat {
             app.edit(cx, |e| toggle_format(e, format))?;
         }
+    } else if let Some(edit) = Edit::selection_shortcut(shortcut.key(), mods) {
+        if selecting {
+            edit.run(app, cx)?;
+        }
     } else if mods.secondary() {
-        match *Shortcut::from(event.key.clone()).key() {
-            Key::K if mods.shift && !event.repeat && cx.read(app.state)?.gesture.drag.is_none() => {
-                choose(app, cx, Tool::Image)?
-            }
-            Key::C => Edit::Copy.run(app, cx)?,
-            Key::X => Edit::Cut.run(app, cx)?,
-            Key::V if mods.shift => Edit::PasteInPlace.run(app, cx)?,
-            Key::V => Edit::Paste.run(app, cx)?,
-            Key::D => Edit::Duplicate.run(app, cx)?,
-            Key::BracketLeft | Key::Character('{') if mods.shift => Edit::Back.run(app, cx)?,
-            Key::BracketRight | Key::Character('}') if mods.shift => Edit::Front.run(app, cx)?,
-            Key::BracketLeft => Edit::Lower.run(app, cx)?,
-            Key::BracketRight => Edit::Raise.run(app, cx)?,
-            Key::A => Edit::SelectAll.run(app, cx)?,
-            Key::G if mods.shift => Edit::Ungroup.run(app, cx)?,
-            Key::G => Edit::Group.run(app, cx)?,
+        match *shortcut.key() {
+            Key::K if mods.shift && !event.repeat && !dragging => choose(app, cx, Tool::Image)?,
             Key::Digit0 => zoom(app, cx, Zoom::Scale(1.))?,
             Key::Equal | Key::Character('+') => zoom(app, cx, Zoom::In)?,
             Key::Minus => zoom(app, cx, Zoom::Out)?,
@@ -1293,10 +1321,6 @@ pub fn key(app: App, event: &KeyEvent, cx: &mut KeyDownContext<'_>) -> Result<()
         }
     } else {
         match event.key {
-            Key::F2 => Edit::Rename.run(app, cx)?,
-            Key::Character('A' | 'a') if mods.shift => Edit::AutoLayout.run(app, cx)?,
-            Key::Character('H' | 'h') if mods.shift => Edit::FlipHorizontal.run(app, cx)?,
-            Key::Character('V' | 'v') if mods.shift => Edit::FlipVertical.run(app, cx)?,
             Key::Escape => cx.update_in_place(app.state, |s| {
                 if let Some((e, g)) = split(s) {
                     g.escape(e);
@@ -1306,24 +1330,24 @@ pub fn key(app: App, event: &KeyEvent, cx: &mut KeyDownContext<'_>) -> Result<()
             Key::Space => cx.update_in_place(app.state, |s| s.gesture.space = true)?,
             Key::Digit1 | Key::Character('!') if mods.shift => zoom(app, cx, Zoom::Fit)?,
             Key::Digit2 | Key::Character('@') if mods.shift => zoom(app, cx, Zoom::Selection)?,
-            Key::Delete | Key::Backspace if cx.read(app.state)?.gesture.pen.is_some() => {
+            Key::Delete | Key::Backspace if studio.gesture.pen.is_some() => {
                 app.history(cx, false)?
             }
+            Key::Delete | Key::Backspace if dragging => {}
             Key::Delete | Key::Backspace if cx.read(app.nodes)?.is_some() => {
                 vector::perform(app, cx, rovar_core::drawing::nodes::NodeAction::Delete)?
             }
             Key::Delete | Key::Backspace => Edit::Delete.run(app, cx)?,
-            Key::Enter if event.repeat || cx.read(app.state)?.gesture.drag.is_some() => {}
-            Key::Enter
-                if cx.read(app.state)?.editor().is_some_and(|e| {
-                    e.tools.drawing == Some(DrawTool::Shape(ShapeKind::Bezier))
-                }) =>
-            {
-                choose(app, cx, Tool::Move)?
-            }
+            Key::Enter if event.repeat || (!selecting && !pen_tool) => {}
             Key::Enter => cx.update_in_place(app.state, |s| {
                 if let Some((e, g)) = split(s) {
-                    if e.vector_edit.is_some() {
+                    if pen_tool {
+                        if g.pen.is_some() {
+                            g.finish_pen(e);
+                        } else {
+                            e.tools.choose(Tool::Move);
+                        }
+                    } else if e.vector_edit.is_some() {
                         e.end_vector_edit();
                     } else if let Some(id) = e.selected_shape {
                         e.start_vector_edit(id);
@@ -1334,10 +1358,11 @@ pub fn key(app: App, event: &KeyEvent, cx: &mut KeyDownContext<'_>) -> Result<()
                 }
             })?,
             Key::ArrowUp | Key::ArrowDown | Key::ArrowLeft | Key::ArrowRight => {
+                if !selecting || editor.selection_ids().is_empty() {
+                    return Ok(());
+                }
+                let node = cx.read(app.nodes)?.is_some_and(|c| c.selected);
                 app.edit(cx, |e| {
-                    if e.selection_ids().is_empty() {
-                        return;
-                    }
                     let d = if mods.shift { 10. } else { 1. };
                     let delta = match event.key {
                         Key::ArrowUp => point(0., -d),
@@ -1345,7 +1370,7 @@ pub fn key(app: App, event: &KeyEvent, cx: &mut KeyDownContext<'_>) -> Result<()
                         Key::ArrowLeft => point(-d, 0.),
                         _ => point(d, 0.),
                     };
-                    if e.vector_edit.is_some() {
+                    if node {
                         vector::nudge(e, delta);
                         return;
                     }
@@ -1354,13 +1379,7 @@ pub fn key(app: App, event: &KeyEvent, cx: &mut KeyDownContext<'_>) -> Result<()
                     e.finish_selection_move(before);
                 })?
             }
-            Key::Character(ch)
-                if !event.repeat
-                    && !mods.alt
-                    && !mods.control
-                    && !mods.meta
-                    && cx.read(app.state)?.gesture.drag.is_none() =>
-            {
+            Key::Character(ch) if !event.repeat && !dragging => {
                 if let Some(tool) = Tool::shortcut(&ch.to_ascii_lowercase().to_string(), mods.shift)
                 {
                     choose(app, cx, tool)?;

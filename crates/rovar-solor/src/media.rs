@@ -6,7 +6,7 @@ pub use playback::{Playback, Saved, Status};
 use std::{
     cell::{OnceCell, RefCell},
     collections::{HashMap, HashSet},
-    sync::{Arc, Weak},
+    sync::{Arc, OnceLock, Weak},
 };
 
 use crate::{
@@ -61,7 +61,8 @@ pub enum Picture {
     },
     Media {
         clip: Arc<Clip>,
-        poster: Option<ImageAsset>,
+        // An empty cell awaits a browser frame. A stored None means no artwork.
+        poster: OnceLock<Option<ImageAsset>>,
     },
 }
 
@@ -96,6 +97,14 @@ pub async fn choose_image(title: &'static str) -> Result<Option<Asset>> {
 pub type Import = rovar_core::asset::Import<Asset>;
 
 impl Picture {
+    fn bitmap(&self) -> Option<&ImageAsset> {
+        match self {
+            Self::Bitmap(image) => Some(image),
+            Self::Media { poster, .. } => poster.get()?.as_ref(),
+            Self::Vector { .. } => None,
+        }
+    }
+
     fn vector(svg: rovar_svg::Svg) -> (Self, Vec<rovar_svg::Node>) {
         let picture = Self::Vector {
             source: svg.source,
@@ -255,8 +264,7 @@ impl rovar_core::asset::Decode<Source> for Picture {
         if kind.is_playable()
             && let Source::Block(block) = source
         {
-            let clip = Clip::from_block(name, block)?;
-            return clip::decode(name, clip, stored_size);
+            return clip::from_block(name, block, stored_size);
         }
         let raw = source.bytes()?;
         if kind == ShapeKind::Svg {
@@ -307,28 +315,36 @@ impl Surface<'_> {
         rect: Rect,
         zoom: f32,
     ) -> Result<()> {
-        if asset.kind().is_playable() {
-            let offset = origin(rect.origin());
-            let bounds = size(rect.width, rect.height);
-            if let Some(playback) = self.playback
-                && let Some(image) = playback.frame(id, cx)?
-            {
-                return cx.paint_image(offset, bounds, &image, ObjectFit::Fill);
-            }
-            if asset.kind() == ShapeKind::Audio {
-                cx.fill_rounded_rect(offset, bounds, solor::px(8. * zoom), self.colors.selected)?;
-                let icon = self.images.note.get_or_init(|| {
-                    SvgAsset::from_bytes(include_bytes!("../assets/music.svg")).expect("music icon")
-                });
-                let side = (24. * zoom).min(rect.width).min(rect.height);
-                let xy = rovar_core::geometry::center(rect)
-                    - rovar_core::geometry::point(side, side) * 0.5;
-                cx.paint_svg(origin(xy), size(side, side), icon, self.colors.accent)?;
-            } else {
-                cx.fill_rect(offset, bounds, self.colors.workspace)?;
-            }
+        let kind = asset.kind();
+        if !kind.is_playable() {
+            return self.images.paint(cx, asset, rect);
         }
-        self.images.paint(cx, asset, rect)
+        let offset = origin(rect.origin());
+        let bounds = size(rect.width, rect.height);
+        if let Some(playback) = self.playback
+            && let Some(image) = playback.frame(id, cx)?
+        {
+            return cx.paint_image(offset, bounds, &image, ObjectFit::Fill);
+        }
+        let poster = self.images.resolve(asset)?.and_then(Picture::bitmap);
+        if kind == ShapeKind::Video {
+            if let Some(image) = poster {
+                cx.fill_rect(offset, bounds, self.colors.workspace)?;
+                return cx.paint_image(offset, bounds, image, ObjectFit::Fill);
+            }
+            return cx.fill_rect(offset, bounds, crate::ui::alpha(self.colors.accent, 18));
+        }
+        let radius = solor::px(8. * zoom);
+        if let Some(cover) = poster {
+            return cx.fill_rounded_rect(offset, bounds, radius, cover.clone());
+        }
+        cx.fill_rounded_rect(offset, bounds, radius, self.colors.selected)?;
+        let icon = self.images.note.get_or_init(|| {
+            SvgAsset::from_bytes(include_bytes!("../assets/music.svg")).expect("music icon")
+        });
+        let side = (24. * zoom).min(rect.width).min(rect.height);
+        let xy = rovar_core::geometry::center(rect) - rovar_core::geometry::point(side, side) * 0.5;
+        cx.paint_svg(origin(xy), size(side, side), icon, self.colors.accent)
     }
 }
 
@@ -361,7 +377,7 @@ impl Images {
         #[cfg(not(target_family = "wasm"))]
         use solor_io::run_blocking_when_ready as work;
 
-        work(move || {
+        let asset = work(move || {
             if let Some(file) = asset.upgrade()
                 && let Err(error) = file.ensure_decoded()
             {
@@ -369,7 +385,21 @@ impl Images {
             }
             asset
         })
-        .await
+        .await?;
+        #[cfg(target_family = "wasm")]
+        if let Some(file) = asset.upgrade()
+            && let Some(Picture::Media { clip, poster }) = file.content()
+            && poster.get().is_none()
+        {
+            let frame = clip::video_frame(clip).await.inspect_err(|error| {
+                log::warn!(
+                    "Could not extract video preview for {}: {error:#}",
+                    file.name()
+                );
+            });
+            let _ = poster.set(frame.ok());
+        }
+        Ok(asset)
     }
 
     pub fn attach(cx: &mut Context<'_>) -> Signal<Self> {
@@ -436,7 +466,11 @@ impl Images {
     }
 
     fn resolve<'a>(&self, asset: &'a Asset) -> Result<Option<&'a Picture>> {
-        if asset.is_pending() {
+        let pending = asset.is_pending();
+        #[cfg(target_family = "wasm")]
+        let pending = pending
+            || matches!(asset.content(), Some(Picture::Media { poster, .. }) if poster.get().is_none());
+        if pending {
             if let Some(loader) = &self.loader {
                 if self
                     .pending
@@ -469,19 +503,14 @@ impl Images {
     pub fn paint(&self, cx: &mut PaintContext<'_>, asset: &Asset, rect: Rect) -> Result<()> {
         let offset = origin(rect.origin());
         let area = size(rect.width, rect.height);
-        match self.resolve(asset)? {
-            Some(Picture::Media {
-                poster: Some(poster),
-                ..
-            }) => cx.paint_image(offset, area, poster, ObjectFit::Fill),
-            Some(Picture::Bitmap(bitmap)) => cx.paint_image(offset, area, bitmap, ObjectFit::Fill),
-            Some(Picture::Vector { source, .. }) => {
-                if let Some(image) = self.vector(asset, source.as_bytes()) {
-                    cx.paint_color_svg(offset, area, &image)?;
-                }
-                Ok(())
-            }
-            Some(Picture::Media { .. }) | None => Ok(()),
+        let picture = self.resolve(asset)?;
+        if let Some(bitmap) = picture.and_then(Picture::bitmap) {
+            cx.paint_image(offset, area, bitmap, ObjectFit::Fill)?;
+        } else if let Some(Picture::Vector { source, .. }) = picture
+            && let Some(image) = self.vector(asset, source.as_bytes())
+        {
+            cx.paint_color_svg(offset, area, &image)?;
         }
+        Ok(())
     }
 }

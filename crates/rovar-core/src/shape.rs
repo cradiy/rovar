@@ -40,6 +40,9 @@ impl ShapeKind {
     pub fn supports_corners(self) -> bool {
         matches!(self, Self::Rectangle | Self::Image)
     }
+    pub fn supports_stroke_alignment(self) -> bool {
+        !self.is_path() && !self.is_polygon()
+    }
     pub fn can_fill(self, closed: bool) -> bool {
         !self.is_asset() && (!self.is_path() || (self == Self::Bezier && closed))
     }
@@ -157,17 +160,18 @@ pub struct Shape<A> {
 }
 
 impl<A> Shape<A> {
+    pub fn stroke_alignment(&self, stroke: &Stroke) -> StrokeAlign {
+        if self.kind.supports_stroke_alignment() {
+            stroke.align
+        } else {
+            StrokeAlign::Center
+        }
+    }
     pub fn stroke_outset(&self) -> f32 {
         std::iter::once(&self.stroke)
             .chain(&self.stroke_layers)
             .filter(|s| s.enabled)
-            .map(|s| {
-                if self.kind.is_path() || self.kind.is_polygon() {
-                    s.width / 2.
-                } else {
-                    s.outset()
-                }
-            })
+            .map(|s| self.stroke_alignment(s).outset(s.width))
             .fold(0., f32::max)
     }
     pub fn named(

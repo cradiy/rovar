@@ -15,11 +15,13 @@ struct Stack {
     start: usize,
     end: usize,
     text: bool,
+    align_stroke: bool,
 }
 
 fn stack(e: &Canvas, stroke: bool) -> Option<Stack> {
     properties::selected(e)?;
-    if let Some(s) = e.selected_paint_shape() {
+    let shape = e.selected_paint_shape();
+    if let Some(s) = shape {
         if !stroke && !s.can_fill() {
             return None;
         }
@@ -31,6 +33,9 @@ fn stack(e: &Canvas, stroke: bool) -> Option<Stack> {
         start,
         end: start + Field::paint_count(e, stroke),
         text: e.selected_text.is_some(),
+        align_stroke: stroke
+            && e.multi_selection.is_empty()
+            && shape.is_some_and(|s| s.kind.supports_stroke_alignment()),
     })
 }
 
@@ -158,7 +163,7 @@ pub fn section(app: App, cx: &mut Context<'_>, stroke: bool) -> Div {
                     let mut section = card(app).child(header);
                     for i in (stack.start..stack.end).rev() {
                         let field = Field::layer(stroke, i);
-                        let mut content = paint(app, cx, field, stack.text);
+                        let mut content = paint(app, cx, field, stack);
                         if stack.end - stack.start > 1 {
                             content = content.p(px(4.)).rounded(px(8.)).bg(current.map(move |s| {
                                 if *s == field {
@@ -176,7 +181,7 @@ pub fn section(app: App, cx: &mut Context<'_>, stroke: bool) -> Div {
         })
 }
 
-fn paint(app: App, cx: &mut Context<'_>, field: Field, is_text: bool) -> Div {
+fn paint(app: App, cx: &mut Context<'_>, field: Field, stack: Stack) -> Div {
     let c = app.colors;
     let stroke = field.stroke;
     let index = field.index;
@@ -191,9 +196,9 @@ fn paint(app: App, cx: &mut Context<'_>, field: Field, is_text: bool) -> Div {
         .child(values(
             app,
             field,
-            if is_text { Row::Text } else { Row::Layer },
+            if stack.text { Row::Text } else { Row::Layer },
         ));
-    if !is_text {
+    if !stack.text {
         let visibility = app
             .state
             .derived(cx, move |s| {
@@ -259,16 +264,21 @@ fn paint(app: App, cx: &mut Context<'_>, field: Field, is_text: bool) -> Div {
         .gap(px(8.))
         .flex_shrink(0.)
         .child(entry)
-        .when(stroke, |d| d.child(stroke_controls(app, cx, field)))
+        .when(stroke, |d| {
+            d.child(stroke_controls(app, cx, field, stack.align_stroke))
+        })
 }
 
-fn stroke_controls(app: App, cx: &mut Context<'_>, field: Field) -> Div {
+fn stroke_controls(app: App, cx: &mut Context<'_>, field: Field, alignable: bool) -> Div {
     use rovar_core::shape::StrokeAlign::*;
     let mut controls = row().gap(px(6.)).child(field::number(
         app,
         field.with(StrokeWidth),
         t("stroke-width"),
     ));
+    if !alignable {
+        return controls;
+    }
     for (align, name, label) in [
         (Inside, "arrow-down-to-line", "stroke-inside"),
         (Center, "minus", "stroke-center"),
@@ -345,9 +355,16 @@ pub(super) fn swatch(app: App, field: Field, layer: bool) -> Div {
         .flex_shrink(0.)
         .bg(checkerboard(alpha(c.text, 49), px(4.)).expect("checkerboard"))
         .child(component(move |cx| {
-            let fill = app
-                .state
-                .derived(cx, move |s| {
+            let fill = if field.source == super::Source::Batch {
+                app.batch.derived(cx, |batch| {
+                    batch
+                        .and_then(super::Batch::color)
+                        .map(|color| alpha(crate::canvas::render::color::rgba(color), 255))
+                        .unwrap_or_else(|| rgba(0))
+                        .into()
+                })
+            } else {
+                app.state.derived(cx, move |s| {
                     let Some(p) = s.editor().and_then(|e| field.paint(e)) else {
                         return rgba(0).into();
                     };
@@ -359,13 +376,14 @@ pub(super) fn swatch(app: App, field: Field, layer: bool) -> Div {
                         crate::canvas::render::color::rgba(p.sample(field.stop)).into()
                     }
                 })
-                .expect("paint swatch");
+            }
+            .expect("paint swatch");
             div()
                 .w_full()
                 .h_full()
                 .bg(fill)
                 .overflow_hidden()
-                .when(layer, |node| {
+                .when(layer && !field.solid_only(), |node| {
                     node.child(
                         div()
                             .w_full()

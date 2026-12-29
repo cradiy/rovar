@@ -225,7 +225,7 @@ impl Workspace {
                 if stroke { layer } else { 0 },
             )
             .unwrap();
-        let open_path = shape.kind.is_path() || shape.kind.is_polygon();
+        let alignable = shape.kind.supports_stroke_alignment();
         let enabled = if stroke {
             shape.stroke.enabled
         } else {
@@ -259,7 +259,7 @@ impl Workspace {
                         .items_center()
                         .gap(px(6.))
                         .child(self.paint_layer_field(stroke, layer, 14, t("stroke-width"), cx))
-                        .when(!open_path, |el| {
+                        .when(alignable, |el| {
                             el.children(
                                 [
                                     (

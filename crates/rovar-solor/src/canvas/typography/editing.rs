@@ -19,6 +19,23 @@ impl InputRevision {
     }
 }
 
+pub(super) fn input_state(buffer: &TextBuffer, zoom: f32) -> Result<TextInputState> {
+    let mut input = TextInputState::new(buffer.content.clone());
+    if !buffer.content.is_empty() {
+        input.set_runs(.., runs(&buffer.styles, zoom))?;
+        let range = buffer.selection();
+        input.select(TextSelection {
+            anchor: if buffer.reversed() {
+                range.end
+            } else {
+                range.start
+            },
+            head: buffer.cursor(),
+        })?;
+    }
+    Ok(input)
+}
+
 fn replacement(before: &TextBuffer, after: &str, head: usize) -> (Range<usize>, String) {
     let old = before.content.as_str();
     let selection = before.selection();
@@ -87,6 +104,24 @@ impl Editing {
         Ok(())
     }
 
+    pub(super) fn finish(self, cx: &mut Context<'_>, keep_format_range: bool) -> Result<()> {
+        cx.set(self.app.typing, false)?;
+        if cx.read(self.app.state)?.gesture.text != Some(self.id) {
+            return Ok(());
+        }
+        cx.update_in_place(self.app.state, |s| {
+            s.gesture.text = None;
+            let Some(e) = s.editor_mut() else { return };
+            e.seal_text_edits();
+            let selected = e.selected_text == Some(self.id);
+            if let Some(t) = e.text_by_id_mut(self.id).filter(|t| t.uid == self.uid) {
+                // The inspector can still format a range after focus leaves the canvas.
+                t.editor.editing =
+                    keep_format_range && selected && !t.editor.selection().is_empty();
+            }
+        })
+    }
+
     fn apply(
         self,
         cx: &mut Context<'_>,
@@ -133,13 +168,7 @@ impl Editing {
             cx.set(self.app.typing, false)?;
             return cx.focus(self.app.focus);
         };
-        let mut input = TextInputState::new(t.content.clone());
-        input.set_runs(.., runs(&t.styles, *cx.read(self.zoom)?))?;
-        let range = t.selection();
-        input.select(TextSelection {
-            anchor: if t.reversed() { range.end } else { range.start },
-            head: t.cursor(),
-        })?;
+        let input = input_state(t, *cx.read(self.zoom)?)?;
         cx.update_in_place(self.input, |s| *s = input)
     }
 
@@ -206,9 +235,7 @@ impl Editing {
         } else if command && !mods.shift && *key.key() == Key::A {
             cx.update_in_place(input, TextInputState::select_all)?;
         } else if plain && event.key == Key::Escape {
-            cx.update_in_place(input, |s| {
-                s.select(TextSelection::caret(s.selection().head))
-            })??;
+            self.finish(cx, false)?;
             cx.focus(self.app.focus)?;
         } else if plain && matches!(event.key, Key::ArrowUp | Key::ArrowDown) {
             let delta = if event.key == Key::ArrowUp { -1 } else { 1 };

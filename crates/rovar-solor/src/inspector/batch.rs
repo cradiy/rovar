@@ -59,6 +59,10 @@ impl Batch {
         })
     }
 
+    pub(super) fn color(self) -> Option<Rgba> {
+        self.fill.filter(|f| !f.mixed_color).map(|f| f.color)
+    }
+
     pub(super) fn number(self, property: Property) -> Option<f32> {
         match property {
             X => self.rect[0],

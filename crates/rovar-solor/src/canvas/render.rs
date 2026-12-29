@@ -400,7 +400,8 @@ impl Frame<'_> {
                 &stroke.gradient,
                 stroke.opacity,
             );
-            path.stroke(cx, stroke.width * self.view.zoom, stroke.align, ink)?;
+            let align = s.stroke_alignment(stroke);
+            path.stroke(cx, stroke.width * self.view.zoom, align, ink)?;
         }
         Ok(())
     }

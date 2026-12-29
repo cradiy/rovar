@@ -712,13 +712,13 @@ impl App {
     }
 
     pub fn history(self, cx: &mut Context<'_>, redo: bool) -> Result<()> {
-        if cx.read(self.state)?.gesture.drag.is_some() {
-            return Ok(());
-        }
-        if cx.read(self.state)?.gesture.pen.is_some() {
+        if !cx.read(self.state)?.gesture.idle() {
             return cx.update_in_place(self.state, |studio| {
                 if let Some(pen) = studio.gesture.pen.as_mut() {
+                    studio.gesture.drag = None;
                     pen.replay(redo);
+                } else {
+                    studio.cancel_gesture();
                 }
             });
         }
@@ -1608,7 +1608,7 @@ fn shell(app: App, cx: &mut Context<'_>, frame: &chrome::Frame) -> solor::Div {
                 cx.prevent_default();
                 return Ok(());
             }
-            if event.modifiers.secondary() && !*cx.read(app.typing)? {
+            if event.modifiers.secondary() && !event.modifiers.alt && !*cx.read(app.typing)? {
                 let key = Shortcut::from(event.key.clone());
                 if matches!(*key.key(), Key::Z | Key::Y) {
                     app.history(cx, event.modifiers.shift || *key.key() == Key::Y)?;

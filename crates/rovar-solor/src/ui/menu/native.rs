@@ -39,7 +39,8 @@ impl Availability {
             });
         }
         let editor = s.editor();
-        let edit = editor.is_some() && !*r.read(app.typing)? && s.gesture.drag.is_none();
+        let edit = editor.is_some() && !*r.read(app.typing)?;
+        let selection = edit && editor.is_some_and(|e| s.gesture.selection_shortcuts(e));
         Ok(Self {
             application: true,
             workspace: true,
@@ -48,11 +49,11 @@ impl Availability {
             export: s
                 .tab()
                 .is_some_and(|tab| tab.editor().is_some() && !tab.exporting),
-            select_all: edit && Edit::SelectAll.enabled(s),
+            select_all: selection && Edit::SelectAll.enabled(s),
             undo: edit && Edit::Undo.enabled(s),
             redo: edit && Edit::Redo.enabled(s),
-            selection: edit && Edit::Copy.enabled(s),
-            paste: edit && Edit::Paste.enabled(s),
+            selection: selection && Edit::Copy.enabled(s),
+            paste: selection && Edit::Paste.enabled(s),
         })
     }
 

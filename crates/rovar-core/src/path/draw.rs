@@ -51,10 +51,10 @@ impl GeometryKey {
     fn stroke_outset(kind: ShapeKind, stroke: &crate::paint::Stroke, zoom: f32) -> f32 {
         if kind == ShapeKind::Arrow {
             (stroke.width * 4.).max(12.) * zoom + 6.
-        } else if kind.is_path() || kind.is_polygon() {
-            (stroke.width * zoom / 2.).max(6.)
-        } else {
+        } else if kind.supports_stroke_alignment() {
             stroke.outset() * zoom
+        } else {
+            (stroke.width * zoom / 2.).max(6.)
         }
     }
 

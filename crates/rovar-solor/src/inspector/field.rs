@@ -680,9 +680,8 @@ fn input(app: App, cx: &mut Context<'_>, field: Field) -> Div {
     let value = if field.source == super::Source::Batch {
         app.batch.derived(cx, |v| {
             SharedString::from(
-                v.and_then(|b| b.fill)
-                    .filter(|f| !f.mixed_color)
-                    .map(|f| super::paint::hex(f.color))
+                v.and_then(super::Batch::color)
+                    .map(super::paint::hex)
                     .unwrap_or_default(),
             )
         })

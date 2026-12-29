@@ -28,7 +28,7 @@ fn command(app: App, cx: &mut Context<'_>, id: usize, command: MediaCommand) -> 
         if let Some((current, asset)) = selected_asset(s)
             && current == id
         {
-            s.playback.command(id, &asset, command);
+            s.playback.editor_command(id, &asset, command);
         }
     })
 }

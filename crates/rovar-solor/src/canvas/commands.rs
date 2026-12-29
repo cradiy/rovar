@@ -17,6 +17,7 @@ use solor::{
     layout::{
         self, LayoutContext, LayoutNode, LayoutOutput, MeasureContext, Metrics, Origin, Query, Size,
     },
+    pointer::Modifiers,
     px,
 };
 use solor_widgets::MenuItem;
@@ -49,6 +50,28 @@ pub enum Edit {
 }
 
 impl Edit {
+    pub(super) fn selection_shortcut(key: &Key, mods: Modifiers) -> Option<Self> {
+        Some(match (key, mods.secondary()) {
+            (&Key::C, true) => Self::Copy,
+            (&Key::X, true) => Self::Cut,
+            (&Key::V, true) if mods.shift => Self::PasteInPlace,
+            (&Key::V, true) => Self::Paste,
+            (&Key::D, true) => Self::Duplicate,
+            (&Key::BracketLeft | &Key::Character('{'), true) if mods.shift => Self::Back,
+            (&Key::BracketRight | &Key::Character('}'), true) if mods.shift => Self::Front,
+            (&Key::BracketLeft, true) => Self::Lower,
+            (&Key::BracketRight, true) => Self::Raise,
+            (&Key::A, true) => Self::SelectAll,
+            (&Key::G, true) if mods.shift => Self::Ungroup,
+            (&Key::G, true) => Self::Group,
+            (&Key::F2, false) => Self::Rename,
+            (&Key::A, false) if mods.shift => Self::AutoLayout,
+            (&Key::H, false) if mods.shift => Self::FlipHorizontal,
+            (&Key::V, false) if mods.shift => Self::FlipVertical,
+            _ => return None,
+        })
+    }
+
     pub fn enabled(self, studio: &Studio) -> bool {
         let Some(e) = studio.editor() else {
             return false;
@@ -62,17 +85,13 @@ impl Edit {
             }
             Self::Undo | Self::Redo => {
                 let redo = matches!(self, Self::Redo);
-                studio.gesture.drag.is_none()
-                    && studio.gesture.pen.as_ref().map_or_else(
-                        || {
-                            if redo {
-                                e.history.borrow().can_redo()
-                            } else {
-                                e.history.borrow().can_undo()
-                            }
-                        },
-                        |p| p.can_replay(redo),
-                    )
+                if let Some(pen) = &studio.gesture.pen {
+                    pen.can_replay(redo)
+                } else if redo {
+                    e.history.borrow().can_redo()
+                } else {
+                    e.history.borrow().can_undo()
+                }
             }
             Self::Paste | Self::PasteInPlace => studio.window.clipboard().is_some(),
             Self::Rename => e.single_selection().is_some(),
