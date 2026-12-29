@@ -1739,7 +1739,12 @@ fn comparison_page(app: App) -> impl Render {
 #[solor::lazy_page(editor)]
 fn editor_page(app: App) -> impl Render {
     component(move |cx| {
+        let visible = app
+            .player
+            .derived(cx, Option::is_none)
+            .expect("editor visibility");
         div()
+            .visible_when(visible)
             .flex_1()
             .min_h(px(0.))
             .overflow_hidden()
