@@ -13,6 +13,9 @@ use rovar_core::{
 use serde_json::{Value, json};
 use std::collections::{BTreeMap, HashMap, HashSet};
 
+#[cfg(test)]
+mod tests;
+
 pub(super) struct NodeIndex {
     parents: HashMap<usize, Option<usize>>,
     children: HashMap<Option<usize>, Vec<usize>>,
@@ -132,17 +135,28 @@ pub(super) fn local_rect<A>(page: &Page<A>, board: Option<usize>, mut rect: Rect
     rect
 }
 
-/// A leaf's exported properties include its frame offset, inherited lock and position.
-/// Compare containers and interaction targets in full even if their own fields match.
-pub(super) fn unchanged_leaves<A: Asset>(
+/// Avoid serializing every existing subtree twice when appending new layers.
+/// A moved frame, reparented group, or changed ancestor lock can affect its
+/// descendants even when their local properties are identical.
+pub(super) fn unchanged_nodes<A: Asset>(
     before: &Page<A>,
     after: &Page<A>,
     old: &NodeIndex,
     new: &NodeIndex,
+    before_ids: &BTreeMap<usize, uuid::Uuid>,
+    after_ids: &BTreeMap<usize, uuid::Uuid>,
 ) -> HashSet<usize> {
     let a = &before.hierarchy;
     let b = &after.hierarchy;
-    if before.boards != after.boards || a.groups != b.groups || a.parents != b.parents {
+    // Interaction targets and child lists are exported as UUIDs.
+    if !after.boards.starts_with(&before.boards)
+        || before_ids
+            .iter()
+            .any(|(id, uid)| after_ids.get(id) != Some(uid))
+        || a.groups.iter().any(|(id, group)| {
+            b.groups.get(id) != Some(group) || old.parents[id] != new.parents[id]
+        })
+    {
         return HashSet::new();
     }
     let shapes = before
@@ -155,19 +169,35 @@ pub(super) fn unchanged_leaves<A: Asset>(
         .iter()
         .zip(&after.texts)
         .filter_map(|(x, y)| (x == y).then_some(x.id));
-    shapes
+    let mut same: HashSet<_> = shapes
         .chain(texts)
+        .chain(a.groups.keys().copied())
+        .chain(before.boards.iter().map(|b| b.id))
         .filter(|id| {
             old.positions[id] == new.positions[id]
+                && old.parents[id] == new.parents[id]
+                && old.children.get(&Some(*id)) == new.children.get(&Some(*id))
                 && a.names.get(id) == b.names.get(id)
                 && a.effects.get(id) == b.effects.get(id)
                 && a.components.get(id) == b.components.get(id)
                 && a.layouts.get(id) == b.layouts.get(id)
                 && a.sizing.get(id) == b.sizing.get(id)
-                && !a.interactions.contains_key(id)
-                && !b.interactions.contains_key(id)
+                && a.interactions.get(id) == b.interactions.get(id)
         })
-        .collect()
+        .collect();
+    // Group bounds include the geometry of all descendants, even hidden ones.
+    for (&id, &parent) in &old.parents {
+        if !same.contains(&id) {
+            let mut ancestor = parent;
+            while let Some(group) = ancestor {
+                if !same.remove(&group) {
+                    break;
+                }
+                ancestor = old.parents[&group];
+            }
+        }
+    }
+    same
 }
 
 pub(super) fn node<A: Asset>(
@@ -644,21 +674,16 @@ fn update<A: Asset>(
             n.frame = rect;
         }
     }
-    let frame = props
-        .rect
-        .map(Into::into)
-        .or_else(|| components::bounds(page, id));
     if let Some(layout) = &props.layout {
-        let frame = if props.rect.is_none() {
-            page.hierarchy.layouts.get(&id).map(|l| l.frame)
-        } else {
-            None
-        }
-        .unwrap_or(local_rect(
-            page,
-            page.board(id),
-            frame.ok_or_else(|| Error::invalid("Layout requires rect"))?,
-        ));
+        let frame = match (props.rect, page.hierarchy.layouts.get(&id)) {
+            (Some(rect), _) => local_rect(page, page.board(id), rect.into()),
+            (None, Some(layout)) => layout.frame,
+            (None, None) => {
+                let bounds = components::bounds(page, id)
+                    .ok_or_else(|| Error::invalid("Layout requires rect"))?;
+                local_rect(page, page.board(id), bounds)
+            }
+        };
         validate_rect(frame)?;
         let align = |v| match v {
             p::Align::Start => auto_layout::Align::Start,

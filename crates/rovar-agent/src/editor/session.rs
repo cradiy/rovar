@@ -417,7 +417,14 @@ impl<H: Host> Session<H> {
         let after_ids = page.node_ids();
         let before_index = model::NodeIndex::new(original);
         let after_index = model::NodeIndex::new(page);
-        let unchanged = model::unchanged_leaves(original, page, &before_index, &after_index);
+        let unchanged = model::unchanged_nodes(
+            original,
+            page,
+            &before_index,
+            &after_index,
+            &before_ids,
+            &after_ids,
+        );
         refs.retain(|_, uid| {
             uuid::Uuid::parse_str(uid).is_ok_and(|id| after_ids.values().any(|value| *value == id))
         });

@@ -78,9 +78,13 @@ pub fn bounds<A: Clone + PartialEq>(page: &Page<A>, id: usize) -> Option<Rect> {
         rect.y += offset[1];
         return Some(rect);
     }
-    let children = ids(page)
-        .into_iter()
-        .filter(|child| page.parent(*child) == Some(id))
+    // Boards have explicit bounds above. Only group membership remains here,
+    // and parents is keyed by child ID, preserving the original reduction order.
+    let children = page
+        .hierarchy
+        .parents
+        .iter()
+        .filter_map(|(&child, &parent)| (parent == id).then_some(child))
         .filter_map(|child| bounds(page, child))
         .reduce(|a, b| {
             let x = a.x.min(b.x);

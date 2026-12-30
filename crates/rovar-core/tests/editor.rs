@@ -16,6 +16,75 @@ fn measure(text: &Text, _: f32) -> [f32; 2] {
 }
 
 #[test]
+fn nested_group_bounds_use_only_members_and_include_hidden_children() -> anyhow::Result<()> {
+    let page = Page::<Asset>::empty("Page".into());
+    let (_, mut editor) = Editor::open_document(Document::single(page));
+    let frame = Rect {
+        x: 100.,
+        y: 50.,
+        width: 500.,
+        height: 400.,
+    };
+    let board = editor.add_artboard(frame, "Frame".into());
+    let mut add = |x, y| {
+        editor.add_shape(Shape::named(
+            uuid::Uuid::new_v4(),
+            "Item".into(),
+            0,
+            None,
+            ShapeKind::Rectangle,
+            Rect {
+                x,
+                y,
+                width: 40.,
+                height: 20.,
+            },
+        ))
+    };
+    let first = add(120., 70.);
+    let second = add(180., 120.);
+    let third = add(300., 100.);
+    let _sibling = add(540., 380.);
+    editor.select_layers([first, second].into());
+    let inner = editor
+        .group_selection("Inner".into(), GroupKind::Group)
+        .unwrap();
+    editor.select_layers([inner, third].into());
+    let outer = editor
+        .group_selection("Outer".into(), GroupKind::Group)
+        .unwrap();
+    let mut page = editor.resolved_page(measure)?;
+    page.shapes
+        .iter_mut()
+        .find(|s| s.id == second)
+        .unwrap()
+        .layer
+        .hidden = true;
+    let bounds = |id| rovar_core::components::bounds(&page, id);
+    assert_eq!(bounds(board), Some(frame));
+    assert_eq!(
+        bounds(inner),
+        Some(Rect {
+            x: 120.,
+            y: 70.,
+            width: 100.,
+            height: 70.
+        })
+    );
+    assert_eq!(
+        bounds(outer),
+        Some(Rect {
+            x: 120.,
+            y: 70.,
+            width: 220.,
+            height: 70.
+        })
+    );
+    assert_eq!(bounds(usize::MAX), None);
+    Ok(())
+}
+
+#[test]
 fn edit_across_pages_and_reopen() -> anyhow::Result<()> {
     let page = Page::<Asset>::empty("Page 1".into());
     let first = page.id.clone();
