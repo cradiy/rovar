@@ -7,7 +7,9 @@ use crate::{
 use anyhow::Result;
 use rovar_core::session::{Recent, folders::Folders};
 use rovar_i18n::t;
-use solor::{Context, Div, Signal, Styled, component, div, px, rgba, text, uniform_list};
+use solor::{
+    Context, Div, IntoElement, Signal, Styled, component, div, px, rgba, text, uniform_list,
+};
 use std::path::{Path, PathBuf};
 use uuid::Uuid;
 
@@ -93,8 +95,8 @@ impl Prompts {
         let list = entries(
             app,
             children.len(),
-            "folder-no-children",
-            true,
+            // Keep the path and confirmation button in place as we descend.
+            Contents::Folders(folders.iter(source).take(5).count()),
             move |index, cx| {
                 let (id, name, color) = children[index].clone();
                 let item = item.clone();
@@ -169,36 +171,30 @@ impl Prompts {
             .map(|file| (file.path.clone(), file.title.clone(), file.preview.clone()))
             .collect();
         let previews = directory.join("previews");
-        let list = entries(
-            app,
-            files.len(),
-            "folder-no-projects",
-            false,
-            move |index, cx| {
-                let (path, name, preview) = files[index].clone();
-                let art = center()
-                    .w(px(44.))
-                    .h(px(26.))
-                    .flex_shrink(0.)
-                    .rounded(px(4.))
-                    .bg(c.workspace)
-                    .overflow_hidden();
-                let art = match preview {
-                    Some(name) => art.child(cover_image(previews.join(name))),
-                    None => art.child(icon("pen-tool", 15.).text_color(c.accent)),
-                };
-                let key = path.clone();
-                entry(app, cx)
-                    .child(art)
-                    .child(label(name))
-                    .child(
-                        icon("check", 17.)
-                            .text_color(c.accent)
-                            .display(selected.map(move |s| ui::show(s.as_ref() == Some(&key)))),
-                    )
-                    .on_click(move |cx| cx.set(selected, Some(path.clone())))
-            },
-        );
+        let list = entries(app, files.len(), Contents::Projects, move |index, cx| {
+            let (path, name, preview) = files[index].clone();
+            let art = center()
+                .w(px(44.))
+                .h(px(26.))
+                .flex_shrink(0.)
+                .rounded(px(4.))
+                .bg(c.workspace)
+                .overflow_hidden();
+            let art = match preview {
+                Some(name) => art.child(cover_image(previews.join(name))),
+                None => art.child(icon("pen-tool", 15.).text_color(c.accent)),
+            };
+            let key = path.clone();
+            entry(app, cx)
+                .child(art)
+                .child(label(name))
+                .child(
+                    icon("check", 17.)
+                        .text_color(c.accent)
+                        .display(selected.map(move |s| ui::show(s.as_ref() == Some(&key)))),
+                )
+                .on_click(move |cx| cx.set(selected, Some(path.clone())))
+        });
         div()
             .items_stretch()
             .min_h(px(0.))
@@ -270,15 +266,23 @@ fn row_height(app: App) -> f32 {
     if app.home.mobile() { 50. } else { 40. }
 }
 
+enum Contents {
+    Folders(usize),
+    Projects,
+}
+
 fn entries(
     app: App,
     count: usize,
-    empty: &'static str,
-    browsing: bool,
+    contents: Contents,
     build: impl Fn(usize, &mut Context<'_>) -> Div + 'static,
 ) -> Div {
     let c = app.colors;
     let height = row_height(app);
+    let (rows, empty) = match contents {
+        Contents::Folders(total) => (total.max(2), "folder-no-children"),
+        Contents::Projects => (count.clamp(1, 6), "folder-no-projects"),
+    };
     let panel = div()
         .min_h(px(0.))
         .items_stretch()
@@ -286,33 +290,35 @@ fn entries(
         .border_t(px(1.))
         .border_b(px(1.))
         .border_color(c.border);
-    if count == 0 {
-        return panel.child(
-            center()
-                .h(px(height * 1.6))
-                .child(text(t(empty)).text_size(px(13.)).text_color(c.muted)),
-        );
-    }
-    let build = std::rc::Rc::new(build);
     let scroll = solor::ListScrollHandle::new();
-    let list = uniform_list(count, px(height), move |index| {
-        let build = build.clone();
-        component(move |cx| build(index, cx))
-    })
-    .scroll_handle(&scroll)
-    .w_full()
-    .h_full();
+    let list = if count == 0 {
+        center()
+            .w_full()
+            .h_full()
+            .child(text(t(empty)).text_size(px(13.)).text_color(c.muted))
+            .into_element()
+    } else {
+        let build = std::rc::Rc::new(build);
+        uniform_list(count, px(height), move |index| {
+            let build = build.clone();
+            component(move |cx| build(index, cx))
+        })
+        .scroll_handle(&scroll)
+        .w_full()
+        .h_full()
+        .into_element()
+    };
     let sheet = app.home.read_only();
     panel.child(picker_viewport(
         app,
         &scroll,
         list,
-        height * count.min(6) as f32,
+        height * rows as f32,
         move |h| {
             // Sheet handle/padding, actions, and one or two header rows.
             if !sheet {
                 204.
-            } else if browsing && !short_sheet(h) {
+            } else if matches!(contents, Contents::Folders(_)) && !short_sheet(h) {
                 252.
             } else {
                 196.
