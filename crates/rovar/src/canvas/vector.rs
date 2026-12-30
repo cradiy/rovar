@@ -313,7 +313,7 @@ pub fn toolbar(app: App, cx: &mut Context<'_>) -> Div {
         let button = row()
             .gap(px(6.))
             .px(px(10.))
-            .h(px(32.))
+            .h(px(if app.home.mobile() { 44. } else { 32. }))
             .rounded(px(6.))
             .bg(bg)
             .cursor_pointer()

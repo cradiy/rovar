@@ -30,6 +30,11 @@ pub(crate) struct Choices {
 
 impl Choices {
     pub fn new(app: App, cx: &mut Context<'_>, height: f32, initial: Option<usize>) -> Self {
+        let height = if app.home.mobile() {
+            height.max(44.)
+        } else {
+            height
+        };
         Self {
             app,
             active: cx.signal(initial),

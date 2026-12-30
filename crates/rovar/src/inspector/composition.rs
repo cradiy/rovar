@@ -56,6 +56,7 @@ fn action(app: App, cx: &mut Context<'_>, toolbar: bool) -> Div {
 }
 
 pub fn boolean_button(app: App, cx: &mut Context<'_>, toolbar: bool) -> Div {
+    let compact = toolbar && app.home.mobile();
     let label = app
         .composition
         .map(|s| SharedString::from(t(s.operation.map_or("boolean-operations", Operation::key))));
@@ -68,14 +69,18 @@ pub fn boolean_button(app: App, cx: &mut Context<'_>, toolbar: bool) -> Div {
         },
         action(app, cx, toolbar)
             .display(app.composition.map(|s| show(s.boolean)))
+            .label(label.clone())
+            .when(compact, |b| b.h(px(46.)).px(px(6.)).gap(px(4.)))
             .when(!toolbar, |b| b.flex_1())
             .child(icon("combine", 16.))
-            .child(
-                text(label)
-                    .min_w(px(0.))
-                    .truncate()
-                    .when(!toolbar, |label| label.flex_1()),
-            )
+            .when(!compact, |b| {
+                b.child(
+                    text(label)
+                        .min_w(px(0.))
+                        .truncate()
+                        .when(!toolbar, |label| label.flex_1()),
+                )
+            })
             .child(icon("chevron-down", 12.)),
     )
 }
