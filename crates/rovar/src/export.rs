@@ -146,7 +146,7 @@ impl Backend for Host {
     fn image_uri(source: &AssetSource<Source>, output: Output) -> Result<String> {
         let raw = source.path.bytes()?;
         if asset::kind(source.name.as_ref()) == ShapeKind::Svg {
-            let svg = media::parse_svg(&raw)?.source;
+            let svg = media::parse_svg(&raw)?.to_string(&Default::default());
             // Keep text in the nested image for the browser's font resolver.
             #[cfg(target_family = "wasm")]
             let svg = if media::svg_text(&raw) {

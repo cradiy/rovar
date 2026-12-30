@@ -35,7 +35,7 @@ pub struct Point {
 #[cfg(feature = "parse")]
 mod parse;
 #[cfg(feature = "parse")]
-pub use parse::parse;
+pub use parse::{editable, parse, parse_tree};
 #[cfg(feature = "parse")]
 pub const IMPORT_LIMIT: usize = 16 * 1024 * 1024;
 

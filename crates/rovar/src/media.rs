@@ -1,11 +1,11 @@
 mod clip;
 mod playback;
-mod rotation;
+mod tiles;
 use clip::Clip;
 pub use playback::{Playback, Saved, Status};
 use std::{
     cell::{OnceCell, RefCell},
-    collections::{HashMap, HashSet},
+    collections::HashSet,
     sync::{Arc, OnceLock, Weak},
 };
 
@@ -16,7 +16,10 @@ use crate::{
 use anyhow::{Context as _, Result};
 use futures_util::StreamExt;
 use image::{ExtendedColorType, ImageEncoder, codecs::png::PngEncoder};
-use rovar_core::{asset::FileAsset, geometry::Rect, image_fill::ImageFill, shape::ShapeKind};
+use resvg::usvg;
+use rovar_core::{
+    asset::FileAsset, geometry::Rect, image_fill::ImageFill, shape::ShapeKind, viewport::Viewport,
+};
 use rovar_format::BlockHandle;
 use rovar_i18n::t;
 use solor::{Context, ImageAsset, PaintContext, Signal, SvgAsset, style::ObjectFit};
@@ -55,7 +58,7 @@ impl Source {
 pub enum Picture {
     Bitmap(ImageAsset),
     Vector {
-        source: String,
+        tree: Arc<usvg::Tree>,
         #[cfg(any(unix, windows))]
         editable: Result<(), String>,
     },
@@ -105,13 +108,14 @@ impl Picture {
         }
     }
 
-    fn vector(svg: rovar_svg::Svg) -> (Self, Vec<rovar_svg::Node>) {
+    fn vector(tree: usvg::Tree) -> (Self, Vec<rovar_svg::Node>) {
+        let editable = rovar_svg::editable(&tree);
         let picture = Self::Vector {
-            source: svg.source,
+            tree: Arc::new(tree),
             #[cfg(any(unix, windows))]
-            editable: svg.editable.as_ref().map(|_| ()).map_err(Clone::clone),
+            editable: editable.as_ref().map(|_| ()).map_err(Clone::clone),
         };
-        (picture, svg.editable.unwrap_or_default())
+        (picture, editable.unwrap_or_default())
     }
 }
 
@@ -178,17 +182,18 @@ async fn from_bytes(name: std::path::PathBuf, bytes: Vec<u8>) -> Result<Import> 
         let hash = rovar_core::asset::content_hash(&bytes);
         if rovar_core::asset::kind(&name) == ShapeKind::Svg {
             let svg = parse_svg(&bytes)?;
-            let (width, height, size) = (svg.width, svg.height, svg.size);
+            let size = svg.size();
+            let pixels = size.to_int_size();
             let (picture, nodes) = Picture::vector(svg);
             let asset = File::decoded(
                 name,
                 Arc::new(Source::Imported(bytes)),
                 hash,
-                (width, height, picture),
+                (pixels.width(), pixels.height(), picture),
             );
             Ok(Import {
                 asset,
-                size,
+                size: [size.width(), size.height()],
                 nodes: nodes.into(),
             })
         } else {
@@ -233,25 +238,36 @@ pub fn svg_text(bytes: &[u8]) -> bool {
 #[cfg(target_family = "wasm")]
 async fn browser_svg(bytes: &[u8]) -> Result<((u32, u32, Picture), [f32; 2])> {
     // Retain the SVG in the archive. Only the display bitmap needs browser fonts.
-    let svg = parse_svg(bytes)?;
-    let (width, height) = (svg.width, svg.height);
+    let size = parse_svg(bytes)?.size();
+    let pixels = size.to_int_size();
+    let (width, height) = (pixels.width(), pixels.height());
     anyhow::ensure!(
         u64::from(width) * u64::from(height) <= 64_000_000,
         "{}",
         t("image-invalid-size")
     );
     let image = solor_platform::rasterize_svg(std::str::from_utf8(bytes)?, width, height).await?;
-    Ok(((width, height, Picture::Bitmap(image)), svg.size))
+    Ok((
+        (width, height, Picture::Bitmap(image)),
+        [size.width(), size.height()],
+    ))
 }
 
-pub fn parse_svg(bytes: &[u8]) -> Result<rovar_svg::Svg> {
-    let mut options = resvg::usvg::Options::default();
+pub fn parse_svg(bytes: &[u8]) -> Result<usvg::Tree> {
+    let mut options = usvg::Options::default();
     options.image_href_resolver.resolve_string = Box::new(|_, _| None);
     #[cfg(not(target_family = "wasm"))]
     if svg_text(bytes) {
-        options.fontdb_mut().load_system_fonts();
+        static FONTS: OnceLock<Arc<usvg::fontdb::Database>> = OnceLock::new();
+        options.fontdb = FONTS
+            .get_or_init(|| {
+                let mut fonts = usvg::fontdb::Database::new();
+                fonts.load_system_fonts();
+                Arc::new(fonts)
+            })
+            .clone();
     }
-    rovar_svg::parse(bytes, &options).map_err(anyhow::Error::msg)
+    rovar_svg::parse_tree(bytes, &options).map_err(anyhow::Error::msg)
 }
 
 impl rovar_core::asset::Decode<Source> for Picture {
@@ -269,7 +285,8 @@ impl rovar_core::asset::Decode<Source> for Picture {
         let raw = source.bytes()?;
         if kind == ShapeKind::Svg {
             let svg = parse_svg(&raw)?;
-            let [w, h] = stored_size.unwrap_or([svg.width, svg.height]);
+            let pixels = svg.size().to_int_size();
+            let [w, h] = stored_size.unwrap_or([pixels.width(), pixels.height()]);
             Ok((w, h, Picture::vector(svg).0))
         } else {
             let bitmap = ImageAsset::from_bytes(&raw).context(t("media-supported"))?;
@@ -284,18 +301,12 @@ impl rovar_core::asset::Decode<Source> for Picture {
     }
 }
 
-struct VectorImage {
-    source: Weak<File>,
-    svg: Option<SvgAsset>,
-}
-
-/// Bitmaps follow the file asset. Parsed vector trees belong to the rendering thread.
+/// Decoded images and SVG trees follow their file assets. Only display textures are cached here.
 #[derive(Default)]
 pub struct Images {
     loader: Option<async_channel::Sender<Weak<File>>>,
     pending: RefCell<HashSet<usize>>,
-    vectors: RefCell<HashMap<String, VectorImage>>,
-    rotated: rotation::Cache,
+    tiles: tiles::Cache,
     note: OnceCell<SvgAsset>,
 }
 
@@ -404,10 +415,13 @@ impl Images {
 
     pub fn attach(cx: &mut Context<'_>) -> Signal<Self> {
         let (tx, rx) = async_channel::unbounded::<Weak<File>>();
+        let (tiles, requests) = tiles::Cache::live();
         let images = cx.signal(Self {
             loader: Some(tx),
+            tiles,
             ..Default::default()
         });
+        tiles::Cache::serve(cx, images, requests);
         cx.spawn(move |cx| async move {
             // Bound concurrent full-size decodes while keeping queued files weak.
             let decoded = rx.map(Self::decode).buffer_unordered(3);
@@ -423,11 +437,12 @@ impl Images {
         images
     }
 
+    pub fn begin_frame(&self, view: Viewport) {
+        self.tiles.begin_frame(view);
+    }
+
     pub fn prune(&mut self) {
-        self.vectors
-            .get_mut()
-            .retain(|_, entry| entry.source.strong_count() != 0);
-        self.rotated.prune();
+        self.tiles.prune();
     }
 
     pub fn paint_fill(
@@ -455,13 +470,7 @@ impl Images {
             .placement
             .rect(rect, [asset.width, asset.height], fill.fit);
         cx.with_opacity(opacity * fill.opacity, |cx| {
-            if angle == 0. {
-                self.paint(cx, asset, dest)
-            } else if let Some(picture) = self.resolve(asset)? {
-                self.rotated(cx, asset, picture, dest, rect, angle)
-            } else {
-                Ok(())
-            }
+            self.paint_asset(cx, asset, dest, rect, angle)
         })
     }
 
@@ -487,30 +496,36 @@ impl Images {
         Ok(asset.content())
     }
 
-    fn vector(&self, asset: &Asset, bytes: &[u8]) -> Option<SvgAsset> {
-        let mut vectors = self.vectors.borrow_mut();
-        let entry = vectors
-            .entry(asset.hash.clone())
-            .or_insert_with(|| VectorImage {
-                source: Arc::downgrade(asset),
-                svg: SvgAsset::from_bytes(bytes)
-                    .inspect_err(|error| log::warn!("Could not parse {}: {error:#}", asset.name()))
-                    .ok(),
-            });
-        entry.svg.clone()
+    pub fn paint(&self, cx: &mut PaintContext<'_>, asset: &Asset, rect: Rect) -> Result<()> {
+        self.paint_asset(cx, asset, rect, rect, 0.)
     }
 
-    pub fn paint(&self, cx: &mut PaintContext<'_>, asset: &Asset, rect: Rect) -> Result<()> {
-        let offset = origin(rect.origin());
-        let area = size(rect.width, rect.height);
-        let picture = self.resolve(asset)?;
-        if let Some(bitmap) = picture.and_then(Picture::bitmap) {
-            cx.paint_image(offset, area, bitmap, ObjectFit::Fill)?;
-        } else if let Some(Picture::Vector { source, .. }) = picture
-            && let Some(image) = self.vector(asset, source.as_bytes())
-        {
-            cx.paint_color_svg(offset, area, &image)?;
-        }
-        Ok(())
+    fn paint_asset(
+        &self,
+        cx: &mut PaintContext<'_>,
+        asset: &Asset,
+        dest: Rect,
+        frame: Rect,
+        angle: f32,
+    ) -> Result<()> {
+        let Some(picture) = self.resolve(asset)? else {
+            return Ok(());
+        };
+        let source = if let Picture::Vector { tree, .. } = picture {
+            tiles::Source::Vector(tree)
+        } else if let Some(bitmap) = picture.bitmap() {
+            if angle == 0. {
+                return cx.paint_image(
+                    origin(dest.origin()),
+                    size(dest.width, dest.height),
+                    bitmap,
+                    ObjectFit::Fill,
+                );
+            }
+            tiles::Source::Bitmap(bitmap)
+        } else {
+            return Ok(());
+        };
+        self.tiles.paint(cx, asset, source, dest, frame, angle)
     }
 }

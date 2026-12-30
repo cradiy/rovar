@@ -5,6 +5,19 @@ use usvg::{
 };
 
 pub fn parse(bytes: &[u8], options: &usvg::Options<'_>) -> Result<Svg, String> {
+    let tree = parse_tree(bytes, options)?;
+    let size = tree.size().to_int_size();
+    Ok(Svg {
+        width: size.width(),
+        height: size.height(),
+        size: [tree.size().width(), tree.size().height()],
+        source: tree.to_string(&Default::default()),
+        editable: editable(&tree),
+    })
+}
+
+/// Parse a self-contained document and apply the same limits for display and import.
+pub fn parse_tree(bytes: &[u8], options: &usvg::Options<'_>) -> Result<usvg::Tree, String> {
     if bytes.len() > crate::IMPORT_LIMIT {
         return Err("SVG exceeds the 16 MiB import limit".into());
     }
@@ -30,21 +43,16 @@ pub fn parse(bytes: &[u8], options: &usvg::Options<'_>) -> Result<Svg, String> {
     if size.width() > 16_384 || size.height() > 16_384 {
         return Err("SVG dimensions exceed 16384".into());
     }
-    let viewport = [tree.size().width(), tree.size().height()];
-    let editable = group(tree.root(), viewport).and_then(|nodes| {
-        if nodes.is_empty() {
-            Err("SVG has no editable paths".into())
-        } else {
-            Ok(nodes)
-        }
-    });
-    Ok(Svg {
-        width: size.width(),
-        height: size.height(),
-        size: viewport,
-        source: tree.to_string(&Default::default()),
-        editable,
-    })
+    Ok(tree)
+}
+
+pub fn editable(tree: &usvg::Tree) -> Result<Vec<Node>, String> {
+    let nodes = group(tree.root(), [tree.size().width(), tree.size().height()])?;
+    if nodes.is_empty() {
+        Err("SVG has no editable paths".into())
+    } else {
+        Ok(nodes)
+    }
 }
 
 fn group(g: &usvg::Group, viewport: [f32; 2]) -> Result<Vec<Node>, String> {

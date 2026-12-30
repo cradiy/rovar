@@ -346,8 +346,10 @@ impl Player {
     fn draw(&self, cx: &mut solor::PaintContext<'_>, app: App) -> Result<()> {
         self.size.set(cx.size);
         let view = self.viewport(self.frame);
+        let images = cx.read(app.images)?;
+        images.begin_frame(view);
         let media = crate::media::Surface {
-            images: cx.read(app.images)?,
+            images,
             playback: Some(&self.playback),
             colors: app.colors,
         };

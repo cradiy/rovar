@@ -572,11 +572,13 @@ pub fn paint(app: App, cx: &mut PaintContext<'_>) -> Result<()> {
     let index = editor.scene_index();
     let scroll = State::default();
     gesture.paragraphs.retain(editor);
+    let images = cx.read(app.images)?;
+    images.begin_frame(editor.view);
     let mut frame = Frame {
         editor,
         paragraphs: &gesture.paragraphs,
         media: Surface {
-            images: cx.read(app.images)?,
+            images,
             playback: Some(&studio.playback),
             colors: app.colors,
         },

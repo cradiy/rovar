@@ -19,7 +19,10 @@ use solor::{
     px,
     semantics::Role,
     style::{FontStyle, TextAlign, TextAttributes, Transform, Typography},
-    text::{FontFamily, FontRun, InkRun, TextInputState, TextRuns, TextSelection, VerticalAlign},
+    text::{
+        FontFamily, FontRun, InkRun, Paragraph, TextInputState, TextRuns, TextSelection,
+        VerticalAlign,
+    },
 };
 #[cfg(target_family = "wasm")]
 mod browser;
@@ -177,10 +180,56 @@ pub fn measure(shaper: &TextShaper) -> impl FnMut(&Text, f32) -> [f32; 2] + '_ {
 }
 
 struct Entry {
-    zoom: f32,
     width: f32,
     styles: StyledText,
+    layout: Rc<Paragraph>,
+    zoom: f32,
     paragraph: Rc<StyledParagraph>,
+}
+
+// Project from the document layout every time, preserving its line breaks
+// and glyph advances even when a line fits exactly.
+fn project_text(
+    layout: &Rc<Paragraph>,
+    styles: &StyledText,
+    zoom: f32,
+) -> Result<Rc<StyledParagraph>> {
+    let mut projected = layout.clone();
+    if zoom != 1. {
+        let p = Rc::make_mut(&mut projected);
+        p.style.size = p.style.size * zoom;
+        p.style.line_height = p.style.line_height * zoom;
+        p.content.width = p.content.width * zoom;
+        p.content.height = p.content.height * zoom;
+        p.baseline = p.baseline.map(|y| y * zoom);
+        for line in &mut p.lines {
+            line.width *= zoom;
+            line.height *= zoom;
+            line.baseline *= zoom;
+            line.top *= zoom;
+            // Shaping offsets are in em units and follow the font size.
+            for glyph in std::sync::Arc::make_mut(&mut line.glyphs) {
+                glyph.x *= zoom;
+                glyph.y *= zoom;
+                glyph.width *= zoom;
+                glyph.font_size = glyph.font_size * zoom;
+            }
+        }
+        #[cfg(target_family = "wasm")]
+        if let Some(mask) = p.platform_raster.take() {
+            p.platform_raster = Some(browser::scaled_mask(mask, zoom));
+        }
+    }
+    let runs = runs(styles, zoom);
+    #[cfg(not(target_family = "wasm"))]
+    let paragraph = {
+        let source = solor::text::StyledText::new(layout.text.clone(), runs)?;
+        StyledParagraph::from_geometry(projected, &source)
+            .ok_or_else(|| anyhow::anyhow!("Could not project text layout"))?
+    };
+    #[cfg(target_family = "wasm")]
+    let paragraph = browser::StyledParagraph::from_geometry(projected, runs)?;
+    Ok(Rc::new(paragraph))
 }
 
 #[derive(Default)]
@@ -202,30 +251,34 @@ impl Cache {
             return Ok(());
         }
         let mut entries = self.entries.borrow_mut();
-        if !entries.get(&text.uid).is_some_and(|entry| {
-            entry.width == rect.width
-                && entry.zoom == zoom
+        if let Some(entry) = entries.get_mut(&text.uid).filter(|entry| {
+            entry.width == text.rect.width
                 && entry.styles == t.styles
-                && entry.paragraph.paragraph().text.as_str() == t.content
+                && entry.layout.text.as_str() == t.content
         }) {
-            let runs = runs(&t.styles, zoom);
-            let style = attributes(&t.styles.default, zoom);
-            let width = Query::Exact(px(rect.width.max(1.)));
+            if entry.zoom != zoom {
+                entry.paragraph = project_text(&entry.layout, &entry.styles, zoom)?;
+                entry.zoom = zoom;
+            }
+        } else {
             #[cfg(not(target_family = "wasm"))]
-            let paragraph = cx.shape_styled_text(
-                &solor::text::StyledText::new(t.content.clone(), runs)?,
-                &style,
-                width,
-            )?;
+            let shaper = cx.text_shaper();
             #[cfg(target_family = "wasm")]
-            let paragraph = browser::StyledParagraph::shape(&t.content, runs, &style, width)?;
+            let shaper = crate::web::text_shaper();
+            let layout = shaper.shape_text_runs(
+                t.content.clone(),
+                &attributes(&t.styles.default, 1.),
+                &runs(&t.styles, 1.).fonts,
+                Query::Exact(px(text.rect.width.max(1.))),
+            )?;
             entries.insert(
                 text.uid,
                 Entry {
+                    paragraph: project_text(&layout, &t.styles, zoom)?,
+                    layout,
                     zoom,
-                    width: rect.width,
+                    width: text.rect.width,
                     styles: t.styles.clone(),
-                    paragraph: Rc::new(paragraph),
                 },
             );
         }
