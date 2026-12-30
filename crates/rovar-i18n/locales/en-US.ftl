@@ -340,6 +340,7 @@ edit-color = Edit color
 color = Color
 group-selection = Group
 multi-selection = Selection
+layer-multi-select = Select multiple layers
 path = Path
 design = Design
 appearance = Appearance

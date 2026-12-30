@@ -159,6 +159,17 @@ impl Panel {
             .map(|p| p.page.id.clone()))
     }
 
+    fn rename(self, id: String, cx: &mut Context<'_>) -> Result<()> {
+        if self.app.home.mobile() {
+            return self.app.records.rename_item(
+                self.app,
+                crate::app::records::Rename::Page(id),
+                cx,
+            );
+        }
+        cx.set(self.renaming, Some(id))
+    }
+
     fn release(
         self,
         event: &PointerEvent,
@@ -192,7 +203,7 @@ impl Panel {
             });
         }
         if cx.read(self.clicks)?.press_at(id.clone(), drag.start) {
-            return cx.set(self.renaming, Some(id));
+            return self.rename(id, cx);
         }
         edit(self.app, cx, |e, shaper| {
             e.switch_page(&id, measure(shaper))
@@ -328,8 +339,10 @@ impl Panel {
             item,
             vec![
                 MenuItem::action(t("rename"), move |cx| {
-                    let id = self.page(cx, index)?;
-                    cx.set(self.renaming, id)
+                    if let Some(id) = self.page(cx, index)? {
+                        self.rename(id, cx)?;
+                    }
+                    Ok(())
                 })
                 .icon("pencil"),
                 MenuItem::action(t("page-duplicate"), move |cx| {

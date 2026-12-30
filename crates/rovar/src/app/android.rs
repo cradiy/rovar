@@ -248,17 +248,8 @@ pub(super) fn bind(
     }
     // Autofocused inputs don't receive a tap on the text field. Request the
     // IME only on entry so Back can hide it without ending the edit.
-    let autofocus = cx
-        .derived(move |r| {
-            Ok(*r.read(app.typing)?
-                && (*r.read(app.records.rename)?
-                    || *r.read(app.home.prompts.open)?
-                    || r.read(app.state)?.gesture.text.is_some()
-                    || r.read(app.state)?.gesture.inline.is_some()))
-        })
-        .expect("Android input focus");
     let keyboard = window.clone();
-    cx.subscribe(autofocus, move |&focused| {
+    cx.subscribe(app.typing, move |&focused| {
         if focused && let Err(error) = keyboard.set_soft_keyboard_visible(true) {
             log::warn!("Could not show the keyboard for text input: {error}");
         }

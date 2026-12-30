@@ -340,6 +340,7 @@ edit-color = 编辑颜色
 color = 颜色
 group-selection = 分组
 multi-selection = 多选
+layer-multi-select = 多选图层
 path = 路径
 design = 设计
 appearance = 外观

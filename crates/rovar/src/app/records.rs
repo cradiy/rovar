@@ -126,9 +126,17 @@ enum Target {
     Page(String),
 }
 
+#[derive(Clone, PartialEq)]
+pub(crate) enum Rename {
+    Document(PathBuf),
+    Layer(usize),
+    Page(String),
+}
+
 #[derive(Clone, Copy)]
 pub struct Prompts {
     target: Signal<Target>,
+    naming: Signal<Rename>,
     name: Signal<TextInputState>,
     pub(super) rename: Signal<bool>,
     pub(super) delete: Signal<bool>,
@@ -138,6 +146,7 @@ impl Prompts {
     pub(super) fn new(cx: &mut Context<'_>) -> Self {
         Self {
             target: cx.signal(Target::Document(PathBuf::new())),
+            naming: cx.signal(Rename::Document(PathBuf::new())),
             name: cx.signal(TextInputState::new("")),
             rename: cx.signal(false),
             delete: cx.signal(false),
@@ -149,25 +158,48 @@ impl Prompts {
     }
 
     pub fn begin_rename(self, app: App, path: &Path, cx: &mut Context<'_>) -> Result<()> {
-        let Some(title) = cx.read(app.state)?.document_title(path) else {
+        self.rename_item(app, Rename::Document(path.into()), cx)
+    }
+
+    pub(crate) fn rename_item(self, app: App, target: Rename, cx: &mut Context<'_>) -> Result<()> {
+        let studio = cx.read(app.state)?;
+        let title = match &target {
+            Rename::Document(path) => studio.document_title(path),
+            Rename::Layer(id) => studio.editor().map(|e| crate::layers::label(e, *id)),
+            Rename::Page(id) => studio
+                .editor()
+                .and_then(|e| Some(e.pages.entries[e.pages.index(id)?].page.name.clone())),
+        };
+        let Some(title) = title else {
             return Ok(());
         };
         let mut draft = TextInputState::new(title.as_str());
         draft.select_all();
         cx.update_in_place(self.name, |name| *name = draft)?;
         cx.update_in_place(app.state, Studio::cancel_gesture)?;
-        cx.set(self.target, Target::Document(path.into()))?;
+        cx.set(self.naming, target)?;
         cx.set(self.rename, true)
     }
 
     fn finish_rename(self, app: App, cx: &mut Context<'_>) -> Result<()> {
-        let Target::Document(path) = cx.read(self.target)?.clone() else {
-            return Ok(());
-        };
         let title = cx.read(self.name)?.text().trim().to_owned();
         cx.set(self.rename, false)?;
         cx.focus(app.focus)?;
-        if title.is_empty() || cx.read(app.state)?.document_title(&path).as_ref() == Some(&title) {
+        if title.is_empty() {
+            return Ok(());
+        }
+        let path = match cx.read(self.naming)?.clone() {
+            Rename::Document(path) => path,
+            Rename::Layer(id) => {
+                return crate::layers::edit(app, cx, |e, _| {
+                    Ok(crate::layers::label(e, id) != title && e.rename_layer(id, &title))
+                });
+            }
+            Rename::Page(id) => {
+                return crate::layers::edit(app, cx, |e, _| Ok(e.rename_page(&id, &title)));
+            }
+        };
+        if cx.read(app.state)?.document_title(&path).as_ref() == Some(&title) {
             return Ok(());
         }
         let tab = cx.update_in_place(app.state, |studio| {
