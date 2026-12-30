@@ -1,5 +1,7 @@
 #[cfg(target_os = "android")]
 mod android;
+#[cfg(any(unix, windows))]
+pub(crate) mod exit;
 mod transition;
 #[cfg(target_os = "android")]
 pub(crate) use android::Back;
@@ -57,6 +59,8 @@ struct Snapshot {
 }
 
 pub struct Player {
+    #[cfg(any(unix, windows))]
+    pub(crate) session: exit::Session,
     shaper: solor::TextShaper,
     editor: Canvas,
     frame: usize,
@@ -71,9 +75,15 @@ pub struct Player {
 }
 
 pub fn start(app: App, cx: &mut Context<'_>) -> Result<()> {
-    let Some(editor) = cx.read(app.state)?.editor() else {
+    let Some(tab) = cx.read(app.state)?.tab().filter(|tab| !tab.deleted) else {
         return Ok(());
     };
+    let Some(editor) = tab.editor() else {
+        return Ok(());
+    };
+    #[cfg(any(unix, windows))]
+    let session =
+        exit::Session::start(tab.token, cx.read(app.player)?.as_ref().map(|p| &p.session));
     let visible = |id: &usize| editor.board_by_id(*id).is_some_and(|b| !b.layer.hidden);
     let Some(frame) = editor
         .hierarchy
@@ -97,6 +107,8 @@ pub fn start(app: App, cx: &mut Context<'_>) -> Result<()> {
         s.playback.separate()
     })?;
     let mut player = Player {
+        #[cfg(any(unix, windows))]
+        session,
         playback,
         shaper,
         editor: clone,
@@ -514,6 +526,8 @@ fn toolbar(app: App, cx: &mut Context<'_>, motion: &SnapshotTransition) -> Div {
 
 pub fn view(app: App, cx: &mut Context<'_>, motion: SnapshotTransition) -> Div {
     let player = app.player;
+    #[cfg(any(unix, windows))]
+    let notice = exit::notice(app, motion.clone());
     let cursor = cx.signal(Cursor::Default);
     let on_down = motion.clone();
     let on_move = motion.clone();
@@ -528,7 +542,7 @@ pub fn view(app: App, cx: &mut Context<'_>, motion: SnapshotTransition) -> Div {
             Ok(())
         }
     });
-    div()
+    let view = div()
         .flex_1()
         .min_h(px(0.))
         .items_stretch()
@@ -681,5 +695,8 @@ pub fn view(app: App, cx: &mut Context<'_>, motion: SnapshotTransition) -> Div {
                         }
                     })
                 }),
-        )
+        );
+    #[cfg(any(unix, windows))]
+    let view = view.child(notice);
+    view
 }

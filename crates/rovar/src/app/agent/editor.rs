@@ -16,14 +16,25 @@ use rovar_core::{
 use solor::TextShaper;
 use std::{collections::BTreeSet, ops::Deref};
 
-fn target(studio: &Studio, ui: Ui, request: &Request) -> Result<usize> {
+pub(super) fn session_index(studio: &Studio, request: &Request) -> Result<usize> {
     let index = studio.tabs.iter().position(|tab| {
         request.session_id.as_deref() == Some(tab.agent.id())
             && request.document_id.as_deref() == Some(tab.document_id())
             && tab.editor().is_some()
     }).ok_or_else(|| Error::new("SESSION_CLOSED",
         "No matching loaded session; call session.describe and use its document_id and session_id"))?;
-    if ui.busy || studio.tabs[index].closing || studio.quitting || studio.window.transferring() {
+    if studio.tabs[index].closing || studio.quitting || studio.window.transferring() {
+        return Err(Error::new(
+            "BUSY",
+            "Window or tab has a pending interaction",
+        ));
+    }
+    Ok(index)
+}
+
+fn target(studio: &Studio, ui: Ui, request: &Request) -> Result<usize> {
+    let index = session_index(studio, request)?;
+    if ui.busy {
         return Err(Error::new(
             "BUSY",
             "Window or tab has a pending interaction",

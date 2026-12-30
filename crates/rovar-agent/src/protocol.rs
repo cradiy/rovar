@@ -109,6 +109,16 @@ pub struct Empty {}
 
 #[derive(Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
+pub struct RequestPresentationExit {
+    /// The current presentation_id from this session's session.describe entry.
+    pub presentation_id: String,
+    /// Your own short display name, e.g. "Codex" or "Pi".
+    #[schemars(length(min = 1, max = 32))]
+    pub agent_name: String,
+}
+
+#[derive(Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
 pub(crate) struct HistoryTarget {
     pub base_revision: String,
 }
@@ -572,6 +582,9 @@ pub fn schema(method: Option<&str>) -> Result<Value> {
             "session.describe" | "tabs.list" | "pages.list" | "colors.list" | "components.list",
         ) => {
             json!(schemars::schema_for!(Empty))
+        }
+        Some("presentation.request_exit") => {
+            json!(schemars::schema_for!(RequestPresentationExit))
         }
         Some("pages.apply") => json!(schemars::schema_for!(ApplyPages)),
         Some("pages.activate") => json!(schemars::schema_for!(PageTarget)),

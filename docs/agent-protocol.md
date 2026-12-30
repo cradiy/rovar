@@ -107,6 +107,31 @@ Unloaded tabs have no editing session; activate them once to load them.
 Selection is observable and can be set explicitly; document mutations always name
 their targets and never implicitly operate on the current selection.
 
+### Request an exit from presentation mode
+
+During playback the active session includes a `presentation` object with
+`presentation_id`, `exit_status` (`idle`, `pending` or `rejected`), `agent_name`
+(null before a request), and `remaining_seconds` (null unless pending).
+Use the session and document IDs from that entry. The request takes no revision.
+
+```json
+{"request_id":"exit-1","session_id":"SESSION","document_id":"DOCUMENT","method":"presentation.request_exit","params":{"presentation_id":"PRESENTATION","agent_name":"Codex"}}
+```
+
+`agent_name` is the caller's self-reported, single-line display name (1–32 characters).
+The method returns the current presentation object immediately. The first request
+shows the name and starts a fixed 60-second countdown. The user may allow the exit
+immediately or decline for this presentation. Interaction, restarting playback and
+repeat requests preserve the original name, deadline and any rejection.
+
+Poll `session.describe` for changes. On approval, timeout or manual exit the
+`presentation` field disappears. Wait for `busy:false` and refresh editor state
+before editing. A stale presentation ID returns `PRESENTATION_CLOSED`. Starting a
+new presentation after exit assigns a fresh ID. Exiting leaves the document, its
+revision and the open tab intact.
+
+### Discover input schemas
+
 `schema.get` returns a generated JSON Schema for a method's parameters:
 
 ```json
@@ -140,6 +165,7 @@ Window/tab IDs are opaque strings as described below. Revisions are opaque strin
 | Method | Behavior |
 | --- | --- |
 | `session.describe` | List all loaded editor sessions, active/busy flags, and capabilities; empty parameters. |
+| `presentation.request_exit` | Ask to exit the active session's current presentation. |
 | `schema.get` | Get the envelope or a method's input schema. |
 | `tabs.list` | List all windows, tabs, load/save states, and opening errors; empty parameters. |
 | `tabs.create` | Create and activate a document in a window, with an optional title. |

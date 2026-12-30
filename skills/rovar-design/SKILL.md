@@ -123,6 +123,25 @@ There are 256 successful tab-operation receipt slots per process, reported by
 `remaining_tab_receipts`; reads consume none. Replayed responses are historical
 acceptance snapshots, so use `tabs.list` for current state.
 
+## Return from a presentation
+
+If the intended document is busy, inspect its entry in `session.describe`. When
+the active session has a `presentation` with `exit_status:"idle"` and the task
+requires the editor, query `schema.get` for `presentation.request_exit`. Send one
+request with the exact scope and your own short display name in `agent_name`
+(replace `Codex` if you are another agent).
+
+```json
+{"request_id":"exit-1","session_id":"SESSION","document_id":"DOCUMENT","method":"presentation.request_exit","params":{"presentation_id":"PRESENTATION","agent_name":"Codex"}}
+```
+
+The request returns immediately. While `pending`, poll `session.describe` every
+few seconds. The user can allow or decline. The presentation ends automatically
+60 seconds after the first request, even during interaction. Retries do not reset
+the timer or replace the requester. Respect `rejected` and do not retry. If the
+presentation ID changes, reassess the target. Resume only after the intended session
+has no presentation and is no longer busy. Refresh the page, revision and selection.
+
 ## Inspect the design
 
 - `session.describe` includes loaded background tabs. Select the intended
@@ -334,7 +353,8 @@ and in-memory edits from confirmed saves.
   identity and selection may change. Exact retries never undo or redo twice.
 - `REVISION_CONFLICT`: reread the affected content and reconsider the patch. Never
   replace only the revision to force the old operations through.
-- `BUSY`: let the current interaction finish; do not cancel the user's editing.
+- `BUSY`: check for a presentation as described above. Otherwise let the current
+  interaction finish without interrupting the user's editing.
 - Unknown outcome after a timeout/disconnection: retry the exact request ID and body
   only while the same session remains available. Successful apply receipts prevent
   duplicate edits. Do not invent a fresh ID and repeat an uncertain create.
