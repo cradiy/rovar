@@ -109,13 +109,13 @@ pub(super) fn header(app: App, cx: &mut Context<'_>, section: Section, wide: boo
     let files = app.home;
     let c = app.colors;
     let header = div().items_stretch().gap(px(12.));
+    let open = action(app, cx, "folder-open", "open-document", true, false)
+        .on_click(move |cx| app.choose_file(cx));
     if section == Section::Recent {
         let my_files = action(app, cx, "folder", "my-files", wide, false)
             .on_click(move |cx| files.navigate(app, cx, Section::ROOT));
         let frames = action(app, cx, "play", "home-from-frames", true, false)
             .on_click(move |cx| files.navigate(app, cx, Section::Frames));
-        let open = action(app, cx, "folder-open", "open-document", true, false)
-            .on_click(move |cx| app.choose_file(cx));
         if wide {
             return row()
                 .gap(px(6.))
@@ -174,17 +174,16 @@ pub(super) fn header(app: App, cx: &mut Context<'_>, section: Section, wide: boo
             );
     }
     let folder = section.folder();
-    let title = cx.read(app.state).expect("workspace");
-    let name = folder
-        .and_then(|id| {
-            title
-                .library
-                .session
-                .borrow()
-                .folders
-                .get(title.source_id(), id)
-                .map(|f| f.name.clone())
-        })
+    let trail = files.trail.items(cx).expect("folder path");
+    let parent = trail
+        .iter()
+        .rev()
+        .nth(1)
+        .map(|&key| cx.read(key).expect("parent folder").clone());
+    let deeper = trail.len() > 2;
+    let name = trail
+        .last()
+        .map(|&key| cx.read(key).expect("current folder").name.clone())
         .unwrap_or_else(|| {
             t(if section == Section::Frames {
                 "home-from-frames"
@@ -195,6 +194,7 @@ pub(super) fn header(app: App, cx: &mut Context<'_>, section: Section, wide: boo
         });
     let back = button(cx, c, "arrow-left", 19.)
         .size(px(44.))
+        .label(t("folder-up"))
         .on_click(move |cx| files.back(app, cx).map(|_| ()));
     let create = action(app, cx, "folder-plus", "folder-new", true, false)
         .on_click(move |cx| files.prompts.create(app, cx));
@@ -205,7 +205,7 @@ pub(super) fn header(app: App, cx: &mut Context<'_>, section: Section, wide: boo
     );
     if wide {
         let heading = row()
-            .gap(px(9.))
+            .gap(px(6.))
             .child(back)
             .child(
                 text(name)
@@ -215,9 +215,16 @@ pub(super) fn header(app: App, cx: &mut Context<'_>, section: Section, wide: boo
                     .min_w(px(0.))
                     .flex_1(),
             )
-            .child(search(app, cx).w(px(180.)));
+            .child(
+                search(app, cx).w(app
+                    .panels
+                    .viewport_width
+                    .map(|w| px((w - 484.).clamp(116., 180.)))),
+            );
         return heading
-            .when(section != Section::Frames, |d| d.child(create).child(sort))
+            .when(section != Section::Frames, |d| {
+                d.child(open).child(create).child(sort)
+            })
             .child(pagination(app, cx, None));
     }
     // A landscape query stays visible after rotating back to portrait.
@@ -229,7 +236,7 @@ pub(super) fn header(app: App, cx: &mut Context<'_>, section: Section, wide: boo
     let header = header
         .child(
             row()
-                .gap(px(9.))
+                .gap(px(6.))
                 .child(back)
                 .child(
                     text(name.clone())
@@ -244,6 +251,7 @@ pub(super) fn header(app: App, cx: &mut Context<'_>, section: Section, wide: boo
                         .text_color(c.muted)
                         .text_size(px(12.)),
                 )
+                .when(section != Section::Frames, |r| r.child(open))
                 .child(
                     button(cx, c, "search", 19.)
                         .size(px(44.))
@@ -283,12 +291,40 @@ pub(super) fn header(app: App, cx: &mut Context<'_>, section: Section, wide: boo
         .when(folder.is_none(), |r| r.justify_center().bg(c.selected))
         .child(
             row()
+                .h(px(44.))
+                .min_w(px(0.))
                 .gap(px(5.))
+                .label(t("my-files"))
                 .cursor_pointer()
-                .child(icon("folder", 16.))
-                .child(text(t("my-files")).text_size(px(13.)).font_weight(550))
+                .when(parent.is_some(), |r| {
+                    r.w(px(44.)).justify_center().child(icon("house", 17.))
+                })
+                .when(parent.is_none(), |r| {
+                    r.child(icon("folder", 16.)).child(
+                        text(t("my-files"))
+                            .text_size(px(13.))
+                            .font_weight(550)
+                            .truncate(),
+                    )
+                })
                 .on_click(move |cx| files.navigate(app, cx, Section::ROOT)),
         )
+        .when_some(parent, |r, parent| {
+            r.child(icon("chevron-right", 13.).text_color(c.muted))
+                .child(
+                    row()
+                        .h(px(44.))
+                        .min_w(px(0.))
+                        .flex_1()
+                        .cursor_pointer()
+                        .label(parent.name.clone())
+                        .when(deeper, |r| r.child(text("…").text_color(c.muted)))
+                        .child(text(parent.name).text_size(px(13.)).truncate())
+                        .on_click(move |cx| {
+                            files.navigate(app, cx, Section::Files(Some(parent.id)))
+                        }),
+                )
+        })
         .when(folder.is_some(), |r| {
             r.child(icon("chevron-right", 13.).text_color(c.muted))
                 .child(
