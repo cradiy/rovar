@@ -142,6 +142,7 @@ pub struct Files {
     pub(super) trail: SignalVec<Crumb>,
     pub(super) page: Signal<usize>,
     pub(super) entry_y: Signal<solor::Pixels>,
+    pub(super) list_height: Signal<f32>,
     pub(super) total: Signal<usize>,
     pub(super) probe: Signal<Option<Probe>>,
     pub(crate) launch: Signal<Option<crate::present::Launch>>,
@@ -156,16 +157,29 @@ pub struct Files {
 impl Files {
     pub fn new(cx: &mut Context<'_>) -> Self {
         let device = Device::current();
+        let (scroll, list_height) = if device == Device::Desktop {
+            (ScrollHandle::new(), cx.signal(0.))
+        } else {
+            let (scroll, metrics) = ScrollHandle::with_metrics_signal(cx);
+            let height = metrics
+                .derived(cx, |m| m.map_or(0., |m| m.viewport.height.get()))
+                .expect("file list height");
+            (scroll, height)
+        };
         Self {
             device,
             cards: cx.signal_vec([]),
             trail: cx.signal_vec([]),
             page: cx.signal(0),
             entry_y: cx.signal(solor::px(0.)),
+            list_height,
             total: cx.signal(0),
             probe: cx.signal(None),
             launch: cx.signal(None),
-            navigation: cx.signal(Navigation::default()),
+            navigation: cx.signal(Navigation {
+                scroll,
+                ..Default::default()
+            }),
             searching: cx.signal(false),
             sort: cx.signal(Default::default()),
             section: cx.signal(device.initial()),

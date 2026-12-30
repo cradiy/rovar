@@ -10,16 +10,25 @@ use solor_widgets::{Pagination, PaginationItemKind};
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(super) enum Layout {
     Bar,
+    Tablet,
     Compact,
     WidePhone,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(super) struct CardSize {
+    pub width: f32,
+    pub height: f32,
+}
+
 impl Layout {
     fn at(width: f32, phone: bool) -> Self {
-        if phone && width >= 640. {
+        if width < 600. {
+            Self::Compact
+        } else if phone {
             Self::WidePhone
         } else if width < 880. {
-            Self::Compact
+            Self::Tablet
         } else {
             Self::Bar
         }
@@ -31,7 +40,7 @@ impl Layout {
 
     fn width(self, window: f32) -> f32 {
         let padding = match self {
-            Self::Compact | Self::WidePhone => 32.,
+            Self::Compact | Self::WidePhone | Self::Tablet => 32.,
             Self::Bar if window < 960. => 48.,
             _ => 104.,
         };
@@ -39,22 +48,56 @@ impl Layout {
     }
 
     fn gap(self) -> f32 {
-        if self.compact() { 12. } else { 20. }
+        match self {
+            Self::WidePhone => 8.,
+            Self::Compact | Self::Tablet => 12.,
+            Self::Bar => 20.,
+        }
     }
 
-    fn card_width(self, available: f32, section: Section) -> f32 {
+    pub(super) fn inline(self, section: Section) -> bool {
+        section == Section::Frames
+            || self == Self::WidePhone
+            || (self == Self::Compact && section == Section::Recent)
+    }
+
+    fn card_size(self, available: f32, height: f32, section: Section, phone: bool) -> CardSize {
         let columns = match section {
-            _ if self == Self::WidePhone => 2.,
-            Section::Frames if available < 700. => 1.,
-            Section::Recent if self == Self::Compact => 1.,
-            Section::Frames => 2.,
-            _ if available >= 820. => 3.,
-            _ if available < 274. => 1.,
-            _ => 2.,
+            _ if self == Self::WidePhone => 2,
+            Section::Recent if self == Self::Compact => 1,
+            Section::Frames if self.compact() => 1,
+            Section::Frames => 2,
+            _ if self == Self::Tablet => 2,
+            _ if available >= 820. => 3,
+            _ if available < 274. => 1,
+            _ => 2,
         };
-        ((available + self.gap()) / columns - self.gap())
+        let width = ((available + self.gap()) / columns as f32 - self.gap())
             .floor()
-            .max(1.)
+            .max(1.);
+        // Keep the last page aligned with full pages. The header, app tabs,
+        // system bars and pagination have already been excluded from height.
+        let rows = section.page_size(phone).div_ceil(columns) as f32;
+        let budget = ((height - (rows + 1.) * self.gap()) / rows).floor();
+        let (min, max) = if self.inline(section) {
+            if matches!(self, Self::Bar | Self::Tablet) {
+                (76., 102.)
+            } else {
+                (60., 80.)
+            }
+        } else if self == Self::Tablet {
+            (184., 73. + (width - 12.) * 0.5625)
+        } else if self.compact() {
+            (136., 73. + (width - 12.) * 0.5625)
+        } else {
+            (204., 91. + (width - 18.) * 0.5625)
+        };
+        let height = if height > 0. {
+            budget.max(min).min(max)
+        } else {
+            max
+        };
+        CardSize { width, height }
     }
 }
 
@@ -87,9 +130,16 @@ fn content(app: App, cx: &mut Context<'_>, mode: Layout) -> Div {
         .derived(cx, move |w| mode.width(*w))
         .expect("file area width");
     let compact = mode.compact();
-    let card_width = cx
-        .derived(move |r| Ok(mode.card_width(*r.read(width)?, *r.read(files.section)?)))
-        .expect("card width");
+    let size = cx
+        .derived(move |r| {
+            Ok(mode.card_size(
+                *r.read(width)?,
+                *r.read(files.list_height)?,
+                *r.read(files.section)?,
+                files.read_only(),
+            ))
+        })
+        .expect("file card size");
     let scroll = files.scroll(cx);
     let list = div()
         .flex_1()
@@ -112,9 +162,7 @@ fn content(app: App, cx: &mut Context<'_>, mode: Layout) -> Div {
                             .gap(px(mode.gap()))
                             .items_stretch()
                             .keyed_children(files.cards, move |key| {
-                                component(move |cx| {
-                                    cards::view(app, cx, key, card_width, mode, section)
-                                })
+                                component(move |cx| cards::view(app, cx, key, size, mode, section))
                             }),
                     )
                 }),
@@ -131,7 +179,7 @@ fn content(app: App, cx: &mut Context<'_>, mode: Layout) -> Div {
                     .items_stretch()
                     .py(px(match mode {
                         Layout::Bar => 23.,
-                        Layout::Compact => 12.,
+                        Layout::Compact | Layout::Tablet => 12.,
                         Layout::WidePhone => 7.,
                     }))
                     .border_b(px(1.))
@@ -166,14 +214,8 @@ fn navigation(app: App, cx: &mut Context<'_>, mode: Layout) -> Div {
     let compact = mode.compact();
     let brand = row()
         .flex_shrink(0.)
-        .child_match(app.show_tab_bar, move |&visible| {
-            let mark = brand(compact);
-            Some(if visible {
-                mark
-            } else {
-                menu_button(app, Menu::Application, mark)
-            })
-        });
+        .display(app.show_tab_bar.map(|v| show(!v)))
+        .child(menu_button(app, Menu::Application, brand(compact)));
     let mut tabs = row().gap(px(if compact { 4. } else { 10. }));
     for (section, glyph, label) in [
         (Section::Recent, "clock", "home-recent"),
@@ -226,16 +268,17 @@ fn navigation(app: App, cx: &mut Context<'_>, mode: Layout) -> Div {
     }
     let source = source(app, cx);
     match mode {
-        Layout::Bar => row()
+        Layout::Bar | Layout::Tablet => row()
             .flex_shrink(0.)
-            .h(px(68.))
-            .px(px(28.))
+            .h(px(if compact { 60. } else { 68. }))
+            .px(px(if compact { 16. } else { 28. }))
+            .gap(px(12.))
             .justify_between()
             .bg(c.panel)
             .border_b(px(1.))
             .border_color(c.border)
             .child(brand)
-            .child(tabs)
+            .child(tabs.when(compact, |r| r.flex_1().min_w(px(0.))))
             .child(source),
         Layout::Compact | Layout::WidePhone => div()
             .items_stretch()
@@ -588,8 +631,8 @@ fn pagination(app: App, cx: &mut Context<'_>, width: Signal<f32>, compact: bool)
         })
         .item_style_with(move |s, kind, state| {
             let current = kind == PaginationItemKind::ActivePage;
-            s.min_width = px(34.);
-            s.height = px(34.);
+            s.min_width = px(44.);
+            s.height = px(44.);
             s.radius = px(7.);
             s.border_width = px(0.);
             s.bg = if current {
@@ -643,12 +686,34 @@ mod tests {
                 (Section::ROOT, files),
                 (Section::Frames, recent),
             ] {
-                let card = layout.card_width(available, section);
+                let card = layout.card_size(available, 600., section, true).width;
                 let used = columns as f32 * (card + layout.gap()) - layout.gap();
                 assert!(used <= available && available - used < columns as f32);
             }
         }
-        assert_eq!(Layout::at(800., false), Layout::Compact);
+        assert_eq!(Layout::at(800., false), Layout::Tablet);
         assert_eq!(Layout::at(1280., false), Layout::Bar);
+    }
+
+    #[test]
+    fn cards_fit_the_list_above_the_pager_without_shrinking_touch_targets() {
+        for (width, height, phone, section, rows) in [
+            (864., 232., true, Section::Recent, 3.),
+            (800., 940., false, Section::Recent, 3.),
+            (800., 940., false, Section::Frames, 8.),
+            (1280., 482., false, Section::ROOT, 2.),
+            (1280., 482., false, Section::Frames, 4.),
+        ] {
+            let layout = Layout::at(width, phone);
+            let size = layout.card_size(layout.width(width), height, section, phone);
+            assert!(size.height >= 60.);
+            assert!(rows * size.height + (rows + 1.) * layout.gap() <= height);
+        }
+        assert!(
+            Layout::WidePhone
+                .card_size(640., 90., Section::Recent, true)
+                .height
+                >= 60.
+        );
     }
 }
