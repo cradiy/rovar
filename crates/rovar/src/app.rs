@@ -261,6 +261,7 @@ impl Studio {
     }
 
     pub(crate) fn cancel_gesture(&mut self) {
+        self.gesture.cancel_touch();
         self.finish_scrub(false);
         self.gesture.crop = None;
         self.gesture.inline = None;

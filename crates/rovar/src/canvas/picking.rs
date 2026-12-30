@@ -13,7 +13,9 @@ use solor::{
 use solor_widgets::{IconSource, MenuItem, ThemedScrollbar, Tooltip, TooltipSide};
 use std::{cell::Cell, rc::Rc, time::Duration};
 
-const ROW: f32 = 28.;
+fn row_height(app: App) -> f32 {
+    if app.home.mobile() { 44. } else { 28. }
+}
 
 #[derive(Default)]
 pub(super) struct Trigger {
@@ -106,7 +108,7 @@ impl Trigger {
                     && let Some(center) = self.center.get()
                 {
                     let y = self.top.get() + hover.position.y.get();
-                    if (center - y).abs() < kind.height().get() / 2. {
+                    if (center - y).abs() < kind.item_height(app).get() / 2. {
                         cx.set(picker.open, true)?;
                     } else if *cx.read(picker.open)? && y > center {
                         picker.dismiss(cx)?;
@@ -153,7 +155,8 @@ impl LayerPicker {
         let scroll = ListScrollHandle::new();
         let reveal = scroll.clone();
         let c = app.colors;
-        let list = uniform_list(count, px(ROW), move |i| {
+        let height = row_height(app);
+        let list = uniform_list(count, px(height), move |i| {
             component(move |cx| self.item(app, cx, i))
         })
         .scroll_handle(&scroll)
@@ -162,7 +165,7 @@ impl LayerPicker {
         div()
             .relative()
             .w(px(238.))
-            .h(px(12. + count.min(10) as f32 * ROW))
+            .h(px(12. + count.min(10) as f32 * height))
             .p(px(5.))
             .rounded(px(12.))
             .bg(alpha(c.panel, 222))
@@ -235,7 +238,7 @@ impl LayerPicker {
         let symbol = layers::symbol(e, id);
         let mut body = row()
             .w_full()
-            .h(px(ROW))
+            .h(px(row_height(app)))
             .px(px(10.))
             .gap(px(8.))
             .rounded(px(6.))

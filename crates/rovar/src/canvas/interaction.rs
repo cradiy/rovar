@@ -55,11 +55,17 @@ pub struct Gesture {
     pub(super) gap_hover: Option<usize>,
     pub text: Option<usize>,
     pub drag: Option<Motion>,
-    touch: Cell<Option<PointerEvent>>,
+    touch: Cell<Option<Touch>>,
     pub space: bool,
     pub(super) inactive_layer: Option<usize>,
     pub(super) context_origin: Point,
     clicks: crate::ui::DoubleClick<(usize, usize)>,
+}
+
+#[derive(Clone, Copy)]
+struct Touch {
+    down: PointerEvent,
+    started: solor::Instant,
 }
 
 pub struct Motion {
@@ -326,6 +332,18 @@ impl Gesture {
 
     pub fn idle(&self) -> bool {
         self.drag.is_none() && self.pen.is_none()
+    }
+
+    pub(crate) fn cancel_touch(&self) {
+        self.touch.take();
+    }
+
+    fn can_hold(&self, editor: &Canvas) -> bool {
+        self.idle()
+            && !self.space
+            && self.inline.is_none()
+            && self.crop.is_none()
+            && editor.tools.active(self.text.is_some()) == Tool::Move
     }
 
     pub fn selection_shortcuts(&self, editor: &Canvas) -> bool {
@@ -1087,8 +1105,23 @@ pub fn bind(app: App, cx: &mut Context<'_>, canvas: Div) -> Div {
             )
         })
         .expect("canvas cursor");
+    let held = cx.signal(None::<solor::Instant>);
     let canvas = canvas
         .cursor(cursor)
+        .when(app.home.mobile(), |canvas| {
+            canvas.on_frame_when(held.map(Option::is_some), move |_, cx| {
+                let started = cx.update_in_place(held, Option::take)?;
+                let studio = cx.read(s)?;
+                if let Some(touch) = studio.gesture.touch.get()
+                    && Some(touch.started) == started
+                    && studio.editor().is_some_and(|e| studio.gesture.can_hold(e))
+                {
+                    studio.gesture.cancel_touch();
+                    app.after_input(cx, move |cx| open_menu(app, Some(&touch.down), cx))?;
+                }
+                Ok(())
+            })
+        })
         .child_when_some(hint, move |&key| {
             component(move |cx| handle_hint(app, cx, key, hint_at))
         })
@@ -1125,7 +1158,26 @@ pub fn bind(app: App, cx: &mut Context<'_>, canvas: Div) -> Div {
                 // Solor cancels the first contact when a second starts a pinch.
                 // Wait for a real drag or tap before picking a layer or drawing.
                 if event.sample.kind == PointerKind::Touch {
-                    cx.read(s)?.gesture.touch.set(Some(*event));
+                    let studio = cx.read(s)?;
+                    let started = solor::Instant::now();
+                    studio.gesture.touch.set(Some(Touch {
+                        down: *event,
+                        started,
+                    }));
+                    if app.home.mobile()
+                        && studio.editor().is_some_and(|e| studio.gesture.can_hold(e))
+                    {
+                        // Pointer IDs are reused. Only wake the canvas for this same contact.
+                        cx.spawn(move |cx| async move {
+                            solor::sleep(std::time::Duration::from_millis(450)).await?;
+                            if cx.read(s, |s| {
+                                s.gesture.touch.get().is_some_and(|t| t.started == started)
+                            })? {
+                                cx.set(held, Some(started))?;
+                            }
+                            Ok(())
+                        });
+                    }
                 } else {
                     press(event, cx)?;
                 }
@@ -1133,14 +1185,14 @@ pub fn bind(app: App, cx: &mut Context<'_>, canvas: Div) -> Div {
             Ok(())
         })
         .on_pointer_move(move |event, cx| {
-            if let Some(down) = cx.read(s)?.gesture.touch.get()
+            if let Some(Touch { down, .. }) = cx.read(s)?.gesture.touch.get()
                 && down.pointer_id() == event.pointer_id()
             {
                 let delta = pos(event.content_position()) - pos(down.content_position());
                 if delta.x.hypot(delta.y) < 5. {
                     return Ok(());
                 }
-                cx.read(s)?.gesture.touch.take();
+                cx.read(s)?.gesture.cancel_touch();
                 press(&down, cx)?;
             }
             if !cx.read(s)?.gesture.idle() {
@@ -1252,10 +1304,14 @@ pub fn bind(app: App, cx: &mut Context<'_>, canvas: Div) -> Div {
                 .gesture
                 .touch
                 .get()
+                .map(|t| t.down)
                 .filter(|down| down.pointer_id() == event.pointer_id());
             if let Some(down) = tap {
-                cx.read(s)?.gesture.touch.take();
+                cx.read(s)?.gesture.cancel_touch();
                 press(&down, cx)?;
+            } else if event.sample.kind == PointerKind::Touch && cx.read(s)?.gesture.drag.is_none()
+            {
+                return Ok(());
             }
             cx.update_in_place(s, |studio| {
                 if let Some((e, g)) = split(studio) {
@@ -1266,7 +1322,7 @@ pub fn bind(app: App, cx: &mut Context<'_>, canvas: Div) -> Div {
         })
         .on_pointer_cancel(move |pointer, cx| {
             let touch = &cx.read(s)?.gesture.touch;
-            if touch.get().is_some_and(|down| down.pointer_id() == pointer) {
+            if touch.get().is_some_and(|t| t.down.pointer_id() == pointer) {
                 touch.take();
                 return Ok(());
             }

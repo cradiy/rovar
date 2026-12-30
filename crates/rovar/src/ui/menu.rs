@@ -120,19 +120,14 @@ impl ContextKind {
             .child(panel)
     }
 
-    pub fn height(self) -> solor::Pixels {
+    pub fn item_height(self, app: App) -> solor::Pixels {
+        if app.home.mobile() {
+            return px(if self == Self::Document { 48. } else { 44. });
+        }
         match self {
             Self::Editor { row, .. } => row,
             Self::Document => px(32.),
             _ => px(28.),
-        }
-    }
-
-    fn item_height(self, app: App) -> solor::Pixels {
-        if self == Self::Document && app.home.mobile() {
-            px(48.)
-        } else {
-            self.height()
         }
     }
 
@@ -172,7 +167,7 @@ impl ContextKind {
 
     fn item_style(self, app: App) -> impl Fn(&mut MenuItemStyle, MenuItemState) {
         let c = app.colors;
-        let touch = self == Self::Document && app.home.mobile();
+        let touch = app.home.mobile();
         let height = self.item_height(app);
         move |s, state| {
             s.min_height = height;
