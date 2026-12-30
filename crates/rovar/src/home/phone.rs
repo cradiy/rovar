@@ -44,7 +44,7 @@ pub(super) fn is_phone() -> bool {
     })
 }
 
-pub(super) fn sheet(app: App, open: Signal<bool>) -> BottomSheet {
+pub(crate) fn sheet(app: App, open: Signal<bool>) -> BottomSheet {
     let c = app.colors;
     BottomSheet::new(open)
         .show_close_button(false)
@@ -58,7 +58,51 @@ pub(super) fn sheet(app: App, open: Signal<bool>) -> BottomSheet {
             style.backdrop_bg = c.overlay;
             style.border_color = c.border;
         })
+        .style_with_cx(move |style, r| {
+            if *r.read(app.panels.viewport_height)? < 480. {
+                style.padding = px(10.);
+                style.gap = px(4.);
+            }
+            Ok(())
+        })
         .on_close(move |cx| cx.focus(app.focus))
+}
+
+// Landscape IMEs can leave as little as one row above the keyboard. Change
+// the flex direction in place so rotation preserves focus and composition.
+pub(crate) fn name_form(app: App, title: String, field: Div, actions: Div) -> Div {
+    use solor::style::FlexDirection;
+
+    let width = app.panels.viewport_width;
+    const INLINE: f32 = 520.;
+    div()
+        .items_stretch()
+        .gap(px(12.))
+        .child(
+            text(title)
+                .text_size(px(16.))
+                .font_weight(650)
+                .truncate()
+                .display(width.map(|w| crate::ui::show(*w < INLINE))),
+        )
+        .child(
+            div()
+                .items_stretch()
+                .flex_direction(width.map(|w| {
+                    if *w >= INLINE {
+                        FlexDirection::Row
+                    } else {
+                        FlexDirection::Column
+                    }
+                }))
+                .gap(px(10.))
+                .child(
+                    field
+                        .h(px(44.))
+                        .flex_grow(width.map(|w| if *w >= INLINE { 1. } else { 0. })),
+                )
+                .child(actions),
+        )
 }
 
 pub(super) fn header(app: App, cx: &mut Context<'_>, section: Section, wide: bool) -> Div {

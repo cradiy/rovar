@@ -6,7 +6,8 @@ use crate::{
 use anyhow::{Result, ensure};
 use rovar_i18n::t;
 use solor::{
-    AsyncContext, Context, Div, Signal, Styled, component, div, px, text, text::TextInputState,
+    AsyncContext, Context, Div, IntoElement, Signal, Styled, component, div, px, text,
+    text::TextInputState,
 };
 use solor_widgets::{Dialog, MenuItem};
 use std::path::{Path, PathBuf};
@@ -210,24 +211,41 @@ impl Prompts {
         Ok(())
     }
 
-    pub(super) fn rename_dialog(self, app: App) -> Dialog {
+    fn rename_field(self, app: App, cx: &mut Context<'_>) -> Div {
+        ui::input_frame(app, cx)
+            .h(px(if app.home.mobile() { 44. } else { 36. }))
+            .px(px(10.))
+            .bg(app.colors.workspace)
+            .child(
+                div().min_w(px(0.)).flex_1().child(
+                    ui::text_input(app, self.name)
+                        .auto_focus(true)
+                        .on_submit(move |_, cx| self.finish_rename(app, cx)),
+                ),
+            )
+    }
+
+    pub(super) fn rename_dialog(self, app: App) -> solor::AnyElement {
+        #[cfg(any(target_os = "android", target_family = "wasm"))]
+        if app.home.read_only() {
+            use crate::home::phone;
+            return phone::sheet(app, self.rename)
+                .content(move |cx| {
+                    phone::name_form(
+                        app,
+                        t("rename").to_owned(),
+                        self.rename_field(app, cx),
+                        actions(app, self.rename, false, cx),
+                    )
+                })
+                .into_element();
+        }
         dialog(app, self.rename, 340.)
             .title(t("rename"))
             .auto_focus_surface(false)
-            .body(move || {
-                component(move |cx| {
-                    ui::input_frame(app, cx)
-                        .h(px(36.))
-                        .px(px(10.))
-                        .bg(app.colors.workspace)
-                        .child(
-                            ui::text_input(app, self.name)
-                                .auto_focus(true)
-                                .on_submit(move |_, cx| self.finish_rename(app, cx)),
-                        )
-                })
-            })
+            .body(move || component(move |cx| self.rename_field(app, cx)))
             .footer(move || component(move |cx| actions(app, self.rename, false, cx)))
+            .into_element()
     }
 
     pub(super) fn delete_dialog(self, app: App) -> Dialog {

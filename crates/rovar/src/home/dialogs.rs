@@ -176,6 +176,10 @@ impl Prompts {
                     FolderError::NotEmpty => "folder-not-empty",
                     FolderError::Cycle => "folder-cycle",
                 };
+                if app.home.read_only() && *cx.read(app.panels.viewport_height)? < 180. {
+                    // A landscape IME leaves only enough space for the name field.
+                    cx.focus(app.focus)?;
+                }
                 cx.set(self.error, t(message).to_owned())
             }
         }
@@ -279,28 +283,30 @@ impl Prompts {
                     Mode::Create(parent, Some(target)) => Some(Mode::Move(target.clone(), *parent)),
                     _ => None,
                 };
-                panel
-                    .child(
-                        ui::input_frame(app, cx).h(px(44.)).px(px(12.)).child(
-                            div().min_w(px(0.)).flex_1().child(
-                                ui::text_input(app, self.name)
-                                    .placeholder(t("folder-name"))
-                                    .auto_focus(true)
-                                    .on_change(move |_, cx| cx.set(self.error, String::new()))
-                                    .on_submit(move |_, cx| self.confirm(app, cx)),
-                            ),
-                        ),
-                    )
-                    .child(ui::dialog_choices(
-                        app,
-                        cx,
-                        ("cancel", move |cx| match &previous {
-                            Some(mode) => self.begin(app, cx, mode.clone()),
-                            None => self.close(app, cx),
-                        }),
-                        (confirm, move |cx| self.confirm(app, cx)),
-                        false,
-                    ))
+                let field = ui::input_frame(app, cx).h(px(44.)).px(px(12.)).child(
+                    div().min_w(px(0.)).flex_1().child(
+                        ui::text_input(app, self.name)
+                            .placeholder(t("folder-name"))
+                            .auto_focus(true)
+                            .on_change(move |_, cx| cx.set(self.error, String::new()))
+                            .on_submit(move |_, cx| self.confirm(app, cx)),
+                    ),
+                );
+                let actions = ui::dialog_choices(
+                    app,
+                    cx,
+                    ("cancel", move |cx| match &previous {
+                        Some(mode) => self.begin(app, cx, mode.clone()),
+                        None => self.close(app, cx),
+                    }),
+                    (confirm, move |cx| self.confirm(app, cx)),
+                    false,
+                );
+                #[cfg(any(target_os = "android", target_family = "wasm"))]
+                if app.home.read_only() {
+                    return super::phone::name_form(app, title, field, actions);
+                }
+                panel.child(field).child(actions)
             }
             Mode::Remove(id) => {
                 if folders.has_items(*id) {

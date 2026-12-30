@@ -179,6 +179,21 @@ pub(super) fn bind(
     player: SnapshotTransition,
     root: Div,
 ) -> Div {
+    // The name editor receives focus as the prompt opens, without a tap on
+    // the text field. Request the IME once so Back can still dismiss it.
+    let naming = cx
+        .derived(move |r| {
+            Ok(*r.read(app.typing)?
+                && (*r.read(app.records.rename)? || *r.read(app.home.prompts.open)?))
+        })
+        .expect("file name focus");
+    let keyboard = window.clone();
+    cx.subscribe(naming, move |&focused| {
+        if focused && let Err(error) = keyboard.set_soft_keyboard_visible(true) {
+            log::warn!("Could not show the keyboard for the file name: {error}");
+        }
+    })
+    .expect("Android keyboard request");
     let enabled = cx
         .derived(move |r| {
             Ok(!app.settings_open(r)?
