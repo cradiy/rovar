@@ -259,13 +259,19 @@ pub(crate) fn overlay(app: App, cx: &mut Context<'_>) -> Div {
             Ok(())
         });
     let surface = viewport_events(surface, move |pointer, delta, cx| {
-        let factor = match delta {
-            ViewDelta::Scroll(delta) => (delta.y * 0.004).exp(),
-            ViewDelta::Pinch(scale) => scale,
+        let (factor, shift) = match delta {
+            ViewDelta::Scroll(delta) => ((delta.y * 0.004).exp(), Point::default()),
+            ViewDelta::Pinch { scale, pan } => (scale, pan),
         };
-        if cx.read(pan)?.is_none() && factor != 1. {
+        if cx.read(pan)?.is_none() && (factor != 1. || shift != Point::default()) {
             let anchor = world(cx, pointer.content_position())?;
-            update(app, cx, |crop| crop.zoom(factor, Some(anchor)))?;
+            let shift = shift / cx.read(app.state)?.editor().map_or(1., |e| e.view.zoom);
+            update(app, cx, |crop| {
+                crop.zoom(factor, Some(anchor - shift));
+                if shift != Point::default() {
+                    crop.pan(crop.image.placement, shift);
+                }
+            })?;
         }
         Ok(())
     });
