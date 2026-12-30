@@ -4558,6 +4558,7 @@ dependencies = [
  "rovar-format",
  "rovar-i18n",
  "rovar-storage",
+ "rustls",
  "semver",
  "serde",
  "serde_json",
@@ -4566,6 +4567,7 @@ dependencies = [
  "tokio",
  "web-sys",
  "web-time",
+ "webpki-roots",
  "whoami",
 ]
 
