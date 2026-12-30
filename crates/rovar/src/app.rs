@@ -1,5 +1,9 @@
 #[cfg(any(unix, windows))]
 mod agent;
+#[cfg(target_os = "android")]
+mod android;
+#[cfg(target_os = "android")]
+pub(crate) use android::Preview;
 mod comparison;
 mod library;
 mod open_error;
@@ -91,6 +95,8 @@ pub struct App {
     pub assets: assets::Panel,
     pub settings_section: Signal<settings::Section>,
     pages: solor::NavigationStack<Page>,
+    #[cfg(target_os = "android")]
+    pub(crate) preview: Signal<Option<Preview>>,
 }
 
 #[derive(Clone, Copy)]
@@ -1241,7 +1247,14 @@ fn workspace(
             server_rows,
             images,
         };
-        let pages = cx.navigation_stack(Page::Workspace(FocusHandle::new()));
+        let root = Page::Workspace(FocusHandle::new());
+        #[cfg(target_os = "android")]
+        let pages = {
+            let window = window.clone();
+            cx.navigation_stack_with_transition(root, move |action| android::slide(&window, action))
+        };
+        #[cfg(not(target_os = "android"))]
+        let pages = cx.navigation_stack(root);
         let settings_section = cx.signal(settings::Section::General);
         #[cfg(any(unix, windows))]
         let (endpoint, agent) = agent::start(cx, documents.clone(), window.clone());
@@ -1257,6 +1270,9 @@ fn workspace(
             .expect("workspace activity");
         #[cfg(any(unix, windows))]
         let updates = settings::Updates::start(cx, state, initial);
+        // Android also consults the close guard for system Back. At Home the
+        // Activity must be free to return to the launcher without closing tabs.
+        #[cfg(not(target_os = "android"))]
         window.set_close_guard(move || tx.try_send(Request::Quit).is_err());
         cx.spawn(move |cx| async move {
             if !unlisted.is_empty() {
@@ -1409,6 +1425,8 @@ fn workspace(
                     assets: assets::Panel::new(cx, state),
                     settings_section,
                     pages,
+                    #[cfg(target_os = "android")]
+                    preview: cx.signal(None),
                     error: errors,
                     open_failed,
                     player: cx.signal(None),
@@ -1569,7 +1587,8 @@ fn shell(app: App, cx: &mut Context<'_>, frame: &chrome::Frame) -> solor::Div {
         }
         Ok(())
     });
-    root.w_full()
+    let root = root
+        .w_full()
         .h_full()
         .items_stretch()
         .min_h(px(0.))
@@ -1688,6 +1707,10 @@ fn shell(app: App, cx: &mut Context<'_>, frame: &chrome::Frame) -> solor::Div {
                 app.colors,
                 chrome::titlebar(app, cx).inert(
                     cx.derived(move |r| {
+                        #[cfg(target_os = "android")]
+                        if r.read(app.preview)?.is_some() {
+                            return Ok(true);
+                        }
                         Ok(r.read(app.player)?.is_some() || r.read(state)?.comparison.is_some())
                     })
                     .expect("titlebar activity"),
@@ -1695,16 +1718,26 @@ fn shell(app: App, cx: &mut Context<'_>, frame: &chrome::Frame) -> solor::Div {
             ),
         )
         .child(sync::status(app, cx))
-        .child(ui::error_banner(app))
-        .child_match(view, move |view| {
-            Some(match view {
-                View::Home => component(move |cx| home::view(app, cx)).into_element(),
-                View::Loading(_) => component(move |cx| app.load_tab(cx)).into_element(),
-                View::Comparison => app.page(comparison_page(app)).into_element(),
-                View::Deleted => component(move |cx| sync::deleted_view(app, cx)).into_element(),
-                View::Editor => app.page(editor_page(app)).into_element(),
-            })
+        .child(ui::error_banner(app));
+    let render = move |view: &View| {
+        Some(match view {
+            #[cfg(target_os = "android")]
+            View::Home => return None,
+            #[cfg(not(target_os = "android"))]
+            View::Home => component(move |cx| home::view(app, cx)).into_element(),
+            View::Loading(_) => component(move |cx| app.load_tab(cx)).into_element(),
+            View::Comparison => app.page(comparison_page(app)).into_element(),
+            View::Deleted => component(move |cx| sync::deleted_view(app, cx)).into_element(),
+            View::Editor => app.page(editor_page(app)).into_element(),
         })
+    };
+    #[cfg(not(target_os = "android"))]
+    let content = root.child_match(view, render);
+    #[cfg(target_os = "android")]
+    let content = android::documents(app, cx, div().child_match(view, render));
+    #[cfg(target_os = "android")]
+    let player_motion = motion.clone();
+    let content = content
         .child(app.imports.status(app))
         .child(app.records.rename_dialog(app))
         .child(app.imports.dialog(app))
@@ -1714,16 +1747,29 @@ fn shell(app: App, cx: &mut Context<'_>, frame: &chrome::Frame) -> solor::Div {
         .child(crate::servers::dialog(app))
         .child(crate::servers::spaces::dialog(app))
         .child_when(app.player.map(Option::is_some), move || {
-            div()
-                .absolute()
-                .inset(px(0.))
-                .top(px(46.))
+            let layer = div().absolute().inset(px(0.));
+            #[cfg(not(target_os = "android"))]
+            let layer = layer.top(px(46.));
+            #[cfg(target_os = "android")]
+            let layer = layer.display(
+                app.preview
+                    .map(|p| ui::show(!matches!(p, Some(Preview::Editor)))),
+            );
+            layer
                 .items_stretch()
                 .bg(app.colors.workspace)
                 .on_pointer_down(|_, _| Ok(()))
                 .child(app.page(presentation_page(app, motion.clone())))
-        })
-        .child(ui::overlay(app))
+        });
+    #[cfg(target_os = "android")]
+    let content = root.child(android::bind(
+        app,
+        cx,
+        &frame.window,
+        player_motion,
+        content,
+    ));
+    content.child(ui::overlay(app))
 }
 
 #[solor::lazy_page(presentation)]
@@ -1739,9 +1785,17 @@ fn comparison_page(app: App) -> impl Render {
 #[solor::lazy_page(editor)]
 fn editor_page(app: App) -> impl Render {
     component(move |cx| {
+        #[cfg(not(target_os = "android"))]
         let visible = app
             .player
             .derived(cx, Option::is_none)
+            .expect("editor visibility");
+        #[cfg(target_os = "android")]
+        let visible = cx
+            .derived(move |r| {
+                Ok(r.read(app.player)?.is_none()
+                    || matches!(r.read(app.preview)?, Some(Preview::Editor)))
+            })
             .expect("editor visibility");
         div()
             .visible_when(visible)

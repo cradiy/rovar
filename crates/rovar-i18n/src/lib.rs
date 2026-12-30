@@ -135,8 +135,11 @@ fn catalogs() -> &'static Catalogs {
 
 static MODIFIER: OnceLock<&'static str> = OnceLock::new();
 
+// Android's thread_local! wraps each const value in a generated initializer.
 thread_local! {
+    #[cfg_attr(target_os = "android", expect(clippy::missing_const_for_thread_local))]
     static PREFERENCE: Cell<Language> = const { Cell::new(Language::System) };
+    #[cfg_attr(target_os = "android", expect(clippy::missing_const_for_thread_local))]
     static RESOLVED: Cell<&'static str> = const { Cell::new("en-US") };
 }
 

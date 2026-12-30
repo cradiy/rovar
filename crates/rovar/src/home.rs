@@ -414,7 +414,7 @@ pub struct Files {
     total: Signal<usize>,
     pub(crate) sort: Signal<FileSort>,
     all: Signal<bool>,
-    query: Signal<TextInputState>,
+    pub(crate) query: Signal<TextInputState>,
 }
 
 impl Files {
@@ -436,6 +436,13 @@ impl Files {
 
     pub fn refresh_current(self, app: App, cx: &mut Context<'_>) -> anyhow::Result<()> {
         self.refresh(app, cx, *cx.read(self.page)?)
+    }
+
+    #[cfg(target_os = "android")]
+    pub(crate) fn clear_search(self, app: App, cx: &mut Context<'_>) -> anyhow::Result<()> {
+        cx.focus(app.focus)?;
+        cx.update_in_place(self.query, |q| *q = TextInputState::new(""))?;
+        self.refresh(app, cx, 0)
     }
 
     #[cfg(target_family = "wasm")]

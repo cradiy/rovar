@@ -43,7 +43,7 @@ impl Content {
     }
 }
 
-fn back(app: App, cx: &mut Context<'_>) -> Result<()> {
+pub(crate) fn back(app: App, cx: &mut Context<'_>) -> Result<()> {
     cx.focus(app.focus)?;
     cx.set(app.menu, None)?;
     cx.update_in_place(app.state, |s| {

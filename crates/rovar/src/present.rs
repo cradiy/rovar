@@ -1,4 +1,8 @@
+#[cfg(target_os = "android")]
+mod android;
 mod transition;
+#[cfg(target_os = "android")]
+pub(crate) use android::Back;
 
 use crate::{
     app::App,
@@ -9,7 +13,7 @@ use crate::{
 use anyhow::Result;
 use rovar_core::{
     document::Document,
-    geometry::{Point, point},
+    geometry::{Point, Rect, point},
     presentation::{
         Action, HoverExit, OverlaySettings, SceneChanges, Transition, Trigger,
         scroll::{HoverRegion, Press, State},
@@ -118,19 +122,27 @@ fn stop(app: App, cx: &mut Context<'_>, motion: &SnapshotTransition) -> Result<(
 
 pub fn escape(app: App, cx: &mut Context<'_>, motion: &SnapshotTransition) -> Result<()> {
     if let Some(overlay) = cx.read(app.player)?.as_ref().and_then(|p| p.overlay) {
-        animate(app, cx, motion, overlay.transition, |p| {
-            p.hover = None;
-            p.press = None;
-            p.overlay = None;
-            p.refresh();
-            Ok(())
-        })
+        animate(app, cx, motion, overlay.transition, Player::close_overlay)
     } else {
         stop(app, cx, motion)
     }
 }
 
 impl Player {
+    fn close_overlay(&mut self) -> Result<()> {
+        self.hover = None;
+        self.press = None;
+        self.overlay = None;
+        self.refresh();
+        Ok(())
+    }
+
+    fn previous(&mut self) -> Result<()> {
+        self.hover = None;
+        self.press = None;
+        self.perform(self.frame, Action::Back, Transition::Instant)
+    }
+
     fn root(&self) -> usize {
         self.overlay.map_or(self.frame, |v| v.id)
     }
@@ -141,16 +153,20 @@ impl Player {
         self.playback
             .retain(&self.editor, |id| self.scroll.nodes.contains_key(&id));
     }
-    fn viewport(&self, root: usize) -> Viewport {
+    fn frame_view(&self, frame: usize) -> (Viewport, Rect) {
         let size = self.size.get();
         let (w, h) = (size.width.get(), size.height.get());
         let r = self
             .editor
-            .board_by_id(self.frame)
+            .board_by_id(frame)
             .expect("presentation frame")
             .rect;
         let mut view = Viewport::presentation(r, w, h);
         view.pan += point(w - r.width * view.zoom, h - r.height * view.zoom) * 0.5;
+        (view, r)
+    }
+    fn viewport(&self, root: usize) -> Viewport {
+        let (mut view, r) = self.frame_view(self.frame);
         if let Some(Overlay { id, settings, .. }) = self.overlay.filter(|o| o.id == root)
             && let Some(rect) = self.editor.world_rect(id)
         {
@@ -345,7 +361,14 @@ impl Player {
     }
     fn draw(&self, cx: &mut solor::PaintContext<'_>, app: App) -> Result<()> {
         self.size.set(cx.size);
-        let view = self.viewport(self.frame);
+        let current = (self.frame, self.overlay, &self.scroll);
+        #[cfg(target_os = "android")]
+        let current = match cx.read(app.preview)? {
+            Some(crate::app::Preview::Frame(id, scroll)) => (*id, None, scroll.as_ref()),
+            _ => current,
+        };
+        let (frame, overlay, scroll) = current;
+        let (view, _) = self.frame_view(frame);
         let images = cx.read(app.images)?;
         images.begin_frame(view);
         let media = crate::media::Surface {
@@ -356,15 +379,15 @@ impl Player {
         render::present(
             cx,
             &self.editor,
-            self.frame,
+            frame,
             view,
-            &self.scroll,
+            scroll,
             &self.paragraphs,
             media,
         )?;
-        if let Some(Overlay { id, settings, .. }) = self.overlay {
+        if let Some(Overlay { id, settings, .. }) = overlay {
             if settings.backdrop
-                && let Some(rect) = self.editor.world_rect(self.frame)
+                && let Some(rect) = self.editor.world_rect(frame)
             {
                 let r = render::project(view, rect);
                 cx.fill_rect(
@@ -419,10 +442,28 @@ fn toolbar(app: App, cx: &mut Context<'_>, motion: &SnapshotTransition) -> Div {
     let back = motion.clone();
     let restart = motion.clone();
     let close = motion.clone();
-    let can_back = app
-        .player
-        .derived(cx, |p| p.as_ref().is_some_and(|p| !p.history.is_empty()))
-        .expect("playback history");
+    let frame = cx
+        .derived(move |r| {
+            let Some(p) = r.read(app.player)? else {
+                return Ok((SharedString::default(), false));
+            };
+            let current = (p.frame, !p.history.is_empty());
+            #[cfg(target_os = "android")]
+            let current = match r.read(app.preview)? {
+                Some(crate::app::Preview::Frame(id, _)) if *id != p.frame => {
+                    (*id, p.history.len() > 1)
+                }
+                _ => current,
+            };
+            let (id, can_back) = current;
+            let name = p
+                .editor
+                .board_by_id(id)
+                .map(|b| b.name.clone())
+                .unwrap_or_default();
+            Ok((SharedString::from(name), can_back))
+        })
+        .expect("presentation title and history");
     row()
         .h(px(52.))
         .px(px(12.))
@@ -439,13 +480,10 @@ fn toolbar(app: App, cx: &mut Context<'_>, motion: &SnapshotTransition) -> Div {
                 .bg(c.input)
                 .child(
                     button(cx, c, "arrow-left", 16.)
-                        .opacity(can_back.map(|v| if *v { 1. } else { 0.35 }))
-                        .disabled(can_back.map(|v| !*v))
+                        .opacity(frame.map(|f| if f.1 { 1. } else { 0.35 }))
+                        .disabled(frame.map(|f| !f.1))
                         .on_click(move |cx| {
-                            animate(app, cx, &back, Transition::Instant, |p| {
-                                p.hover = None;
-                                p.perform(p.frame, Action::Back, Transition::Instant)
-                            })
+                            animate(app, cx, &back, Transition::Instant, Player::previous)
                         }),
                 )
                 .child(div().w(px(1.)).h(px(14.)).bg(c.border))
@@ -469,18 +507,7 @@ fn toolbar(app: App, cx: &mut Context<'_>, motion: &SnapshotTransition) -> Div {
                         .bg(c.selected)
                         .child(icon("play", 12.).text_color(c.accent)),
                 )
-                .child(
-                    text(app.player.map(|p| {
-                        SharedString::from(
-                            p.as_ref()
-                                .and_then(|p| p.editor.board_by_id(p.frame))
-                                .map(|b| b.name.clone())
-                                .unwrap_or_default(),
-                        )
-                    }))
-                    .font_weight(500)
-                    .truncate(),
-                ),
+                .child(text(frame.map(|f| f.0.clone())).font_weight(500).truncate()),
         )
         .child(button(cx, c, "x", 16.).on_click(move |cx| stop(app, cx, &close)))
 }

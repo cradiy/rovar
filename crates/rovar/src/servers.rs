@@ -161,6 +161,17 @@ enum Screen {
     SignOut(Server, String),
 }
 
+impl Screen {
+    fn parent(&self) -> Option<Self> {
+        Some(match self {
+            Self::List => return None,
+            Self::Login(form) => Self::Accounts(form.server.clone()),
+            Self::SignOut(server, _) | Self::Account(server, _) => Self::Accounts(server.clone()),
+            Self::Rename(_) | Self::Remove(_) | Self::Accounts(_) => Self::List,
+        })
+    }
+}
+
 #[derive(Clone, Copy)]
 struct Panel {
     app: App,
@@ -171,9 +182,16 @@ struct Panel {
 }
 
 pub fn dialog(app: App) -> Dialog {
-    ui::dialog(app, app.server_dialog, 460.)
+    // The body and its screen are created afresh each time the dialog opens.
+    #[cfg(target_os = "android")]
+    let active = std::rc::Rc::new(std::cell::Cell::new(None::<Panel>));
+    #[cfg(target_os = "android")]
+    let mounted = active.clone();
+    let dialog = ui::dialog(app, app.server_dialog, 460.)
         .accessible_label(t("server-manage"))
         .body(move || {
+            #[cfg(target_os = "android")]
+            let mounted = mounted.clone();
             component(move |cx| {
                 let destination = cx.read(app.server_destination).expect("server destination");
                 let screen = match destination {
@@ -209,6 +227,8 @@ pub fn dialog(app: App) -> Dialog {
                     }
                 };
                 let panel = Panel::new(app, cx, screen);
+                #[cfg(target_os = "android")]
+                mounted.set(Some(panel));
                 div()
                     .items_stretch()
                     .gap(px(14.))
@@ -220,7 +240,23 @@ pub fn dialog(app: App) -> Dialog {
                     })
                     .child(panel.error_label().text_size(px(12.)))
             })
-        })
+        });
+    // Solor dismisses the modal before calling on_close. Keep it open while
+    // navigating within the panel, just like its back arrow.
+    #[cfg(target_os = "android")]
+    let dialog = dialog.on_close(move |cx| {
+        if let Some(panel) = active.get()
+            && let Some(parent) = cx.read(panel.screen)?.parent()
+        {
+            cx.set(app.server_dialog, true)?;
+            if !*cx.read(panel.busy)? {
+                panel.show(cx, parent)?;
+            }
+            return Ok(());
+        }
+        cx.focus(app.focus)
+    });
+    dialog
 }
 
 impl Panel {
@@ -282,13 +318,6 @@ impl Panel {
     fn view(self, cx: &mut Context<'_>, screen: Screen) -> Div {
         let app = self.app;
         let c = app.colors;
-        let back = match &screen {
-            Screen::Login(form) => Screen::Accounts(form.server.clone()),
-            Screen::SignOut(server, _) | Screen::Account(server, _) => {
-                Screen::Accounts(server.clone())
-            }
-            _ => Screen::List,
-        };
         let (label, subtitle) = match &screen {
             Screen::List => ("server-manage", t("server-address-first").to_owned()),
             Screen::Rename(server) => ("server-rename", server.address.clone()),
@@ -301,9 +330,9 @@ impl Panel {
         let mode = cx.signal(session::Mode::Login);
         let header = row()
             .gap(px(12.))
-            .when(
-                !cfg!(target_family = "wasm") && screen != Screen::List,
-                |bar| {
+            .when_some(
+                screen.parent().filter(|_| !cfg!(target_family = "wasm")),
+                |bar, back| {
                     bar.child(
                         ui::button(cx, c, "arrow-left", 18.)
                             .inert(self.busy)

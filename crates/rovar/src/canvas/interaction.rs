@@ -1303,6 +1303,15 @@ pub(crate) fn review(app: App, cx: &mut Context<'_>) -> Div {
     })
 }
 
+pub(crate) fn escape(app: App, cx: &mut Context<'_>) -> Result<()> {
+    cx.update_in_place(app.state, |s| {
+        if let Some((e, g)) = split(s) {
+            g.escape(e);
+            s.reflow(false);
+        }
+    })
+}
+
 pub fn key(app: App, event: &KeyEvent, cx: &mut KeyDownContext<'_>) -> Result<()> {
     let studio = cx.read(app.state)?;
     let Some(editor) = studio.editor() else {
@@ -1349,12 +1358,7 @@ pub fn key(app: App, event: &KeyEvent, cx: &mut KeyDownContext<'_>) -> Result<()
         }
     } else {
         match event.key {
-            Key::Escape => cx.update_in_place(app.state, |s| {
-                if let Some((e, g)) = split(s) {
-                    g.escape(e);
-                    s.reflow(false);
-                }
-            })?,
+            Key::Escape => escape(app, cx)?,
             Key::Space => cx.update_in_place(app.state, |s| s.gesture.space = true)?,
             Key::Digit1 | Key::Character('!') if mods.shift => zoom(app, cx, Zoom::Fit)?,
             Key::Digit2 | Key::Character('@') if mods.shift => zoom(app, cx, Zoom::Selection)?,

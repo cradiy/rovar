@@ -200,7 +200,7 @@ impl Panel {
             },
         )
         .anchored(anchor, position)
-        .dismiss_on_escape(false)
+        .dismiss_on_escape(cfg!(target_os = "android"))
         .consume_outside_pointer(false)
         .ignore_declarer_on_outside_pointer(true)
         .on_dismiss(move |cx| cx.set(self.app.menu, None));

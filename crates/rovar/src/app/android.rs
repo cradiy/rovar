@@ -1,0 +1,292 @@
+//! System Back inside the workspace. Solor owns the IME, overlays and Settings stack.
+use super::{App, comparison};
+use crate::{canvas, home, present, ui};
+use anyhow::Result;
+use rovar_core::{presentation::scroll::State, tools::Tool};
+use solor::{
+    BackEdge, BackEvent, Context, Div, NavigationAction, SnapshotTransition,
+    SnapshotTransitionSpec, Styled, component, div, px, snapshot_transition,
+};
+use solor_platform::WindowHandle;
+use std::{cell::Cell, time::Duration};
+
+pub(super) fn slide(window: &WindowHandle, action: NavigationAction) -> SnapshotTransitionSpec {
+    let mut spec = solor_effects::page_slide_with_radius(action, px(24.));
+    spec.duration = spec.duration.mul_f32(window.animation_scale());
+    spec
+}
+
+struct Workspace {
+    app: App,
+    window: WindowHandle,
+    player: SnapshotTransition,
+    motion: SnapshotTransition,
+    gesture: Cell<Option<Swipe>>,
+    rollback: Cell<Option<Swipe>>,
+}
+
+pub(crate) enum Preview {
+    Home,
+    Editor,
+    Frame(usize, Box<State>),
+}
+
+// Keep the editor mounted during a swipe. A successful return reuses the
+// previewed library, while cancelling restores the same editor attachment.
+pub(super) fn documents(app: App, cx: &mut Context<'_>, document: Div) -> Div {
+    let home = cx
+        .derived(move |r| {
+            Ok(r.read(app.state)?.tab().is_none()
+                || matches!(r.read(app.preview)?, Some(Preview::Home)))
+        })
+        .expect("library visibility");
+    div()
+        .flex_1()
+        .min_h(px(0.))
+        .bg(app.colors.workspace)
+        .items_stretch()
+        .child_when(home, move || component(move |cx| home::view(app, cx)))
+        .child(
+            document
+                .flex_1()
+                .min_h(px(0.))
+                .items_stretch()
+                .display(home.map(|v| ui::show(!v))),
+        )
+}
+
+#[derive(Clone, Copy, PartialEq)]
+enum Target {
+    Player(present::Back),
+    Sidebar,
+    Menu,
+    Scrub,
+    Search,
+    Input,
+    Crop,
+    Tool,
+    Comparison,
+    Selection,
+    Home(uuid::Uuid),
+}
+
+impl Target {
+    fn current(app: App, cx: &Context<'_>) -> Result<Option<Self>> {
+        let s = cx.read(app.state)?;
+        let g = &s.gesture;
+        let target = if let Some(p) = cx.read(app.player)? {
+            Self::Player(p.back())
+        } else if app.sidebar_dragging(cx)? {
+            Self::Sidebar
+        } else if cx.read(app.menu)?.is_some() {
+            Self::Menu
+        } else if s.scrub.is_some() {
+            Self::Scrub
+        } else if s.tab().is_none() && !cx.read(app.home.query)?.text().is_empty() {
+            Self::Search
+        } else if *cx.read(app.typing)? || g.text.is_some() || g.inline.is_some() {
+            Self::Input
+        } else if g.crop.is_some() {
+            Self::Crop
+        } else if s.comparison.is_some() && g.idle() {
+            Self::Comparison
+        } else if !g.idle()
+            || s.editor()
+                .is_some_and(|e| e.vector_edit.is_some() || e.tools.active(false) != Tool::Move)
+        {
+            Self::Tool
+        } else if s
+            .editor()
+            .or_else(|| s.review_editor())
+            .is_some_and(|e| e.single_selection().is_some() || !e.multi_selection.is_empty())
+        {
+            Self::Selection
+        } else {
+            return Ok(s.tab().map(|tab| Self::Home(tab.token)));
+        };
+        Ok(Some(target))
+    }
+
+    fn commit(self, app: App, cx: &mut Context<'_>, player: &SnapshotTransition) -> Result<()> {
+        match self {
+            Self::Player(back) => back.commit(app, cx, player),
+            Self::Sidebar => app.cancel_sidebar_drag(cx).map(|_| ()),
+            Self::Menu => {
+                app.paint.cancel(app, cx)?;
+                app.paint.dismiss(app, cx)
+            }
+            Self::Scrub => {
+                app.paint.cancel(app, cx)?;
+                app.paint.sync(app, cx)
+            }
+            Self::Search => app.home.clear_search(app, cx),
+            Self::Input => cx.focus(app.focus),
+            Self::Crop => canvas::crop::finish(app, cx, false),
+            Self::Tool => canvas::escape(app, cx),
+            Self::Comparison => comparison::back(app, cx),
+            Self::Selection => cx.update_in_place(app.state, |s| {
+                if let Some(e) = s.editor_mut() {
+                    e.select_layer(None);
+                } else if let Some(e) = s.review_editor_mut() {
+                    e.select_layer(None);
+                }
+            }),
+            Self::Home(_) => {
+                app.save(cx)?;
+                app.select_tab(cx, None)
+            }
+        }
+    }
+
+    fn preview(self, app: App, cx: &Context<'_>) -> Result<Option<Preview>> {
+        Ok(match self {
+            Self::Home(_) => Some(Preview::Home),
+            Self::Player(present::Back::Editor) => Some(Preview::Editor),
+            Self::Player(_) => cx
+                .read(app.player)?
+                .as_ref()
+                .and_then(present::Player::preview_back)
+                .map(|(id, scroll)| Preview::Frame(id, Box::new(scroll))),
+            _ => None,
+        })
+    }
+}
+
+#[derive(Clone, Copy)]
+struct Swipe {
+    target: Target,
+    duration: Duration,
+    start: f32,
+    limit: f32,
+}
+
+pub(super) fn bind(
+    app: App,
+    cx: &mut Context<'_>,
+    window: &WindowHandle,
+    player: SnapshotTransition,
+    root: Div,
+) -> Div {
+    let enabled = cx
+        .derived(move |r| {
+            Ok(!app.settings_open(r)?
+                && (r.read(app.state)?.tab().is_some()
+                    || *r.read(app.typing)?
+                    || !r.read(app.home.query)?.text().is_empty()
+                    || r.read(app.menu)?.is_some()))
+        })
+        .expect("workspace back");
+    let motion = SnapshotTransition::new(cx);
+    let workspace = Workspace {
+        app,
+        window: window.clone(),
+        player,
+        motion: motion.clone(),
+        gesture: Cell::new(None),
+        rollback: Cell::new(None),
+    };
+    snapshot_transition(motion.clone(), root.inert(motion.active_signal()))
+        .flex_1()
+        .min_h(px(0.))
+        .on_back(enabled, move |event, cx| workspace.handle(event, cx))
+}
+
+impl Workspace {
+    fn start(&self, target: Target, edge: Option<BackEdge>, cx: &mut Context<'_>) -> Result<Swipe> {
+        let mut swipe = Swipe {
+            target,
+            duration: Duration::ZERO,
+            start: 0.,
+            limit: 1.,
+        };
+        let Some(edge) = edge.filter(|_| self.window.animation_scale() > 0.) else {
+            return Ok(swipe);
+        };
+        let Some(preview) = target.preview(self.app, cx)? else {
+            return Ok(swipe);
+        };
+        let spec = if matches!(target, Target::Player(present::Back::Overlay(_))) {
+            solor_effects::CrossFade::new()
+                .duration(Duration::from_millis(180).mul_f32(self.window.animation_scale()))
+                .into_spec()
+        } else {
+            // Solor's right-edge preset reserves the second half for the final fade.
+            if edge == BackEdge::Right {
+                swipe.limit = 0.5;
+            }
+            slide(
+                &self.window,
+                NavigationAction::Pop {
+                    edge: Some(edge),
+                    interactive: true,
+                },
+            )
+        };
+        swipe.duration = spec.duration;
+        let destination = self.app.preview;
+        self.motion.start_interactive(cx, spec, move |cx| {
+            cx.update_in_place(destination, |p| *p = Some(preview))
+        })?;
+        Ok(swipe)
+    }
+
+    fn handle(&self, event: BackEvent, cx: &mut Context<'_>) -> Result<()> {
+        let motion = &self.motion;
+        match event {
+            BackEvent::Started { edge } => {
+                let Some(target) = Target::current(self.app, cx)? else {
+                    return Ok(());
+                };
+                // During rollback the live subtree is already the destination.
+                // Reuse the outgoing snapshot and its original progress range.
+                if let Some(mut swipe) = self.gesture.take().or(self.rollback.take())
+                    && motion.is_active()
+                    && cx.read(self.app.preview)?.is_some()
+                    && swipe.target == target
+                {
+                    swipe.start = *cx.read(motion.progress_signal())?;
+                    motion.set_progress(cx, swipe.start)?;
+                    self.gesture.set(Some(swipe));
+                } else {
+                    self.gesture.set(Some(self.start(target, edge, cx)?));
+                }
+            }
+            BackEvent::Progress { progress } => {
+                if let Some(swipe) = self.gesture.get().filter(|s| !s.duration.is_zero()) {
+                    motion
+                        .set_progress(cx, swipe.start + (swipe.limit - swipe.start) * progress)?;
+                }
+            }
+            BackEvent::Committed | BackEvent::Cancelled => {
+                let preview = self.app.preview;
+                let reset = move |cx: &mut Context<'_>| cx.update_in_place(preview, |p| *p = None);
+                let swipe = self.gesture.take();
+                let animated = swipe.filter(|s| !s.duration.is_zero());
+                // A hardware button may commit without a preceding Started.
+                // A swipe must never transfer to a newly exposed target.
+                if event == BackEvent::Committed
+                    && let Some(target) = Target::current(self.app, cx)?
+                    && swipe.is_none_or(|s| s.target == target)
+                {
+                    target.commit(self.app, cx, &self.player)?;
+                    if let Some(swipe) = animated
+                        && cx.read(preview)?.is_some()
+                    {
+                        let remaining = 1. - *cx.read(motion.progress_signal())?;
+                        reset(cx)?;
+                        motion.finish(cx, swipe.duration.mul_f32(remaining))?;
+                    } else if animated.is_some() || motion.is_active() {
+                        // A deferred capture would install a preview after the real navigation.
+                        motion.cancel(cx)?;
+                        reset(cx)?;
+                    }
+                } else if let Some(swipe) = animated {
+                    let progress = *cx.read(motion.progress_signal())?;
+                    self.rollback.set(Some(swipe));
+                    motion.revert(cx, swipe.duration.mul_f32(progress), reset)?;
+                }
+            }
+        }
+        Ok(())
+    }
+}

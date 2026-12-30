@@ -16,6 +16,8 @@ pub(crate) mod vector;
 pub use clipboard::Clipboard;
 pub(crate) use clipboard::copy;
 pub use commands::{Edit, MenuTarget, menu as context_menu};
+#[cfg(target_os = "android")]
+pub(crate) use interaction::escape;
 pub(crate) use interaction::review;
 pub use interaction::{Gesture, ResizeFrame, key, modifiers, select};
 pub use picking::LayerPicker;
