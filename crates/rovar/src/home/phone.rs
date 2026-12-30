@@ -1,20 +1,19 @@
+mod reader;
+pub(crate) use reader::view;
+
 use super::{
     Section,
-    frames::Board,
     workspace::{action, brand, search, source},
 };
 use crate::{
     app::App,
-    canvas::{self, render},
     document::Canvas,
     ui::{Menu, alpha, button, center, icon, menu_button, row},
 };
 use anyhow::Result;
-use rovar_core::presentation::scroll::State;
 use rovar_i18n::t;
 use solor::{Context, Div, Signal, Styled, component, div, px, text};
 use solor_widgets::BottomSheet;
-use std::{cell::Cell, rc::Rc};
 
 #[cfg(target_os = "android")]
 pub(super) fn is_phone() -> bool {
@@ -294,70 +293,6 @@ pub(super) fn header(app: App, cx: &mut Context<'_>, section: Section, wide: boo
     )
 }
 
-pub(crate) fn view(app: App, cx: &mut Context<'_>) -> Div {
-    let c = app.colors;
-    let title = app.state.map(|s| {
-        solor::SharedString::from(s.tab().map(|t| t.file.title.clone()).unwrap_or_default())
-    });
-    let page = app
-        .state
-        .derived(cx, |s| s.editor().map(|e| e.pages.active.clone()))
-        .expect("reader page");
-    let pages = cx.signal(false);
-    div()
-        .flex_1()
-        .min_h(px(0.))
-        .items_stretch()
-        .child(
-            row()
-                .bg(c.panel)
-                .px(px(10.))
-                .h(px(55.))
-                .gap(px(10.))
-                .flex_shrink(0.)
-                .child(
-                    button(cx, c, "arrow-left", 19.)
-                        .size(px(42.))
-                        .on_click(move |cx| app.close_current(cx, false)),
-                )
-                .child(
-                    text(title)
-                        .flex_1()
-                        .min_w(px(0.))
-                        .text_size(px(16.))
-                        .font_weight(600)
-                        .truncate(),
-                )
-                .child(
-                    row()
-                        .rounded(px(15.))
-                        .px(px(10.))
-                        .h(px(28.))
-                        .gap(px(5.))
-                        .bg(c.selected)
-                        .text_color(c.accent)
-                        .child(icon("eye", 14.))
-                        .child(text(t("home-read-only")).text_size(px(12.))),
-                ),
-        )
-        .child_match(page, move |page| {
-            page.as_ref()
-                .map(|_| component(move |cx| reader(app, cx, pages)))
-        })
-        .child(picker(app, pages, None, move |index, cx| {
-            let shaper = cx.text_shaper();
-            cx.update_in_place(app.state, |s| -> Result<()> {
-                if let Some(e) = s.editor_mut()
-                    && let Some(id) = e.pages.entries.get(index).map(|p| p.page.id.clone())
-                {
-                    e.switch_page(&id, canvas::measure(&shaper))?;
-                }
-                Ok(())
-            })??;
-            cx.set(pages, false)
-        }))
-}
-
 fn visible(
     editor: &Canvas,
 ) -> impl Iterator<Item = &rovar_core::shape::Artboard<crate::document::Asset>> {
@@ -565,216 +500,4 @@ fn choices(
             51. * count.min(7) as f32,
             |_| 136.,
         ))
-}
-fn reader(app: App, cx: &mut Context<'_>, pages: Signal<bool>) -> Div {
-    let c = app.colors;
-    let boards = cx.signal(false);
-    let index = cx.signal(0usize);
-    let active = cx
-        .derived(move |r| {
-            let i = *r.read(index)?;
-            Ok(r.read(app.state)?.editor().and_then(|e| {
-                let count = visible(e).count();
-                let board = visible(e).nth(i.min(count.saturating_sub(1)))?;
-                Some((board.id, board.name.clone(), i.min(count - 1), count))
-            }))
-        })
-        .expect("reader frame");
-    let start = Rc::new(Cell::new(None));
-    let end = start.clone();
-    let surface = div()
-        .flex_1()
-        .min_h(px(0.))
-        .items_stretch()
-        .child_match(active, move |board| {
-            let Some((id, name, i, count)) = board.clone() else {
-                return Some(
-                    center()
-                        .flex_1()
-                        .child(text(t("home-no-frames")).text_color(c.muted)),
-                );
-            };
-            Some(
-                div()
-                    .flex_1()
-                    .min_h(px(0.))
-                    .items_stretch()
-                    .child(
-                        row()
-                            .h(px(38.))
-                            .px(px(22.))
-                            .gap(px(10.))
-                            .text_color(c.muted)
-                            .child(
-                                text(format!("{:02}  ·  {name}", i + 1))
-                                    .flex_1()
-                                    .min_w(px(0.))
-                                    .truncate(),
-                            )
-                            .child(text(format!("{} / {count}", i + 1))),
-                    )
-                    .child(component(move |cx| picture(app, cx, id)))
-                    .child(
-                        center()
-                            .h(px(34.))
-                            .gap(px(16.))
-                            .child(
-                                div()
-                                    .size(px(32.))
-                                    .items_center()
-                                    .justify_center()
-                                    .cursor_pointer()
-                                    .opacity(if i > 0 { 1. } else { 0.25 })
-                                    .child(icon("arrow-left", 16.))
-                                    .on_click(move |cx| cx.set(index, i.saturating_sub(1))),
-                            )
-                            .child(
-                                center().gap(px(5.)).children(
-                                    (0..count.min(7))
-                                        .map(move |n| {
-                                            let selected = n
-                                                == i.saturating_sub(
-                                                    i.saturating_sub(3)
-                                                        .min(count.saturating_sub(7)),
-                                                );
-                                            div()
-                                                .rounded(px(4.))
-                                                .h(px(5.))
-                                                .w(px(if selected { 17. } else { 5. }))
-                                                .bg(if selected { c.accent } else { c.border })
-                                        })
-                                        .collect::<Vec<_>>(),
-                                ),
-                            )
-                            .child(
-                                div()
-                                    .size(px(32.))
-                                    .items_center()
-                                    .justify_center()
-                                    .cursor_pointer()
-                                    .opacity(if i + 1 < count { 1. } else { 0.25 })
-                                    .child(icon("arrow-right", 16.))
-                                    .on_click(move |cx| cx.set(index, (i + 1).min(count - 1))),
-                            ),
-                    ),
-            )
-        })
-        .on_pointer_down(move |event, cx| {
-            if event.is_primary_action() {
-                start.set(Some((event.pointer_id(), event.content_position())));
-                cx.capture_pointer();
-            }
-            Ok(())
-        })
-        .on_pointer_up(move |event, cx| {
-            if let Some((pointer, origin)) = end.take()
-                && pointer == event.pointer_id()
-                && let Some((_, _, i, total)) = *cx.read(active)?
-            {
-                let delta = event.content_position();
-                let dx = delta.x.get() - origin.x.get();
-                let dy = delta.y.get() - origin.y.get();
-                if dx.abs() > 46. && dx.abs() > dy.abs() {
-                    cx.set(
-                        index,
-                        if dx > 0. {
-                            i.saturating_sub(1)
-                        } else {
-                            (i + 1).min(total - 1)
-                        },
-                    )?;
-                }
-            }
-            Ok(())
-        });
-    let tool = |glyph, label| {
-        center()
-            .h(px(46.))
-            .flex_1()
-            .cursor_pointer()
-            .gap(px(6.))
-            .child(icon(glyph, 17.))
-            .child(text(t(label)).text_size(px(13.)).font_weight(550))
-    };
-    div()
-        .flex_1()
-        .min_h(px(0.))
-        .items_stretch()
-        .pb(px(12.))
-        .child(surface)
-        .child(
-            row()
-                .mx(px(16.))
-                .h(px(58.))
-                .bg(c.panel)
-                .border(px(1.))
-                .border_color(c.border)
-                .rounded(px(17.))
-                .flex_shrink(0.)
-                .p(px(6.))
-                .gap(px(5.))
-                .child(tool("files", "pages").on_click(move |cx| cx.set(pages, true)))
-                .child(div().w(px(1.)).h(px(20.)).bg(c.border))
-                .child(
-                    tool("frame", "prototype-frame-target")
-                        .disabled(active.map(Option::is_none))
-                        .on_click(move |cx| cx.set(boards, true)),
-                )
-                .child(
-                    tool("play", "play")
-                        .rounded(px(12.))
-                        .text_color(c.on_accent)
-                        .bg(active
-                            .map(move |b| alpha(c.accent, if b.is_some() { 255 } else { 80 })))
-                        .disabled(active.map(Option::is_none))
-                        .on_click(move |cx| {
-                            let Some((id, name, _, _)) = cx.read(active)?.clone() else {
-                                return Ok(());
-                            };
-                            let Some(tab) = cx.read(app.state)?.tab() else {
-                                return Ok(());
-                            };
-                            let Some(e) = tab.editor() else {
-                                return Ok(());
-                            };
-                            let board = Board {
-                                page: e.pages.active.clone(),
-                                page_name: e.pages.current().page.name.clone(),
-                                id,
-                                name,
-                            };
-                            app.play_from_home(cx, tab.file.clone(), Some(board))
-                        }),
-                ),
-        )
-        .child(picker(app, boards, Some(index), move |i, cx| {
-            cx.set(index, i)?;
-            cx.set(boards, false)
-        }))
-}
-
-fn picture(app: App, cx: &Context<'_>, id: usize) -> Div {
-    let mut scroll = State::default();
-    scroll.active = true;
-    if let Some(editor) = cx.read(app.state).expect("workspace").editor() {
-        scroll.refresh(editor, Some([id, id]));
-    }
-    let cache = canvas::Cache::default();
-    div().flex_1().min_h(px(0.)).paint(move |cx| {
-        let Some(editor) = cx.read(app.state)?.editor() else {
-            return Ok(());
-        };
-        let Some(rect) = editor.world_rect(id) else {
-            return Ok(());
-        };
-        let view = crate::present::fit(rect, cx.size);
-        let images = cx.read(app.images)?;
-        images.begin_frame(view);
-        let media = crate::media::Surface {
-            images,
-            playback: None,
-            colors: app.colors,
-        };
-        render::present(cx, editor, id, view, &scroll, &cache, media)
-    })
 }
