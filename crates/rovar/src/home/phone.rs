@@ -4,6 +4,7 @@ pub(crate) use reader::view;
 use super::{
     Section,
     reading::visible,
+    state::search_text,
     workspace::{action, brand, search, source},
 };
 use crate::{
@@ -219,6 +220,12 @@ pub(super) fn header(app: App, cx: &mut Context<'_>, section: Section, wide: boo
             .when(section != Section::Frames, |d| d.child(create).child(sort))
             .child(pagination(app, cx, None));
     }
+    // A landscape query stays visible after rotating back to portrait.
+    let expanded = cx
+        .derived(move |r| {
+            Ok(*r.read(files.searching)? || !search_text(r.read(files.query)?).is_empty())
+        })
+        .expect("search visibility");
     let header = header
         .child(
             row()
@@ -240,8 +247,9 @@ pub(super) fn header(app: App, cx: &mut Context<'_>, section: Section, wide: boo
                 .child(
                     button(cx, c, "search", 19.)
                         .size(px(44.))
+                        .label(t("home-search-library"))
                         .on_click(move |cx| {
-                            if *cx.read(files.searching)? {
+                            if *cx.read(expanded)? {
                                 files.back(app, cx).map(|_| ())
                             } else {
                                 cx.set(files.searching, true)
@@ -249,7 +257,7 @@ pub(super) fn header(app: App, cx: &mut Context<'_>, section: Section, wide: boo
                         }),
                 ),
         )
-        .child_match(files.searching, move |&active| {
+        .child_match(expanded, move |&active| {
             active.then(|| component(move |cx| search(app, cx)))
         });
     if section == Section::Frames {

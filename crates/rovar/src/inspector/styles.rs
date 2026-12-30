@@ -512,9 +512,12 @@ pub(super) fn view(app: App, cx: &mut Context<'_>, stroke: bool) -> Div {
                 ),
         )
         .child(
-            ui::search_input(app, browser.query, t("color-style-search"), move |cx| {
-                browser.refresh(cx)
-            })
+            ui::search_input(
+                app,
+                ui::text_input(app, browser.query)
+                    .placeholder(t("color-style-search"))
+                    .on_change(move |_, cx| browser.refresh(cx)),
+            )
             .px(px(0.)),
         )
         .child(grid(browser, cx))

@@ -632,12 +632,11 @@ pub fn framed_input(app: App, input: solor_widgets::TextInput) -> Div {
     }))
 }
 
-pub fn search_input(
-    app: App,
-    draft: Signal<TextInputState>,
-    hint: &'static str,
-    change: impl Fn(&mut Context<'_>) -> anyhow::Result<()> + 'static,
-) -> Div {
+pub fn search_input(app: App, input: solor_widgets::TextInput) -> Div {
+    #[cfg(target_os = "android")]
+    let input = input
+        .submit_action(solor::text::TextInputAction::Search)
+        .on_submit(move |_, cx| cx.focus(app.focus));
     row()
         .gap(px(8.))
         .px(px(10.))
@@ -645,11 +644,5 @@ pub fn search_input(
         .rounded(px(8.))
         .text_color(app.colors.muted)
         .child(icon("search", 13.))
-        .child(
-            div().flex_1().min_w(px(0.)).child(
-                text_input(app, draft)
-                    .placeholder(hint)
-                    .on_change(move |_, cx| change(cx)),
-            ),
-        )
+        .child(div().flex_1().min_w(px(0.)).child(input))
 }

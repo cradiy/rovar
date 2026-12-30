@@ -1,4 +1,4 @@
-use super::{Section, cards, frames, refresh_button};
+use super::{Section, cards, frames, refresh_button, state::search_text};
 use crate::{
     app::App,
     ui::{self, Menu, alpha, center, icon, menu_button, row, show},
@@ -105,6 +105,8 @@ impl Layout {
 pub fn view(app: App, cx: &mut Context<'_>) -> Div {
     let files = app.home;
     files.refresh_current(app, cx).expect("workspace files");
+    #[cfg(target_os = "android")]
+    files.observe_search(cx, app.state).expect("library search");
     let layout = app
         .panels
         .viewport_width
@@ -460,9 +462,15 @@ fn toolbar(app: App, cx: &mut Context<'_>, mode: Layout, section: Section) -> Di
 pub(super) fn search(app: App, cx: &mut Context<'_>) -> Div {
     let c = app.colors;
     let files = app.home;
-    ui::search_input(app, files.query, t("home-search-library"), move |cx| {
-        files.refresh(app, cx, 0)
-    })
+    let focus = *cx.read(files.searching).expect("search opened")
+        && search_text(cx.read(files.query).expect("query")).is_empty();
+    ui::search_input(
+        app,
+        ui::text_input(app, files.query)
+            .auto_focus(focus)
+            .placeholder(t("home-search-library"))
+            .on_change(move |_, cx| files.refresh(app, cx, 0)),
+    )
     .h(px(44.))
     .min_w(px(0.))
     .bg(c.panel)
@@ -470,8 +478,9 @@ pub(super) fn search(app: App, cx: &mut Context<'_>) -> Div {
     .border_color(c.border)
     .child(
         ui::button(cx, c, "x", 14.)
-            .size(px(22.))
-            .display(files.query.map(|q| show(!q.text().is_empty())))
+            .size(px(36.))
+            .label(t("home-clear-search"))
+            .display(files.query.map(|q| show(!search_text(q).is_empty())))
             .on_click(move |cx| app.home.back(app, cx).map(|_| ())),
     )
 }
@@ -549,7 +558,7 @@ fn empty(app: App, cx: &mut Context<'_>) -> Div {
         .derived(move |r| {
             let key = if r.read(files.probe)?.is_some() {
                 "home-indexing"
-            } else if !r.read(files.query)?.text().is_empty() {
+            } else if !search_text(r.read(files.query)?).is_empty() {
                 "home-no-results"
             } else {
                 match *r.read(files.section)? {
@@ -564,7 +573,8 @@ fn empty(app: App, cx: &mut Context<'_>) -> Div {
         .expect("empty library");
     let can_add = cx
         .derived(move |r| {
-            Ok(r.read(files.section)?.folder().is_some() && r.read(files.query)?.text().is_empty())
+            Ok(r.read(files.section)?.folder().is_some()
+                && search_text(r.read(files.query)?).is_empty())
         })
         .expect("empty folder");
     div()

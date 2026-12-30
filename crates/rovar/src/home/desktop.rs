@@ -458,9 +458,12 @@ pub fn view(app: App, cx: &mut Context<'_>) -> Div {
                 app.home.refresh(app, cx, 0)
             })
     };
-    let search = crate::ui::search_input(app, query, t("home-search"), move |cx| {
-        app.home.refresh(app, cx, 0)
-    })
+    let search = crate::ui::search_input(
+        app,
+        crate::ui::text_input(app, query)
+            .placeholder(t("home-search"))
+            .on_change(move |_, cx| app.home.refresh(app, cx, 0)),
+    )
     .mb(px(8.))
     .w(px(220.))
     .bg(alpha(c.text, 4))

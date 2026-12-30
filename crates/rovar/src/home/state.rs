@@ -9,7 +9,10 @@ use rovar_core::session::FileSort;
 use solor::{
     AsyncContext, Context, ScrollHandle, Signal, SignalVec, layout::Origin, text::TextInputState,
 };
-use std::collections::{BTreeMap, BTreeSet};
+use std::{
+    borrow::Cow,
+    collections::{BTreeMap, BTreeSet},
+};
 use uuid::Uuid;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -151,6 +154,8 @@ pub struct Files {
     pub(crate) sort: Signal<FileSort>,
     pub(crate) section: Signal<Section>,
     pub(crate) query: Signal<TextInputState>,
+    #[cfg(target_os = "android")]
+    applied_query: Signal<String>,
     pub(crate) prompts: Prompts,
 }
 
@@ -184,6 +189,8 @@ impl Files {
             sort: cx.signal(Default::default()),
             section: cx.signal(device.initial()),
             query: cx.signal(TextInputState::new("")),
+            #[cfg(target_os = "android")]
+            applied_query: cx.signal(String::new()),
             prompts: Prompts::new(cx),
         }
     }
@@ -225,6 +232,34 @@ impl Files {
         self.refresh(app, cx, *cx.read(self.page)?)
     }
 
+    // Android's InputConnection writes directly to the text state, including
+    // composing text. It doesn't go through the widget's key-change callback.
+    #[cfg(target_os = "android")]
+    pub(super) fn observe_search(self, cx: &mut Context<'_>, state: Signal<Studio>) -> Result<()> {
+        let pending = cx.derived(move |r| {
+            Ok(search_text(r.read(self.query)?) != *r.read(self.applied_query)?)
+        })?;
+        let (send, receive) = async_channel::bounded(1);
+        cx.subscribe(pending, move |&dirty| {
+            if dirty {
+                let _ = send.try_send(());
+            }
+        })?;
+        cx.spawn(move |cx| async move {
+            while receive.recv().await.is_ok() {
+                // Navigation can already have restored a query, page and offset.
+                if cx.read(pending, |&dirty| dirty)? {
+                    cx.read(self.navigation, |n| n.scroll.scroll_to_percent(0.))??;
+                    cx.set(self.entry_y, solor::px(0.))?;
+                    cx.set(self.page, 0)?;
+                    self.refresh_catalog(state, &cx)?;
+                }
+            }
+            Ok(())
+        });
+        Ok(())
+    }
+
     pub(super) fn scroll(self, cx: &Context<'_>) -> ScrollHandle {
         cx.read(self.navigation)
             .expect("file navigation")
@@ -249,7 +284,7 @@ impl Files {
         let scroll = self.scroll(cx);
         let current = Location {
             page: *cx.read(self.page)?,
-            query: cx.read(self.query)?.text().to_owned(),
+            query: search_text(cx.read(self.query)?).into_owned(),
             offset: scroll.metrics().map(|m| m.offset).unwrap_or_default(),
         };
         let ancestors = {
@@ -277,7 +312,7 @@ impl Files {
     }
 
     pub(crate) fn back(self, app: App, cx: &mut Context<'_>) -> Result<bool> {
-        if *cx.read(self.searching)? || !cx.read(self.query)?.text().is_empty() {
+        if *cx.read(self.searching)? || !search_text(cx.read(self.query)?).is_empty() {
             cx.focus(app.focus)?;
             cx.set(self.searching, false)?;
             cx.update_in_place(self.query, |q| *q = TextInputState::new(""))?;
@@ -332,13 +367,15 @@ impl Files {
         if cx.read(state, |s| s.active.is_some())? {
             return Ok(());
         }
-        let query = cx.read(self.query, |q| q.text().to_owned())?;
+        let query = cx.read(self.query, |q| search_text(q).into_owned())?;
         let section = cx.read(self.section, |v| *v)?;
         let sort = cx.read(self.sort, |v| *v)?;
         let page = cx.read(self.page, |v| *v)?;
         let listing = cx.read(state, |s| {
             Listing::load(s, section, &query, sort, page, self.device, None)
         })?;
+        #[cfg(target_os = "android")]
+        cx.set(self.applied_query, query)?;
         cx.set(self.section, listing.section)?;
         cx.set(self.total, listing.total)?;
         cx.set(self.page, listing.page)?;
@@ -362,15 +399,18 @@ impl Files {
         page: usize,
         reveal: Option<&Target>,
     ) -> Result<()> {
+        let query = search_text(cx.read(self.query)?);
         let listing = Listing::load(
             cx.read(app.state)?,
             *cx.read(self.section)?,
-            cx.read(self.query)?.text(),
+            &query,
             *cx.read(self.sort)?,
             page,
             self.device,
             reveal,
         );
+        #[cfg(target_os = "android")]
+        cx.set(self.applied_query, query.into_owned())?;
         cx.set(self.section, listing.section)?;
         cx.set(self.total, listing.total)?;
         cx.set(self.page, listing.page)?;
@@ -402,6 +442,14 @@ impl Files {
             self.cards.splice(len..previous, [], cx)?;
         }
         Ok(())
+    }
+}
+
+pub(super) fn search_text(input: &TextInputState) -> Cow<'_, str> {
+    if cfg!(target_os = "android") && input.preedit().is_some() {
+        Cow::Owned(input.display_segments().concat())
+    } else {
+        Cow::Borrowed(input.text())
     }
 }
 

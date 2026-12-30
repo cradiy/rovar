@@ -469,6 +469,7 @@ home-from-frames = 从画板播放
 home-frames-short = 播放
 home-web = 此浏览器
 home-search-library = 搜索项目或画板
+home-clear-search = 清空搜索
 home-indexing = 正在查找画板…
 home-no-frames = 暂无可播放的画板
 home-empty-read = 打开 .rovar 文件，开始浏览。
