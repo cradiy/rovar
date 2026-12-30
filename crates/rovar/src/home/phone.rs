@@ -109,7 +109,7 @@ pub(super) fn header(app: App, cx: &mut Context<'_>, section: Section, wide: boo
     let c = app.colors;
     let header = div().items_stretch().gap(px(12.));
     if section == Section::Recent {
-        let my_files = action(app, cx, "folder", "my-files", false, false)
+        let my_files = action(app, cx, "folder", "my-files", wide, false)
             .on_click(move |cx| files.navigate(app, cx, Section::ROOT));
         let frames = action(app, cx, "play", "home-from-frames", true, false)
             .on_click(move |cx| files.navigate(app, cx, Section::Frames));
@@ -117,13 +117,20 @@ pub(super) fn header(app: App, cx: &mut Context<'_>, section: Section, wide: boo
             .on_click(move |cx| app.choose_file(cx));
         if wide {
             return row()
-                .gap(px(9.))
-                .child(menu_button(app, Menu::Application, brand(true)))
+                .gap(px(6.))
+                .child(menu_button(
+                    app,
+                    Menu::Application,
+                    center()
+                        .size(px(44.))
+                        .child(solor::svg("rovar-mark").size(px(25.)).preserve_colors()),
+                ))
                 .child(source(app, cx))
                 .child(search(app, cx).flex_1())
                 .child(my_files)
                 .child(frames)
-                .child(open);
+                .child(open)
+                .child(pagination(app, cx, None));
         }
         let count = files
             .total
@@ -188,7 +195,7 @@ pub(super) fn header(app: App, cx: &mut Context<'_>, section: Section, wide: boo
     let back = button(cx, c, "arrow-left", 19.)
         .size(px(44.))
         .on_click(move |cx| files.back(app, cx).map(|_| ()));
-    let create = action(app, cx, "folder-plus", "folder-new", !wide, false)
+    let create = action(app, cx, "folder-plus", "folder-new", true, false)
         .on_click(move |cx| files.prompts.create(app, cx));
     let sort = menu_button(
         app,
@@ -207,8 +214,10 @@ pub(super) fn header(app: App, cx: &mut Context<'_>, section: Section, wide: boo
                     .min_w(px(0.))
                     .flex_1(),
             )
-            .child(search(app, cx).w(px(230.)));
-        return heading.when(section != Section::Frames, |d| d.child(create).child(sort));
+            .child(search(app, cx).w(px(180.)));
+        return heading
+            .when(section != Section::Frames, |d| d.child(create).child(sort))
+            .child(pagination(app, cx, None));
     }
     let header = header
         .child(
@@ -293,7 +302,10 @@ pub(super) fn header(app: App, cx: &mut Context<'_>, section: Section, wide: boo
     )
 }
 
-pub(super) fn pagination(app: App, cx: &mut Context<'_>, width: Signal<f32>) -> Div {
+// In landscape the same six items need the full height below the header.
+// Moving pagination there preserves the page number when rotating the phone.
+pub(super) fn pagination(app: App, cx: &mut Context<'_>, footer: Option<Signal<f32>>) -> Div {
+    let inline = footer.is_none();
     let c = app.colors;
     let files = app.home;
     let open = cx.signal(false);
@@ -322,21 +334,21 @@ pub(super) fn pagination(app: App, cx: &mut Context<'_>, width: Signal<f32>) -> 
     let at_start = files.page.derived(cx, |p| *p == 0).expect("first page");
     let step = |next: bool| {
         let disabled = if next { at_end } else { at_start };
+        let label = t(if next {
+            "home-page-next"
+        } else {
+            "home-page-previous"
+        });
         row()
+            .label(label)
             .h(px(46.))
+            .when(inline, |r| r.w(px(44.)).justify_center())
             .gap(px(6.))
             .cursor_pointer()
             .disabled(disabled)
             .text_color(disabled.map(move |off| if *off { alpha(c.muted, 105) } else { c.text }))
             .when(!next, |r| r.child(icon("chevron-left", 16.)))
-            .child(
-                text(t(if next {
-                    "home-page-next"
-                } else {
-                    "home-page-previous"
-                }))
-                .text_size(px(13.)),
-            )
+            .when(!inline, |r| r.child(text(label).text_size(px(13.))))
             .when(next, |r| r.child(icon("chevron-right", 16.)))
             .on_click(move |cx| {
                 let current = *cx.read(files.page)?;
@@ -355,17 +367,20 @@ pub(super) fn pagination(app: App, cx: &mut Context<'_>, width: Signal<f32>) -> 
         .flex_shrink(0.)
         .child(
             row()
-                .w(width.map(|w| px(*w)))
-                .border_t(px(1.))
-                .border_color(c.border)
-                .py(px(6.))
+                .when_some(footer, |r, width| {
+                    r.w(width.map(|w| px(*w)))
+                        .border_t(px(1.))
+                        .border_color(c.border)
+                        .py(px(6.))
+                })
                 .justify_between()
                 .child(step(false))
                 .child(
                     center()
                         .h(px(41.))
-                        .gap(px(10.))
-                        .px(px(15.))
+                        .gap(px(if inline { 4. } else { 10. }))
+                        .px(px(if inline { 8. } else { 15. }))
+                        .label(t("home-page-jump"))
                         .rounded(px(10.))
                         .bg(c.input)
                         .cursor_pointer()
@@ -386,6 +401,7 @@ pub(super) fn pagination(app: App, cx: &mut Context<'_>, width: Signal<f32>) -> 
                     heading: "home-page-jump",
                     current,
                     count: len,
+                    columns: if inline { 8 } else { 5 },
                 },
                 move |i| rovar_i18n::message("page-default-name", &[("id", (i + 1).to_string())]),
                 select,
@@ -428,6 +444,7 @@ fn picker(
                 heading,
                 current,
                 count: titles.len(),
+                columns: 1,
             },
             move |i| titles[i].clone(),
             select,
@@ -439,6 +456,7 @@ struct Choices {
     heading: &'static str,
     current: usize,
     count: usize,
+    columns: usize,
 }
 
 fn choices(
@@ -449,26 +467,50 @@ fn choices(
         heading,
         current,
         count,
+        columns,
     }: Choices,
     title: impl Fn(usize) -> String + 'static,
     select: impl Fn(usize, &mut Context<'_>) -> Result<()> + Copy + 'static,
 ) -> Div {
     let c = app.colors;
     let scroll = solor::ListScrollHandle::new();
-    scroll.scroll_to(current, solor::ScrollAlignment::Nearest);
-    let list = solor::uniform_list(count, px(51.), move |index| {
+    let rows = count.div_ceil(columns);
+    scroll.scroll_to(current / columns, solor::ScrollAlignment::Nearest);
+    let choice = move |index| {
         let selected = index == current;
-        row()
-            .gap(px(10.))
-            .px(px(14.))
+        let item = row()
             .h(px(46.))
+            .flex_1()
+            .min_w(px(0.))
             .rounded(px(10.))
+            .cursor_pointer()
+            .on_click(move |cx| select(index, cx));
+        if columns > 1 {
+            return item
+                .label(title(index))
+                .justify_center()
+                .bg(if selected { c.accent } else { c.surface })
+                .text_color(if selected { c.on_accent } else { c.text })
+                .child(text((index + 1).to_string()).font_weight(600));
+        }
+        item.gap(px(10.))
+            .px(px(14.))
             .bg(if selected { c.selected } else { c.surface })
             .text_color(if selected { c.accent } else { c.text })
-            .cursor_pointer()
             .child(text(title(index)).flex_1().min_w(px(0.)).truncate())
             .when(selected, |r| r.child(icon("check", 16.)))
-            .on_click(move |cx| select(index, cx))
+    };
+    let list = solor::uniform_list(rows, px(51.), move |line| {
+        let mut cells = row().gap(px(6.)).w_full();
+        for col in 0..columns {
+            let index = line * columns + col;
+            cells = cells.child(if index < count {
+                choice(index)
+            } else {
+                div().flex_1()
+            });
+        }
+        cells
     })
     .scroll_handle(&scroll)
     .w_full()
@@ -491,7 +533,7 @@ fn choices(
             app,
             &scroll,
             list,
-            51. * count.min(7) as f32,
+            51. * rows.min(7) as f32,
             |_| 136.,
         ))
 }

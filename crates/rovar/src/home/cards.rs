@@ -228,7 +228,7 @@ pub(super) fn folder_art(
         .library
         .directory
         .join("previews");
-    let factor = if compact { 0.50 } else { 1. };
+    let factor = if compact { 0.40 } else { 1. };
     let u = |v: f32| px(v * factor);
     let mut folder = div()
         .w(u(142.))

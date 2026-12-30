@@ -49,8 +49,9 @@ impl Layout {
 
     fn gap(self) -> f32 {
         match self {
-            Self::WidePhone => 8.,
-            Self::Compact | Self::Tablet => 12.,
+            Self::WidePhone => 6.,
+            Self::Compact => 8.,
+            Self::Tablet => 12.,
             Self::Bar => 20.,
         }
     }
@@ -88,7 +89,7 @@ impl Layout {
         } else if self == Self::Tablet {
             (184., 73. + (width - 12.) * 0.5625)
         } else if self.compact() {
-            (136., 73. + (width - 12.) * 0.5625)
+            (128., 73. + (width - 12.) * 0.5625)
         } else {
             (204., 91. + (width - 18.) * 0.5625)
         };
@@ -179,8 +180,9 @@ fn content(app: App, cx: &mut Context<'_>, mode: Layout) -> Div {
                     .items_stretch()
                     .py(px(match mode {
                         Layout::Bar => 23.,
-                        Layout::Compact | Layout::Tablet => 12.,
-                        Layout::WidePhone => 7.,
+                        Layout::Compact => 8.,
+                        Layout::Tablet => 12.,
+                        Layout::WidePhone => 5.,
                     }))
                     .border_b(px(1.))
                     .border_color(c.border)
@@ -201,7 +203,9 @@ fn content(app: App, cx: &mut Context<'_>, mode: Layout) -> Div {
             ),
         )
         .child(list)
-        .child(pagination(app, cx, width, compact));
+        .when(mode != Layout::WidePhone, |body| {
+            body.child(pagination(app, cx, width, compact))
+        });
     let root = div().flex_1().min_h(px(0.)).items_stretch();
     if files.read_only() {
         return root.child(body);
@@ -599,7 +603,7 @@ fn pagination(app: App, cx: &mut Context<'_>, width: Signal<f32>, compact: bool)
     let files = app.home;
     #[cfg(any(target_os = "android", target_family = "wasm"))]
     if files.read_only() {
-        return super::phone::pagination(app, cx, width);
+        return super::phone::pagination(app, cx, Some(width));
     }
     let size = files.section.map(|s| s.page_size(false));
     let range = cx
@@ -698,6 +702,10 @@ mod tests {
     #[test]
     fn cards_fit_the_list_above_the_pager_without_shrinking_touch_targets() {
         for (width, height, phone, section, rows) in [
+            (320., 416., true, Section::Recent, 6.),
+            (320., 416., true, Section::ROOT, 3.),
+            (670., 204., true, Section::Recent, 3.),
+            (670., 204., true, Section::Frames, 3.),
             (864., 232., true, Section::Recent, 3.),
             (800., 940., false, Section::Recent, 3.),
             (800., 940., false, Section::Frames, 8.),
