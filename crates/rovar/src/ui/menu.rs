@@ -530,8 +530,13 @@ fn application(app: App, cx: &mut Context<'_>, popup: Div) -> Div {
                 .is_some_and(|tab| tab.editor().is_some() && !tab.exporting)
         })
         .expect("export available");
-    let mut popup = popup.w(px(264.)).px(px(5.)).border_color(alpha(c.text, 22));
-    let mut choices = Choices::new(app, cx, 34., None);
+    let touch = app.home.mobile();
+    let mut popup = popup
+        .w(px(264.))
+        .px(px(5.))
+        .border_color(alpha(c.text, 22))
+        .when(touch, |p| p.text_size(px(15.)));
+    let mut choices = Choices::new(app, cx, if touch { 48. } else { 34. }, None);
     for (id, glyph, shortcut) in file_items().into_iter().chain(app_items()) {
         if app.home.read_only()
             && matches!(id, "new-document" | "save-document" | "export-document")
@@ -561,9 +566,9 @@ fn application(app: App, cx: &mut Context<'_>, popup: Div) -> Div {
                 }
             }))
             .text_color(enabled.map(move |enabled| if *enabled { c.text } else { c.muted }))
-            .child(icon(glyph, 15.))
+            .child(icon(glyph, if touch { 18. } else { 15. }))
             .child(div().flex_1().min_w(px(0.)).child(text(t(id)).truncate()))
-            .children(shortcut.map(|keys| {
+            .children(shortcut.filter(|_| !touch).map(|keys| {
                 text(shortcut_label(keys))
                     .text_size(px(10.))
                     .text_color(c.muted)

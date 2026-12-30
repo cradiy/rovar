@@ -140,13 +140,13 @@ fn styled_select(
             s.border_color = c.border;
         })
         .option_style_with(move |s, state| {
-            s.min_height = px(28.);
+            s.min_height = px(if app.home.mobile() { 44. } else { 28. });
             s.padding_x = px(8.);
             s.padding_y = px(3.);
             s.radius = px(5.);
             s.check_size = px(14.);
             s.check_fg = c.accent;
-            s.font_size = px(12.);
+            s.font_size = px(if app.home.mobile() { 14. } else { 12. });
             if state.disabled {
                 s.cursor = solor::style::Cursor::Default;
                 s.fg = c.muted;

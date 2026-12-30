@@ -128,34 +128,63 @@ fn choice(
     value: &str,
     options: impl IntoIterator<Item = SelectOption>,
 ) -> Div {
+    let touch = app.home.mobile();
+    let field = field::select(app, value, options)
+        .style_with_cx(move |style, _, _| {
+            style.height = px(if touch { 46. } else { 34. });
+            style.radius = px(if touch { 10. } else { 6. });
+            if touch {
+                style.font_size = px(15.);
+                style.padding_x = px(13.);
+            }
+            Ok(())
+        })
+        .on_change(move |value, cx| {
+            if key == "language"
+                && let Some(lang) = Language::available()
+                    .into_iter()
+                    .find(|l| l.id() == value.as_str())
+            {
+                rovar_i18n::set_language(lang);
+            }
+            app.preference(cx, key, value.as_str())
+        });
+    if app.home.read_only() {
+        return div()
+            .items_stretch()
+            .gap(px(9.))
+            .child(
+                row()
+                    .gap(px(8.))
+                    .child(
+                        icon(
+                            if key == "language" {
+                                "languages"
+                            } else {
+                                "palette"
+                            },
+                            17.,
+                        )
+                        .text_color(app.colors.muted),
+                    )
+                    .child(text(t(label)).font_weight(550)),
+            )
+            .child(field);
+    }
     row()
         .justify_between()
         .gap(px(20.))
         .child(text(t(label)))
         .child(
-            div().w(px(230.)).child(
-                field::select(app, value, options)
-                    .style_with_cx(|style, _, _| {
-                        style.height = px(34.);
-                        style.radius = px(6.);
-                        Ok(())
-                    })
-                    .on_change(move |value, cx| {
-                        if key == "language"
-                            && let Some(lang) = Language::available()
-                                .into_iter()
-                                .find(|l| l.id() == value.as_str())
-                        {
-                            rovar_i18n::set_language(lang);
-                        }
-                        app.preference(cx, key, value.as_str())
-                    }),
-            ),
+            div()
+                .w(px(230.))
+                .when(touch, |d| d.max_w(percent(62.)))
+                .child(field),
         )
 }
 
-fn general(app: App) -> Div {
-    card(app.colors).child(choice(
+fn language(app: App) -> Div {
+    choice(
         app,
         "language",
         "language",
@@ -163,7 +192,22 @@ fn general(app: App) -> Div {
         Language::available()
             .into_iter()
             .map(|lang| SelectOption::new(lang.id(), lang.label())),
-    ))
+    )
+}
+
+fn theme(app: App, config: &serde_json::Value) -> Div {
+    choice(
+        app,
+        "settings-theme",
+        "theme",
+        config["theme"].as_str().unwrap_or("system"),
+        [
+            ("system", "theme-system"),
+            ("light", "theme-light"),
+            ("dark", "theme-dark"),
+        ]
+        .map(|(value, key)| SelectOption::new(value, t(key))),
+    )
 }
 
 fn appearance(app: App, cx: &mut Context<'_>, window_mode: Mode) -> Div {
@@ -175,20 +219,10 @@ fn appearance(app: App, cx: &mut Context<'_>, window_mode: Mode) -> Div {
         .config
         .clone();
     let config = &shared.borrow();
-    let mut content = div().items_stretch().gap(px(28.)).child(
-        card(c).child(choice(
-            app,
-            "settings-theme",
-            "theme",
-            config["theme"].as_str().unwrap_or("system"),
-            [
-                ("system", "theme-system"),
-                ("light", "theme-light"),
-                ("dark", "theme-dark"),
-            ]
-            .map(|(value, key)| SelectOption::new(value, t(key))),
-        )),
-    );
+    let mut content = div()
+        .items_stretch()
+        .gap(px(28.))
+        .child(card(c).child(theme(app, config)));
     if cfg!(target_os = "linux") {
         let family = typography::family_name(font(config)).to_owned();
         let mode = Mode::from_config(config);
@@ -263,7 +297,7 @@ fn appearance(app: App, cx: &mut Context<'_>, window_mode: Mode) -> Div {
 
 fn about(app: App) -> Div {
     let c = app.colors;
-    let info = card(c)
+    let info = div()
         .gap(px(5.))
         .child(text(format!("Rovar {}", env!("CARGO_PKG_VERSION"))))
         .child(
@@ -275,6 +309,21 @@ fn about(app: App) -> Div {
             .text_size(px(11.))
             .text_color(c.muted),
         );
+    let info = if app.home.read_only() {
+        card(c).p(px(17.)).child(
+            row()
+                .gap(px(13.))
+                .child(
+                    solor::svg("rovar-mark")
+                        .w(px(36.))
+                        .h(px(36.))
+                        .preserve_colors(),
+                )
+                .child(info),
+        )
+    } else {
+        card(c).child(info)
+    };
     #[cfg(any(unix, windows))]
     let info = info.child(app.updates.panel(app));
     info
@@ -308,7 +357,7 @@ fn entry(cx: &mut Context<'_>, c: Palette, active: impl Into<solor::style::Prope
 fn section_view(app: App, cx: &mut Context<'_>, section: Section, mode: Mode) -> Div {
     let (_, title, description) = section.labels();
     let content = match section {
-        Section::General => general(app),
+        Section::General => card(app.colors).child(language(app)),
         Section::Appearance => appearance(app, cx, mode),
         #[cfg(any(unix, windows))]
         Section::Ai => skill::panel(app, cx),
@@ -338,10 +387,50 @@ fn section_view(app: App, cx: &mut Context<'_>, section: Section, mode: Mode) ->
         )
 }
 
-pub fn view(app: App, cx: &mut Context<'_>, frame: &Frame) -> Div {
+fn phone(app: App, cx: &mut Context<'_>) -> Div {
+    let c = app.colors;
+    let config = &cx
+        .read(app.state)
+        .expect("preferences")
+        .library
+        .config
+        .borrow();
+    let heading = |key| {
+        text(t(key))
+            .font_weight(600)
+            .text_size(px(15.))
+            .text_color(c.muted)
+    };
+    div()
+        .flex_1()
+        .min_h(px(0.))
+        .overflow_y_scroll()
+        .items_center()
+        .p(px(18.))
+        .child(
+            div()
+                .items_stretch()
+                .w_full()
+                .max_w(px(540.))
+                .gap(px(12.))
+                .flex_shrink(0.)
+                .text_size(px(15.))
+                .child(heading("settings-general"))
+                .child(
+                    card(c)
+                        .p(px(17.))
+                        .gap(px(20.))
+                        .child(language(app))
+                        .child(theme(app, config)),
+                )
+                .child(heading("settings-about").mt(px(12.)))
+                .child(about(app)),
+        )
+}
+
+fn sections(app: App, cx: &mut Context<'_>, mode: Mode) -> Div {
     let c = app.colors;
     let active = app.settings_section;
-    let mode = frame.mode;
     let mut sidebar = div()
         .items_stretch()
         .gap(px(4.))
@@ -353,12 +442,14 @@ pub fn view(app: App, cx: &mut Context<'_>, frame: &Frame) -> Div {
         .border_color(alpha(c.text, 13))
         .py(px(24.))
         .px(px(16.))
-        .child(
-            div()
-                .px(px(12.))
-                .mb(px(22.))
-                .child(text(t("settings")).font_weight(600).text_size(px(20.))),
-        );
+        .when(!app.home.mobile(), |d| {
+            d.child(
+                div()
+                    .px(px(12.))
+                    .mb(px(22.))
+                    .child(text(t("settings")).font_weight(600).text_size(px(20.))),
+            )
+        });
     for section in [
         Section::General,
         Section::Appearance,
@@ -369,6 +460,7 @@ pub fn view(app: App, cx: &mut Context<'_>, frame: &Frame) -> Div {
         let (glyph, title, _) = section.labels();
         sidebar = sidebar.child(
             entry(cx, c, active.map(move |current| *current == section))
+                .when(app.home.mobile(), |item| item.h(px(48.)))
                 .child(icon(glyph, 16.))
                 .child(text(t(title)))
                 .on_click(move |cx| {
@@ -378,14 +470,20 @@ pub fn view(app: App, cx: &mut Context<'_>, frame: &Frame) -> Div {
                 }),
         );
     }
-    let back = entry(cx, c, false)
-        .gap(px(8.))
-        .px(px(10.))
-        .h(px(32.))
-        .child(icon("arrow-left", 16.))
-        .child(text(t("settings-back")))
-        .on_click(move |cx| app.back(cx));
     div()
+        .flex_1()
+        .min_h(px(0.))
+        .flex_row()
+        .items_stretch()
+        .child(sidebar)
+        .child_match(active, move |&section| {
+            Some(component(move |cx| section_view(app, cx, section, mode)))
+        })
+}
+
+pub fn view(app: App, cx: &mut Context<'_>, frame: &Frame) -> Div {
+    let c = app.colors;
+    let root = div()
         .w_full()
         .h_full()
         .items_stretch()
@@ -410,19 +508,40 @@ pub fn view(app: App, cx: &mut Context<'_>, frame: &Frame) -> Div {
                 cx.prevent_default();
             }
             Ok(())
-        })
-        .child(frame.bar(c, row().pl(px(16.)).child(back)))
-        .child(ui::error_banner(app))
-        .child(
-            div()
-                .flex_1()
-                .min_h(px(0.))
-                .flex_row()
-                .items_stretch()
-                .child(sidebar)
-                .child_match(active, move |&section| {
-                    Some(component(move |cx| section_view(app, cx, section, mode)))
-                }),
+        });
+    let root = if app.home.mobile() {
+        root.child(
+            row()
+                .h(px(56.))
+                .px(px(9.))
+                .gap(px(10.))
+                .flex_shrink(0.)
+                .bg(c.panel)
+                .border_b(px(1.))
+                .border_color(c.border)
+                .child(
+                    ui::button(cx, c, "arrow-left", 20.)
+                        .size(px(48.))
+                        .label(t("settings-back"))
+                        .on_click(move |cx| app.back(cx)),
+                )
+                .child(text(t("settings")).font_weight(600).text_size(px(18.))),
         )
+    } else {
+        let back = entry(cx, c, false)
+            .gap(px(8.))
+            .px(px(10.))
+            .h(px(32.))
+            .child(icon("arrow-left", 16.))
+            .child(text(t("settings-back")))
+            .on_click(move |cx| app.back(cx));
+        root.child(frame.bar(c, row().pl(px(16.)).child(back)))
+    };
+    root.child(ui::error_banner(app))
+        .child(if app.home.read_only() {
+            phone(app, cx)
+        } else {
+            sections(app, cx, frame.mode)
+        })
         .child(ui::overlay(app))
 }
