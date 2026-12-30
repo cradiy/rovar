@@ -58,6 +58,7 @@ struct Resize {
 #[derive(Clone, Copy)]
 pub struct Controls {
     pub viewport_width: Signal<f32>,
+    pub viewport_height: Signal<f32>,
     pub view: Signal<State>,
     resize: Signal<Option<Resize>>,
     pub resizing: Signal<bool>,
@@ -71,6 +72,9 @@ impl Controls {
         let viewport_width = metrics
             .derived(cx, |m| m.map_or(1200., |v| v.viewport.width.get()))
             .expect("window width");
+        let viewport_height = metrics
+            .derived(cx, |m| m.map_or(800., |v| v.viewport.height.get()))
+            .expect("window height");
         let resize = cx.signal(None::<Resize>);
         let view = cx
             .derived(move |r| {
@@ -97,6 +101,7 @@ impl Controls {
         (
             Self {
                 viewport_width,
+                viewport_height,
                 view,
                 resize,
                 resizing,

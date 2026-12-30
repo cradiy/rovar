@@ -1,13 +1,12 @@
-use super::{Section, cards::tone, catalog::Target, cover_image};
+mod picker;
+
+use super::{Section, catalog::Target};
 use crate::{
     app::App,
-    ui::{self, center, icon, row},
+    ui::{self, row},
 };
 use anyhow::Result;
-use rovar_core::session::{
-    FileSort,
-    folders::{Folder, FolderError, Folders},
-};
+use rovar_core::session::folders::FolderError;
 use rovar_i18n::{message, t};
 use solor::{
     Context, Div, IntoElement, Signal, Styled, component, div, px, text, text::TextInputState,
@@ -95,8 +94,12 @@ impl Prompts {
     }
 
     fn confirm(self, app: App, cx: &mut Context<'_>) -> Result<()> {
-        let s = cx.read(app.state)?;
         let mode = cx.read(self.mode)?.clone();
+        self.apply(app, cx, mode)
+    }
+
+    fn apply(self, app: App, cx: &mut Context<'_>, mode: Mode) -> Result<()> {
+        let s = cx.read(app.state)?;
         let name = cx.read(self.name)?.text();
         let source = s.source_id();
         let mut session = s.library.session.borrow_mut();
@@ -178,17 +181,6 @@ impl Prompts {
         }
     }
 
-    fn move_here(
-        self,
-        app: App,
-        cx: &mut Context<'_>,
-        target: Target,
-        id: Option<Uuid>,
-    ) -> Result<()> {
-        cx.set(self.mode, Mode::Move(target, id))?;
-        self.confirm(app, cx)
-    }
-
     pub(crate) fn dialog(self, app: App) -> solor::AnyElement {
         #[cfg(any(target_os = "android", target_family = "wasm"))]
         if app.home.read_only() {
@@ -196,7 +188,7 @@ impl Prompts {
                 .content(move |_| self.content(app))
                 .into_element();
         }
-        ui::dialog(app, self.open, 510.)
+        ui::dialog(app, self.open, 448.)
             .auto_focus_surface(false)
             .body(move || self.content(app))
             .into_element()
@@ -229,27 +221,50 @@ impl Prompts {
         let session = library.session.borrow();
         let folders = &session.folders;
         let title = match mode {
-            Mode::Create(_, _) => t("folder-new"),
-            Mode::Rename(_) => t("folder-rename"),
-            Mode::Remove(_) => t("folder-delete"),
-            Mode::Move(_, _) => t("folder-move-to"),
-            Mode::Choose(_) => t("folder-bring"),
+            Mode::Create(_, _) => t("folder-new").to_owned(),
+            Mode::Rename(_) => t("folder-rename").to_owned(),
+            Mode::Remove(_) => t("folder-delete").to_owned(),
+            Mode::Move(target, _) => {
+                let name = match target {
+                    Target::Project(path) => session
+                        .recent
+                        .iter()
+                        .find(|f| f.path == *path)
+                        .map(|f| &f.title),
+                    Target::Folder(id) => folders.get(source, *id).map(|f| &f.name),
+                };
+                match name {
+                    Some(name) => message("folder-move-item", &[("name", name.clone())]),
+                    None => t("folder-missing").to_owned(),
+                }
+            }
+            Mode::Choose(_) => t("folder-bring").to_owned(),
         };
-        let panel = div().items_stretch().min_h(px(0.)).gap(px(16.)).child(
+        let panel = div().items_stretch().min_h(px(0.)).gap(px(12.)).child(
             row()
+                .when(
+                    app.home.read_only() && matches!(mode, Mode::Move(..)),
+                    |r| {
+                        r.display(
+                            app.panels
+                                .viewport_height
+                                .map(|h| ui::show(!picker::short_sheet(*h))),
+                        )
+                    },
+                )
                 .gap(px(12.))
                 .flex_shrink(0.)
                 .child(
-                    text(title.to_owned())
+                    text(title.clone())
                         .flex_1()
                         .min_w(px(0.))
                         .truncate()
                         .font_weight(650)
-                        .text_size(px(18.)),
+                        .text_size(px(16.)),
                 )
                 .child(
                     ui::button(cx, c, "x", 17.)
-                        .size(px(34.))
+                        .size(px(if app.home.mobile() { 44. } else { 32. }))
                         .on_click(move |cx| self.close(app, cx)),
                 ),
         );
@@ -259,6 +274,10 @@ impl Prompts {
                     Mode::Create(_, Some(_)) => "folder-create-move",
                     Mode::Create(_, _) => "folder-create",
                     _ => "rename",
+                };
+                let previous = match mode {
+                    Mode::Create(parent, Some(target)) => Some(Mode::Move(target.clone(), *parent)),
+                    _ => None,
                 };
                 panel
                     .child(
@@ -272,13 +291,15 @@ impl Prompts {
                             ),
                         ),
                     )
-                    .child(ui::dialog_actions(
+                    .child(ui::dialog_choices(
                         app,
                         cx,
-                        self.open,
-                        confirm,
+                        ("cancel", move |cx| match &previous {
+                            Some(mode) => self.begin(app, cx, mode.clone()),
+                            None => self.close(app, cx),
+                        }),
+                        (confirm, move |cx| self.confirm(app, cx)),
                         false,
-                        move |cx| self.confirm(app, cx),
                     ))
             }
             Mode::Remove(id) => {
@@ -304,146 +325,28 @@ impl Prompts {
                     ))
             }
             Mode::Choose(id) => {
-                let destination = Some(*id);
-                let files = session.matching("", true, FileSort::ModifiedNewest, |path| {
-                    library.in_workspace(path, source) && folders.parent_of(path) != destination
-                });
-                if files.is_empty() {
-                    return panel.child(text(t("folder-no-projects")).text_color(c.muted));
-                }
-                // Keep previews lazy when the library contains many projects.
-                let files: Vec<_> = files
-                    .into_iter()
-                    .map(|file| (file.path.clone(), file.title.clone(), file.preview.clone()))
-                    .collect();
-                let rows = files.len().div_ceil(2);
-                let directory = library.directory.clone();
-                let list = solor::uniform_list(rows, px(130.), move |index| {
-                    let project = |i: usize| {
-                        let Some((path, title, preview)) = files.get(i).cloned() else {
-                            return div().flex_1().into_element();
-                        };
-                        let image = project_icon(&directory, preview.as_deref(), c);
-                        component(move |cx| {
-                            tile(app, cx, title, "folder-bring", false)
-                                .child(image)
-                                .on_click(move |cx| {
-                                    self.move_here(
-                                        app,
-                                        cx,
-                                        Target::Project(path.clone()),
-                                        destination,
-                                    )
-                                })
-                        })
-                        .into_element()
-                    };
-                    row()
-                        .gap(px(12.))
-                        .child(project(index * 2))
-                        .child(project(index * 2 + 1))
-                })
-                .w_full()
-                .h(px((rows.min(3) * 130) as f32));
-                panel.child(list)
+                let files = session.matching(
+                    "",
+                    true,
+                    rovar_core::session::FileSort::ModifiedNewest,
+                    |path| {
+                        library.in_workspace(path, source) && folders.parent_of(path) != Some(*id)
+                    },
+                );
+                panel.child(self.projects(app, cx, *id, files, &library.directory))
             }
-            Mode::Move(target, current) => {
-                let header = match target {
-                    Target::Project(path) => {
-                        session.recent.iter().find(|f| f.path == *path).map(|file| {
-                            row()
-                                .gap(px(12.))
-                                .child(project_icon(&library.directory, file.preview.as_deref(), c))
-                                .child(text(file.title.clone()).min_w(px(0.)).truncate())
-                        })
-                    }
-                    Target::Folder(id) => folders.get(source, *id).map(|folder| {
-                        row()
-                            .gap(px(12.))
-                            .child(icon("folder", 24.).text_color(tone(folder, c)))
-                            .child(text(folder.name.clone()).min_w(px(0.)).truncate())
-                    }),
-                };
-                let Some(header) = header else {
-                    return panel.child(text(t("folder-missing")));
-                };
-                let panel = panel.child(header.pb(px(12.)).border_b(px(1.)).border_color(c.border));
-                panel.child(self.destinations(app, cx, target, folders, source, *current))
-            }
+            Mode::Move(target, current) => panel.child(self.destinations(
+                app,
+                cx,
+                picker::Location {
+                    target,
+                    title,
+                    folders,
+                    source,
+                    current: *current,
+                },
+            )),
         }
-    }
-
-    fn destinations(
-        self,
-        app: App,
-        cx: &mut Context<'_>,
-        target: &Target,
-        folders: &Folders,
-        source: Option<&str>,
-        current: Option<Uuid>,
-    ) -> Div {
-        let c = app.colors;
-        let mut tiles = Vec::new();
-        let destination = current.and_then(|id| folders.get(source, id));
-        if let Some(folder) = destination {
-            let parent = folder.parent;
-            let subject = target.clone();
-            tiles.push(
-                tile(app, cx, t("folder-up").into(), "folder-browse", false)
-                    .child(icon("arrow-left", 24.).text_color(c.muted))
-                    .on_click(move |cx| self.begin(app, cx, Mode::Move(subject.clone(), parent))),
-            );
-        }
-        let origin = match target {
-            Target::Project(path) => folders.parent_of(path),
-            Target::Folder(id) => folders.get(source, *id).and_then(|f| f.parent),
-        };
-        let move_card = |cx: &mut Context<'_>, folder: Option<&Folder>| {
-            let subject = target.clone();
-            let id = folder.map(|f| f.id);
-            let name =
-                folder.map_or_else(|| t(app.home.root_label()).to_string(), |f| f.name.clone());
-            let has_children =
-                id.is_some() && id != current && folders.iter(source).any(|f| f.parent == id);
-            let label = if has_children {
-                "folder-browse"
-            } else if id == origin {
-                "folder-current"
-            } else {
-                "folder-move-here"
-            };
-            tile(app, cx, name, label, false)
-                .child(
-                    icon(if folder.is_some() { "folder" } else { "house" }, 27.)
-                        .text_color(folder.map_or(c.muted, |f| tone(f, c))),
-                )
-                .when(id == origin && !has_children, |d| {
-                    d.opacity(0.55).inert(true)
-                })
-                .on_click(move |cx| {
-                    if has_children {
-                        self.begin(app, cx, Mode::Move(subject.clone(), id))
-                    } else {
-                        self.move_here(app, cx, subject.clone(), id)
-                    }
-                })
-        };
-        tiles.push(move_card(cx, destination));
-        for f in folders
-            .iter(source)
-            .filter(|f| f.parent == current && Target::Folder(f.id) != *target)
-        {
-            tiles.push(move_card(cx, Some(f)));
-        }
-        let subject = target.clone();
-        tiles.push(
-            tile(app, cx, t("folder-new").into(), "folder-create-move", true)
-                .child(icon("folder-plus", 27.).text_color(c.accent))
-                .on_click(move |cx| {
-                    self.begin(app, cx, Mode::Create(current, Some(subject.clone())))
-                }),
-        );
-        grid(tiles)
     }
 }
 
@@ -457,77 +360,4 @@ fn folder_actions(id: Uuid) -> [(&'static str, &'static str, Mode); 3] {
         ),
         ("folder-delete", "trash-2", Mode::Remove(id)),
     ]
-}
-
-fn grid(tiles: Vec<Div>) -> Div {
-    let mut grid = div()
-        .items_stretch()
-        .gap(px(12.))
-        .min_h(px(0.))
-        .max_h(px(360.))
-        .overflow_y_scroll();
-    let mut iter = tiles.into_iter();
-    while let Some(left) = iter.next() {
-        grid = grid.child(
-            row()
-                .gap(px(12.))
-                .flex_shrink(0.)
-                .child(left)
-                .child(iter.next().unwrap_or_else(|| div().flex_1())),
-        );
-    }
-    grid
-}
-
-fn tile(app: App, cx: &mut Context<'_>, title: String, hint: &'static str, primary: bool) -> Div {
-    let c = app.colors;
-    let hovered = cx.signal(false);
-    div()
-        .flex_1()
-        .min_w(px(0.))
-        .h(px(118.))
-        .px(px(8.))
-        .py(px(12.))
-        .flex_col_reverse()
-        .items_center()
-        .justify_center()
-        .gap(px(7.))
-        .rounded(px(11.))
-        .cursor_pointer()
-        .on_hover(move |over, cx| cx.set(hovered, over))
-        .bg(hovered.map(move |over| {
-            if *over || primary {
-                c.selected
-            } else {
-                c.surface
-            }
-        }))
-        .border(px(1.))
-        .border_color(hovered.map(move |over| if *over { c.accent } else { c.border }))
-        .child(
-            text(t(hint))
-                .text_size(px(11.))
-                .text_color(c.accent)
-                .truncate(),
-        )
-        .child(
-            text(title)
-                .max_w(solor::percent(100.))
-                .text_size(px(14.))
-                .font_weight(550)
-                .truncate(),
-        )
-}
-
-fn project_icon(directory: &std::path::Path, preview: Option<&str>, c: ui::Palette) -> Div {
-    let art = center()
-        .w(px(60.))
-        .h(px(34.))
-        .overflow_hidden()
-        .rounded(px(5.))
-        .bg(c.workspace);
-    match preview {
-        Some(name) => art.child(cover_image(directory.join("previews").join(name))),
-        None => art.child(icon("pen-tool", 17.).text_color(c.accent)),
-    }
 }

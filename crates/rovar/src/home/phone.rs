@@ -473,7 +473,7 @@ fn choices(
     })
     .scroll_handle(&scroll)
     .w_full()
-    .h(px(51. * count.min(7) as f32));
+    .h_full();
     div()
         .items_stretch()
         .gap(px(14.))
@@ -488,7 +488,13 @@ fn choices(
                         .on_click(move |cx| cx.set(open, false)),
                 ),
         )
-        .child(list)
+        .child(super::picker_viewport(
+            app,
+            &scroll,
+            list,
+            51. * count.min(7) as f32,
+            |_| 136.,
+        ))
 }
 fn reader(app: App, cx: &mut Context<'_>, pages: Signal<bool>) -> Div {
     let c = app.colors;

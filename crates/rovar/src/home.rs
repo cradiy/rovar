@@ -27,6 +27,31 @@ use solor::{
 use std::rc::Rc;
 use web_time::{SystemTime, UNIX_EPOCH};
 
+// Lists inside a bottom sheet own vertical drags. Leave room for the fixed
+// controls within Solor's 90% sheet limit, including after rotation.
+fn picker_viewport(
+    app: App,
+    scroll: &solor::ListScrollHandle,
+    list: impl solor::IntoElement,
+    content: f32,
+    controls: impl Fn(f32) -> f32 + 'static,
+) -> Div {
+    div()
+        .relative()
+        .w_full()
+        .h(app
+            .panels
+            .viewport_height
+            .map(move |h| px(content.min((h * 0.9 - controls(*h)).max(50.)))))
+        .touch_pan_exclude(true)
+        .child(list)
+        .child(
+            solor_widgets::ThemedScrollbar::for_list(scroll)
+                .variant("thin")
+                .overlay_vertical(px(4.), px(4.), px(1.)),
+        )
+}
+
 #[derive(Clone, Copy, PartialEq)]
 pub(crate) struct SortLabel {
     pub field: &'static str,
