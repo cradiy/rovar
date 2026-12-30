@@ -191,6 +191,7 @@ impl Library {
         let mut session = self.session.borrow_mut();
         let mut changed = false;
         let mut known = BTreeSet::new();
+        let mut removed = Vec::new();
         session.recent.retain_mut(|file| {
             let Some(link) = r.link(&file.path) else {
                 return true;
@@ -198,11 +199,13 @@ impl Library {
             let object = &link.object;
             if object.deleted {
                 self.pending_tabs.borrow_mut().remove(&file.path);
+                removed.push(file.path.clone());
                 changed = true;
                 return false;
             }
             known.insert(file.path.clone());
             if updates.documents.contains(&file.path) && !link.conflict {
+                self.frame_index.borrow_mut().invalidate(&file.path);
                 file.title.clone_from(&object.title);
                 file.created = object.created.saturating_mul(1000);
                 file.modified = object.modified;
@@ -211,6 +214,10 @@ impl Library {
             }
             true
         });
+        for path in removed {
+            session.folders.forget(&path);
+            self.frame_index.borrow_mut().invalidate(&path);
+        }
         for (path, link) in r.links() {
             let object = &link.object;
             if object.kind == Kind::Document
@@ -471,7 +478,9 @@ impl Documents {
                 self.home.switch_workspace(self.state, cx)?;
             }
         }
-        let restored = {
+        let restored = if self.home.read_only() {
+            Vec::new()
+        } else {
             let mut pending = library.pending_tabs.borrow_mut();
             let session = library.session.borrow();
             let mut restored = Vec::new();

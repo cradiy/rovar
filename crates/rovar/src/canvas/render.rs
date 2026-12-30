@@ -5,9 +5,10 @@ mod effects;
 mod guides;
 mod path;
 mod preview;
+pub(crate) use preview::COVER_PADDING;
 mod vector;
 pub(super) use preview::rasterize;
-pub use preview::render as preview;
+pub use preview::{board_previews, render as preview};
 
 use super::{
     Gesture,

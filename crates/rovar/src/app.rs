@@ -67,6 +67,7 @@ pub struct App {
     pub nodes: Signal<Option<canvas::vector::Controls>>,
     pub batch: Signal<Option<inspector::Batch>>,
     pub headers: SignalVec<TabItem>,
+    pub show_tab_bar: Signal<bool>,
     pub fonts: SignalVec<String>,
     pub images: Signal<crate::media::Images>,
     pub player: Signal<Option<crate::present::Player>>,
@@ -130,7 +131,8 @@ enum Request {
     Source,
     #[cfg(target_family = "wasm")]
     SignOut(String),
-    Open(solor_io::FileHandle),
+    Open(solor_io::FileHandle, Option<uuid::Uuid>),
+    Folders,
     Change,
     Save(PathBuf),
     Close(PathBuf),
@@ -351,9 +353,29 @@ impl Studio {
             })
     }
 
-    fn create(&mut self, title: Option<String>) -> TabItem {
+    pub(crate) fn folders_changed(&self) {
+        self.window.refresh_others();
+        self.request(Request::Folders);
+    }
+
+    fn place_new(&self, tab: &Tab, folder: Option<uuid::Uuid>) {
+        self.track(tab);
+        if let Some(id) = folder {
+            // A folder can disappear in another window while the file picker is open.
+            let mut session = self.library.session.borrow_mut();
+            if session
+                .folders
+                .move_file(self.source_id(), &tab.file.path, Some(id))
+                .is_err()
+            {
+                log::info!("Destination folder no longer exists, keeping document at the root");
+            }
+        }
+    }
+
+    fn create(&mut self, title: Option<String>, folder: Option<uuid::Uuid>) -> TabItem {
         let tab = Tab::new(&self.library.directory, self.next, title);
-        self.track(&tab);
+        self.place_new(&tab, folder);
         let item = self.push(tab);
         self.request(Request::Change);
         item
@@ -454,6 +476,8 @@ impl App {
             || *r.read(self.spaces_dialog)?
             || *r.read(self.records.rename)?
             || *r.read(self.records.delete)?
+            || *r.read(self.home.prompts.open)?
+            || r.read(self.home.launch)?.is_some()
             || *r.read(self.imports.open)?
             || *r.read(self.picker.open)?
             || r.read(self.menu)?.is_some()
@@ -488,9 +512,13 @@ impl App {
     }
 
     pub fn new_tab(self, cx: &mut Context<'_>) -> Result<()> {
+        if self.home.read_only() {
+            return Ok(());
+        }
         self.after_input(cx, move |cx| {
             cx.set(self.menu, None)?;
-            let header = cx.update_in_place(self.state, |s| s.create(None))?;
+            let folder = self.home.destination(self, cx)?;
+            let header = cx.update_in_place(self.state, |s| s.create(None, folder))?;
             self.headers.push(header, cx)?;
             Ok(())
         })
@@ -562,6 +590,7 @@ impl App {
 
     pub fn choose_file(self, cx: &mut Context<'_>) -> Result<()> {
         let tx = cx.read(self.state)?.tx.clone();
+        let folder = self.home.destination(self, cx)?;
         cx.set(self.menu, None)?;
         cx.spawn(move |cx| async move {
             let options = FilePickerOptions::default()
@@ -570,7 +599,7 @@ impl App {
             match pick_files(options).await {
                 Ok(files) => {
                     for file in files {
-                        tx.send(Request::Open(file)).await?;
+                        tx.send(Request::Open(file, folder)).await?;
                     }
                 }
                 Err(error) => cx.set(self.error, ui::error("file-dialog-error", error))?,
@@ -847,14 +876,20 @@ impl Documents {
         }
     }
 
-    fn open(&self, cx: &AsyncContext, path: &Path, imported: Option<Tab>) -> Result<usize> {
+    fn open(
+        &self,
+        cx: &AsyncContext,
+        path: &Path,
+        imported: Option<Tab>,
+        folder: Option<uuid::Uuid>,
+    ) -> Result<usize> {
         let (header, index) = cx.update_in_place(self.state, |s| -> Result<_> {
             // Another open may have finished while the archive was being read.
             let header = if let Some(file) = s.local_file(path) {
                 s.open_recent(file)
             } else {
                 let tab = imported.context("Document is no longer available")?;
-                s.track(&tab);
+                s.place_new(&tab, folder);
                 Some(s.push(tab))
             };
             Ok((header, s.active.expect("opened tab")))
@@ -893,6 +928,7 @@ impl Documents {
             tab.saving = false;
             tab.error = result.as_ref().err().map(|error| format!("{error:#}"));
             tab.saved(result.with_context(|| tab.file.title.clone())?);
+            studio.library.frame_index.borrow_mut().invalidate(path);
             studio.library.servers.changed(path, None, false);
             Ok(true)
         })?
@@ -1016,7 +1052,8 @@ impl Documents {
             Request::SignOut(id) => self.sign_out(cx, id).await,
             Request::Recent { path, visible } => self.set_recent(cx, &path, visible).await,
             Request::Delete(path) => self.delete(cx, &path).await,
-            Request::Open(file) => {
+            Request::Folders => self.persist_session(cx, false).await,
+            Request::Open(file, folder) => {
                 let title = || {
                     Path::new(file.name())
                         .file_stem()
@@ -1024,20 +1061,24 @@ impl Documents {
                         .to_string_lossy()
                         .into_owned()
                 };
-                #[cfg(not(target_family = "wasm"))]
+                #[cfg(not(any(target_family = "wasm", target_os = "android")))]
                 let path = file
                     .path()
                     .context("A local .rovar file is required")?
                     .to_owned();
-                #[cfg(target_family = "wasm")]
-                let temporary = crate::web::stage_archive(&file).await?;
-                #[cfg(target_family = "wasm")]
+                #[cfg(any(target_family = "wasm", target_os = "android"))]
+                let temporary = storage::stage_archive(
+                    &file,
+                    &cx.read(self.state, |s| s.library.directory.clone())?,
+                )
+                .await?;
+                #[cfg(any(target_family = "wasm", target_os = "android"))]
                 let path = temporary.to_path_buf();
                 if self.window.activate_owner(&path) {
                     return Ok(());
                 }
                 let imported = self.import_external(cx, &path).await;
-                #[cfg(target_family = "wasm")]
+                #[cfg(any(target_family = "wasm", target_os = "android"))]
                 let imported = imported.map(|tab| {
                     tab.map(|mut tab| {
                         tab.file.title = title();
@@ -1048,7 +1089,7 @@ impl Documents {
                 if self.window.activate_owner(&path) {
                     return Ok(());
                 }
-                let index = match imported.and_then(|tab| self.open(cx, &path, tab)) {
+                let index = match imported.and_then(|tab| self.open(cx, &path, tab, folder)) {
                     Ok(index) => index,
                     Err(error) => {
                         let title = title();
@@ -1197,7 +1238,8 @@ fn workspace(
             })
             .bind_to(cx);
         let initial = windows.id == 1;
-        let tabs: Vec<_> = if initial && !crate::WEB_SERVER {
+        let home = home::Files::new(cx);
+        let tabs: Vec<_> = if initial && !crate::WEB_SERVER && !home.read_only() {
             library
                 .session
                 .borrow()
@@ -1234,7 +1276,6 @@ fn workspace(
             grid_guides: true,
         });
         let images = crate::media::Images::attach(cx);
-        let home = home::Files::new(cx);
         let appearance = cx.signal(0_u64);
         let documents = Documents {
             window: windows.clone(),
@@ -1306,7 +1347,7 @@ fn workspace(
             #[cfg(not(target_family = "wasm"))]
             for path in std::env::args_os().skip(1).filter(|_| initial) {
                 if let Err(error) = documents
-                    .handle(&cx, Request::Open(storage::file(path)), &window)
+                    .handle(&cx, Request::Open(storage::file(path), None), &window)
                     .await
                 {
                     log::error!("{error:#}");
@@ -1347,9 +1388,11 @@ fn workspace(
                 }
                 let preferences = matches!(request, Request::Preferences(_));
                 let saving = match request {
-                    Request::Change | Request::Save(_) | Request::Close(_) | Request::Quit => {
-                        Some(("save-failed", &mut save_error))
-                    }
+                    Request::Change
+                    | Request::Folders
+                    | Request::Save(_)
+                    | Request::Close(_)
+                    | Request::Quit => Some(("save-failed", &mut save_error)),
                     Request::Preferences(key) => Some((key, &mut preference_error)),
                     _ => None,
                 };
@@ -1406,6 +1449,12 @@ fn workspace(
                         })
                         .expect("composition controls"),
                     headers,
+                    show_tab_bar: cx
+                        .derived(move |r| {
+                            Ok(!home.mobile()
+                                || (!home.read_only() && !headers.read_items(r)?.is_empty()))
+                        })
+                        .expect("tab bar visibility"),
                     images,
                     home,
                     server_dialog: cx.signal(false),
@@ -1562,6 +1611,8 @@ fn shell(app: App, cx: &mut Context<'_>, frame: &chrome::Frame) -> solor::Div {
     #[derive(Clone, PartialEq)]
     enum View {
         Home,
+        #[cfg(any(target_os = "android", target_family = "wasm"))]
+        Reader(uuid::Uuid),
         Loading(PathBuf),
         Deleted,
         Editor,
@@ -1569,11 +1620,13 @@ fn shell(app: App, cx: &mut Context<'_>, frame: &chrome::Frame) -> solor::Div {
     }
     let state = app.state;
     let view = state
-        .derived(cx, |s| match s.tab() {
+        .derived(cx, move |s| match s.tab() {
             None => View::Home,
             Some(_) if s.comparison.is_some() => View::Comparison,
             Some(tab) if tab.editor().is_none() => View::Loading(tab.file.path.clone()),
             Some(tab) if tab.deleted => View::Deleted,
+            #[cfg(any(target_os = "android", target_family = "wasm"))]
+            Some(tab) if app.home.read_only() => View::Reader(tab.token),
             Some(_) => View::Editor,
         })
         .expect("workspace view");
@@ -1621,6 +1674,13 @@ fn shell(app: App, cx: &mut Context<'_>, frame: &chrome::Frame) -> solor::Div {
             if *cx.read(app.updates.open)? {
                 return Ok(());
             }
+            if cx.read(app.home.launch)?.is_some() {
+                if event.key == Key::Escape {
+                    cx.set(app.home.launch, None)?;
+                }
+                cx.prevent_default();
+                return Ok(());
+            }
             if cx.read(app.player)?.is_some() {
                 if event.key == Key::Escape {
                     crate::present::escape(app, cx, &escape_motion)?;
@@ -1639,6 +1699,7 @@ fn shell(app: App, cx: &mut Context<'_>, frame: &chrome::Frame) -> solor::Div {
                 || *cx.read(app.server_dialog)?
                 || *cx.read(app.spaces_dialog)?
                 || app.records.active(cx)?
+                || *cx.read(app.home.prompts.open)?
                 || app.assets.prompt_active(cx)?
                 || *cx.read(app.imports.open)?
             {
@@ -1664,6 +1725,26 @@ fn shell(app: App, cx: &mut Context<'_>, frame: &chrome::Frame) -> solor::Div {
             }
             let command = WorkspaceShortcut::from_key(event);
             if menu_open && command.is_none() {
+                return Ok(());
+            }
+            if cx.read(state)?.tab().is_none()
+                && (event.key == Key::Escape
+                    || (event.key == Key::Backspace && !*cx.read(app.typing)?))
+                && app.home.back(app, cx)?
+            {
+                cx.prevent_default();
+                return Ok(());
+            }
+            if app.home.read_only() {
+                match command {
+                    Some(WorkspaceShortcut::Open) => app.choose_file(cx)?,
+                    Some(WorkspaceShortcut::Settings) => {
+                        app.settings(cx, settings::Section::General)?
+                    }
+                    _ if event.key == Key::Escape => app.select_tab(cx, None)?,
+                    _ => return Ok(()),
+                }
+                cx.prevent_default();
                 return Ok(());
             }
             if cx.read(state)?.gesture.crop.is_some() {
@@ -1702,21 +1783,31 @@ fn shell(app: App, cx: &mut Context<'_>, frame: &chrome::Frame) -> solor::Div {
             }
             Ok(())
         })
-        .child(
-            frame.bar(
-                app.colors,
-                chrome::titlebar(app, cx).inert(
-                    cx.derived(move |r| {
-                        #[cfg(target_os = "android")]
-                        if r.read(app.preview)?.is_some() {
-                            return Ok(true);
-                        }
-                        Ok(r.read(app.player)?.is_some() || r.read(state)?.comparison.is_some())
-                    })
-                    .expect("titlebar activity"),
-                ),
-            ),
-        )
+        .child_match(app.show_tab_bar, {
+            let frame = frame.clone();
+            move |&visible| {
+                if !visible {
+                    return None;
+                }
+                let frame = frame.clone();
+                Some(component(move |cx| {
+                    frame.bar(
+                        app.colors,
+                        chrome::titlebar(app, cx).inert(
+                            cx.derived(move |r| {
+                                #[cfg(target_os = "android")]
+                                if r.read(app.preview)?.is_some() {
+                                    return Ok(true);
+                                }
+                                Ok(r.read(app.player)?.is_some()
+                                    || r.read(state)?.comparison.is_some())
+                            })
+                            .expect("titlebar activity"),
+                        ),
+                    )
+                }))
+            }
+        })
         .child(sync::status(app, cx))
         .child(ui::error_banner(app));
     let render = move |view: &View| {
@@ -1725,6 +1816,8 @@ fn shell(app: App, cx: &mut Context<'_>, frame: &chrome::Frame) -> solor::Div {
             View::Home => return None,
             #[cfg(not(target_os = "android"))]
             View::Home => component(move |cx| home::view(app, cx)).into_element(),
+            #[cfg(any(target_os = "android", target_family = "wasm"))]
+            View::Reader(_) => component(move |cx| home::phone::view(app, cx)).into_element(),
             View::Loading(_) => component(move |cx| app.load_tab(cx)).into_element(),
             View::Comparison => app.page(comparison_page(app)).into_element(),
             View::Deleted => component(move |cx| sync::deleted_view(app, cx)).into_element(),
@@ -1740,16 +1833,24 @@ fn shell(app: App, cx: &mut Context<'_>, frame: &chrome::Frame) -> solor::Div {
     let content = content
         .child(app.imports.status(app))
         .child(app.records.rename_dialog(app))
+        .child(app.home.prompts.dialog(app))
         .child(app.imports.dialog(app))
         .child(app.records.delete_dialog(app))
         .child(assets::dialog(app))
         .child(app.assets.styles.dialog(app))
         .child(crate::servers::dialog(app))
         .child(crate::servers::spaces::dialog(app))
+        .child_match(app.home.launch, move |launch| {
+            let job = launch.clone()?;
+            Some(component(move |cx| job.load(app, cx)))
+        })
         .child_when(app.player.map(Option::is_some), move || {
             let layer = div().absolute().inset(px(0.));
             #[cfg(not(target_os = "android"))]
-            let layer = layer.top(px(46.));
+            let layer = layer.top(
+                app.show_tab_bar
+                    .map(|visible| px(if *visible { chrome::HEIGHT } else { 0. })),
+            );
             #[cfg(target_os = "android")]
             let layer = layer.display(
                 app.preview

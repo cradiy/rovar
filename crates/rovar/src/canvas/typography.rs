@@ -71,11 +71,46 @@ pub(crate) fn font_family(name: &str) -> FontFamily {
     if name == SYSTEM_FONT {
         return FontFamily::default();
     }
+    #[cfg(target_os = "android")]
+    if let Some(fallback) = android_fallback(name) {
+        return fallback;
+    }
     #[cfg(target_family = "wasm")]
     if let Some((_, family)) = browser::FAMILIES.iter().find(|(css, _)| *css == name) {
         return (*family).into();
     }
     FontFamily::from(name.to_owned())
+}
+
+// Documents authored on a desktop often name families absent from Android.
+// Request the system face explicitly instead of letting an arbitrary decorative
+// font supply the Latin glyphs. Keep the original family in the document.
+#[cfg(target_os = "android")]
+fn android_fallback(name: &str) -> Option<FontFamily> {
+    use std::{collections::HashSet, sync::OnceLock};
+    static FAMILIES: OnceLock<HashSet<String>> = OnceLock::new();
+    let families = FAMILIES.get_or_init(|| {
+        solor::Fonts::system()
+            .families()
+            .into_iter()
+            .map(str::to_owned)
+            .collect()
+    });
+    if families.contains(name) {
+        return None;
+    }
+    let fallback = if name.ends_with(" Serif") || name == "serif" {
+        "Noto Serif"
+    } else if name.ends_with(" Mono") || name == "monospace" {
+        "Droid Sans Mono"
+    } else {
+        return Some(FontFamily::default());
+    };
+    Some(if families.contains(fallback) {
+        fallback.into()
+    } else {
+        FontFamily::default()
+    })
 }
 
 fn slant(s: &TextStyle) -> FontStyle {

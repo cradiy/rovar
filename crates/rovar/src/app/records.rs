@@ -106,6 +106,8 @@ impl Documents {
             let mut session = studio.library.session.borrow_mut();
             session.recent.retain(|f| f.path != path);
             session.removed_recent.remove(path);
+            session.folders.forget(path);
+            studio.library.frame_index.borrow_mut().invalidate(path);
         })?;
         self.home.refresh_catalog(self.state, cx)?;
         self.window.refresh_others();
@@ -308,6 +310,15 @@ pub fn menu(app: App, target: Div, path: PathBuf, source: Source) -> impl solor:
         })
         .icon("pencil"),
     ];
+    if !matches!(source, Source::Tab) {
+        let moving = path.clone();
+        items.push(
+            MenuItem::action(t("folder-move-to"), move |cx| {
+                app.home.prompts.move_file(app, cx, moving.clone())
+            })
+            .icon("folder-open"),
+        );
+    }
     match source {
         Source::Tab => {}
         Source::Recent => items.push(

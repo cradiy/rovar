@@ -27,7 +27,7 @@ pub enum Mode {
 
 impl Mode {
     pub fn from_config(config: &serde_json::Value) -> Self {
-        if cfg!(target_family = "wasm") {
+        if cfg!(any(target_family = "wasm", target_os = "android")) {
             return Self::Hidden;
         }
         if !cfg!(target_os = "linux") {

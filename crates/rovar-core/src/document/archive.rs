@@ -55,6 +55,35 @@ impl<A: Clone> Loaded<A> {
 }
 
 impl<A: Clone> Page<A> {
+    /// Load one saved page and its media handles for offscreen rendering. Other
+    /// pages and component definitions are not needed to draw the saved layers.
+    pub fn read_preview(
+        reader: &Reader,
+        id: &str,
+        defer: impl FnMut(&Media, &str, rovar_format::BlockHandle) -> A,
+    ) -> Result<Self> {
+        let (mut document, media) = match manifest::<serde::de::IgnoredAny>(reader)? {
+            Index::Pages(info) => {
+                ensure!(info.pages.iter().any(|p| p == id), "Unknown page");
+                let prefix = format!("page/{id}");
+                let index: PageIndex =
+                    serde_json::from_slice(&reader.read(&prefix, METADATA_LIMIT)?)?;
+                ensure!(index.id == id, "Page index differs from document");
+                let page = read_page(reader, &format!("{prefix}/"), index, info.schema < 3)?;
+                (Document::single(page), info.media)
+            }
+            Index::Single(info) => {
+                ensure!(info.id == id, "Unknown page");
+                let archive = Archive::read(reader)?;
+                (archive.document, archive.media)
+            }
+        };
+        let assets = media_handles(reader, &document, &media, defer)?;
+        let mut page = document.pages.pop().context("Missing page")?;
+        page.bind_assets(&assets)?;
+        Ok(page)
+    }
+
     /// Restore file-backed paints and media on one decoded page.
     pub fn bind_assets(&mut self, assets: &BTreeMap<String, A>) -> Result<()> {
         for fill in self
@@ -225,7 +254,7 @@ pub(super) fn decode_hash(value: &str) -> Result<[u8; 32]> {
 impl<A: Clone> Loaded<A> {
     pub fn read(
         reader: &Reader,
-        mut defer: impl FnMut(&Media, &str, rovar_format::BlockHandle) -> A,
+        defer: impl FnMut(&Media, &str, rovar_format::BlockHandle) -> A,
     ) -> Result<Self> {
         let Archive {
             document,
@@ -233,24 +262,34 @@ impl<A: Clone> Loaded<A> {
             needs_upgrade,
         } = Archive::<A>::read(reader)?;
         let json = serde_json::to_vec(&document)?;
-        let mut assets = BTreeMap::new();
-        for hash in document.asset_hashes() {
-            if assets.contains_key(hash) {
-                continue;
-            }
-            let meta = media.get(hash).context("Missing media metadata")?;
-            ensure!(meta.size.iter().all(|v| *v > 0), "Invalid media dimensions");
-            let block = reader.block(&format!("media/{hash}"))?;
-            ensure!(
-                block.info.kind == "media" && block.info.hash == decode_hash(hash)?,
-                "Invalid media block"
-            );
-            assets.insert(hash.to_owned(), defer(meta, hash, block));
-        }
+        let assets = media_handles(reader, &document, &media, defer)?;
         Ok(Self {
             json,
             assets,
             needs_upgrade,
         })
     }
+}
+
+fn media_handles<A: Clone>(
+    reader: &Reader,
+    document: &Document<A>,
+    media: &BTreeMap<String, Media>,
+    mut defer: impl FnMut(&Media, &str, rovar_format::BlockHandle) -> A,
+) -> Result<BTreeMap<String, A>> {
+    let mut assets = BTreeMap::new();
+    for hash in document.asset_hashes() {
+        if assets.contains_key(hash) {
+            continue;
+        }
+        let meta = media.get(hash).context("Missing media metadata")?;
+        ensure!(meta.size.iter().all(|v| *v > 0), "Invalid media dimensions");
+        let block = reader.block(&format!("media/{hash}"))?;
+        ensure!(
+            block.info.kind == "media" && block.info.hash == decode_hash(hash)?,
+            "Invalid media block"
+        );
+        assets.insert(hash.to_owned(), defer(meta, hash, block));
+    }
+    Ok(assets)
 }

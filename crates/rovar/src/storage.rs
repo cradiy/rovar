@@ -8,7 +8,7 @@ use std::{
 use anyhow::{Context as _, Result};
 use rovar_core::{
     paint::{ColorStyle, Palette},
-    session::{FilePage, FileSort, Session},
+    session::Session,
 };
 use solor_io::{DirectoryEntryKind, FileHandle, WriteOptions};
 #[cfg(not(target_family = "wasm"))]
@@ -26,6 +26,7 @@ pub use solor_io::run_blocking as work;
 pub struct Library {
     pub directory: PathBuf,
     pub session: Rc<RefCell<Session>>,
+    pub frame_index: Rc<RefCell<crate::home::frames::Index>>,
     pub servers: Rc<crate::servers::Registry>,
     pub pending_tabs: Rc<RefCell<BTreeSet<PathBuf>>>,
     pub config: Rc<RefCell<serde_json::Value>>,
@@ -77,6 +78,23 @@ pub async fn replace(path: PathBuf, bytes: &[u8]) -> Result<()> {
     let mut out = file.open_write(WriteOptions::atomic_replace()).await?;
     out.write_all(bytes).await?;
     out.close().await
+}
+
+// Browser and Android pickers can grant a stream without a filesystem path.
+#[cfg(any(target_family = "wasm", target_os = "android"))]
+pub async fn stage_archive(
+    source: &FileHandle,
+    directory: &Path,
+) -> Result<rovar_storage::tempfile::TempPath> {
+    let path = rovar_storage::tempfile::NamedTempFile::new_in(directory)?.into_temp_path();
+    let mut input = source.open_read().await?;
+    let mut out = file(&*path).open_write(WriteOptions::truncate()).await?;
+    while let Some(chunk) = input.read_chunk().await? {
+        out.write_all(&chunk).await?;
+    }
+    input.close().await?;
+    out.close().await?;
+    Ok(path)
 }
 
 pub async fn delete_file(path: &Path) -> Result<()> {
@@ -134,21 +152,6 @@ async fn locales(parent: &Path, config: &serde_json::Value) -> Vec<(PathBuf, Str
 }
 
 impl Library {
-    pub fn files(
-        &self,
-        source: Option<&str>,
-        query: &str,
-        all: bool,
-        sort: FileSort,
-        page: usize,
-    ) -> FilePage {
-        let engine = self.servers.read();
-        self.session.borrow().files(query, all, sort, page, |path| {
-            let link = engine.link(path);
-            link.is_none_or(|l| !l.object.deleted) && link.map(|l| l.connection.as_str()) == source
-        })
-    }
-
     // Preserve slots for workspaces that are still waiting for sign-in.
     pub fn set_open_files(&self, paths: Vec<PathBuf>) {
         let mut session = self.session.borrow_mut();
@@ -326,6 +329,7 @@ impl Library {
                 pending_tabs: Rc::new(RefCell::new(pending_tabs)),
                 directory,
                 session: Rc::new(RefCell::new(session)),
+                frame_index: Default::default(),
                 config: Rc::new(RefCell::new(config)),
                 settings,
             },

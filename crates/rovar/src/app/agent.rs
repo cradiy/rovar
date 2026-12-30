@@ -286,7 +286,7 @@ impl Client {
             Operation::Create(title) => {
                 let (index, item) = cx
                     .update_in_place(state, |s| {
-                        let item = s.create(title);
+                        let item = s.create(title, None);
                         (s.tabs.len() - 1, item)
                     })
                     .map_err(closed)?;
@@ -312,7 +312,7 @@ impl Client {
                 }
                 let index = self
                     .documents
-                    .open(cx, &path, imported)
+                    .open(cx, &path, imported, None)
                     .map_err(|e| Error::new("OPEN_FAILED", e.to_string()))?;
                 cx.read(state, |s| s.request(super::Request::Change))
                     .map_err(closed)?;

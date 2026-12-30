@@ -57,11 +57,13 @@ pub(super) fn documents(app: App, cx: &mut Context<'_>, document: Div) -> Div {
 
 #[derive(Clone, Copy, PartialEq)]
 enum Target {
+    Loading,
     Player(present::Back),
     Sidebar,
     Menu,
     Scrub,
     Search,
+    Library(home::Section),
     Input,
     Crop,
     Tool,
@@ -74,7 +76,9 @@ impl Target {
     fn current(app: App, cx: &Context<'_>) -> Result<Option<Self>> {
         let s = cx.read(app.state)?;
         let g = &s.gesture;
-        let target = if let Some(p) = cx.read(app.player)? {
+        let target = if cx.read(app.home.launch)?.is_some() {
+            Self::Loading
+        } else if let Some(p) = cx.read(app.player)? {
             Self::Player(p.back())
         } else if app.sidebar_dragging(cx)? {
             Self::Sidebar
@@ -82,10 +86,16 @@ impl Target {
             Self::Menu
         } else if s.scrub.is_some() {
             Self::Scrub
-        } else if s.tab().is_none() && !cx.read(app.home.query)?.text().is_empty() {
+        } else if s.tab().is_none()
+            && (*cx.read(app.home.searching)? || !cx.read(app.home.query)?.text().is_empty())
+        {
             Self::Search
+        } else if s.tab().is_none() && *cx.read(app.home.section)? != app.home.initial() {
+            Self::Library(*cx.read(app.home.section)?)
         } else if *cx.read(app.typing)? || g.text.is_some() || g.inline.is_some() {
             Self::Input
+        } else if app.home.read_only() {
+            return Ok(s.tab().map(|tab| Self::Home(tab.token)));
         } else if g.crop.is_some() {
             Self::Crop
         } else if s.comparison.is_some() && g.idle() {
@@ -119,7 +129,8 @@ impl Target {
                 app.paint.cancel(app, cx)?;
                 app.paint.sync(app, cx)
             }
-            Self::Search => app.home.clear_search(app, cx),
+            Self::Loading => cx.set(app.home.launch, None),
+            Self::Search | Self::Library(_) => app.home.back(app, cx).map(|_| ()),
             Self::Input => cx.focus(app.focus),
             Self::Crop => canvas::crop::finish(app, cx, false),
             Self::Tool => canvas::escape(app, cx),
@@ -131,6 +142,7 @@ impl Target {
                     e.select_layer(None);
                 }
             }),
+            Self::Home(_) if app.home.read_only() => app.close_current(cx, false),
             Self::Home(_) => {
                 app.save(cx)?;
                 app.select_tab(cx, None)
@@ -171,8 +183,12 @@ pub(super) fn bind(
         .derived(move |r| {
             Ok(!app.settings_open(r)?
                 && (r.read(app.state)?.tab().is_some()
+                    || r.read(app.player)?.is_some()
+                    || r.read(app.home.launch)?.is_some()
                     || *r.read(app.typing)?
+                    || *r.read(app.home.searching)?
                     || !r.read(app.home.query)?.text().is_empty()
+                    || *r.read(app.home.section)? != app.home.initial()
                     || r.read(app.menu)?.is_some()))
         })
         .expect("workspace back");

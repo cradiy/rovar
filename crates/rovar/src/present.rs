@@ -9,7 +9,8 @@ pub(crate) use android::Back;
 use crate::{
     app::App,
     canvas::{self, render},
-    document::{Asset, Canvas},
+    document::{Asset, Canvas, Tab},
+    home::frames::Board,
     ui::{button, center, icon, row},
 };
 use anyhow::Result;
@@ -20,6 +21,7 @@ use rovar_core::{
         Action, HoverExit, OverlaySettings, SceneChanges, Transition, Trigger,
         scroll::{HoverRegion, Press, State},
     },
+    session::Recent,
     viewport::{self, Viewport},
 };
 use rovar_i18n::t;
@@ -61,6 +63,7 @@ struct Snapshot {
 pub struct Player {
     #[cfg(any(unix, windows))]
     pub(crate) session: exit::Session,
+    launch: Option<Launch>,
     shaper: solor::TextShaper,
     editor: Canvas,
     frame: usize,
@@ -74,60 +77,222 @@ pub struct Player {
     playback: crate::media::Playback,
 }
 
+#[derive(Clone)]
+pub(crate) struct Launch {
+    file: Recent,
+    board: Option<Board>,
+}
+
+impl PartialEq for Launch {
+    fn eq(&self, other: &Self) -> bool {
+        self.file.path == other.file.path && self.board == other.board
+    }
+}
+
+impl App {
+    pub(crate) fn play_from_home(
+        self,
+        cx: &mut Context<'_>,
+        file: Recent,
+        board: Option<Board>,
+    ) -> Result<()> {
+        cx.focus(self.focus)?;
+        cx.set(self.menu, None)?;
+        cx.set(self.home.launch, Some(Launch { file, board }))
+    }
+}
+
+impl Launch {
+    // Play without opening an editor tab. If a project is already open, use
+    // its live canvas so a preview includes changes still waiting to save.
+    pub(crate) fn load(self, app: App, cx: &mut Context<'_>) -> Div {
+        let shaper = cx.text_shaper();
+        cx.spawn(move |cx| async move {
+            let result = async {
+                let (directory, local, playback, loaded) = cx.read(app.state, |s| {
+                    (
+                        s.library.directory.clone(),
+                        s.library.servers.is_local(&self.file.path),
+                        s.playback.separate(),
+                        s.tabs
+                            .iter()
+                            .any(|tab| tab.file.path == self.file.path && tab.editor().is_some()),
+                    )
+                })?;
+                let opened = if loaded {
+                    None
+                } else {
+                    Some(Tab::open(self.file.clone(), &directory, local).await?)
+                };
+                let player = cx.read(app.state, |s| {
+                    let tab = opened
+                        .as_ref()
+                        .or_else(|| s.tabs.iter().find(|t| t.file.path == self.file.path))
+                        .ok_or_else(|| anyhow::anyhow!("{}", t("folder-missing")))?;
+                    Player::prepare(tab, shaper, playback, Some(self.clone()), None)
+                })??;
+                player.ok_or_else(|| anyhow::anyhow!("{}", t("home-no-frames")))
+            }
+            .await;
+            if !cx.read(app.home.launch, |pending| pending.as_ref() == Some(&self))? {
+                return Ok(());
+            }
+            match result {
+                Ok(player) => cx.update_in_place(app.player, |p| {
+                    #[cfg(any(unix, windows))]
+                    let player = {
+                        let mut player = player;
+                        if let Some(current) = p.as_ref().filter(|p| p.launch == player.launch) {
+                            player.session = current.session.clone();
+                        }
+                        player
+                    };
+                    *p = Some(player);
+                })?,
+                Err(error) => cx.set(app.error, format!("{error:#}"))?,
+            }
+            cx.set(app.home.launch, None)
+        });
+        div()
+            .absolute()
+            .inset(px(0.))
+            .items_stretch()
+            .bg(app.colors.workspace)
+            .child(crate::ui::loading(app.colors, cx))
+            .child(
+                button(cx, app.colors, "x", 18.)
+                    .absolute()
+                    .top(px(14.))
+                    .right(px(14.))
+                    .on_click(move |cx| cx.set(app.home.launch, None)),
+            )
+    }
+}
+
 pub fn start(app: App, cx: &mut Context<'_>) -> Result<()> {
+    if let Some(launch) = cx.read(app.player)?.as_ref().and_then(|p| p.launch.clone()) {
+        return app.play_from_home(cx, launch.file, launch.board);
+    }
     let Some(tab) = cx.read(app.state)?.tab().filter(|tab| !tab.deleted) else {
         return Ok(());
     };
-    let Some(editor) = tab.editor() else {
-        return Ok(());
-    };
-    #[cfg(any(unix, windows))]
-    let session =
-        exit::Session::start(tab.token, cx.read(app.player)?.as_ref().map(|p| &p.session));
-    let visible = |id: &usize| editor.board_by_id(*id).is_some_and(|b| !b.layer.hidden);
-    let Some(frame) = editor
-        .hierarchy
-        .start
-        .filter(visible)
-        .or_else(|| editor.selected.filter(visible))
-        .or_else(|| editor.scene_index().order.iter().copied().find(visible))
+    let playback = cx.read(app.state)?.playback.separate();
+    let Some(player) = Player::prepare(
+        tab,
+        cx.text_shaper(),
+        playback,
+        None,
+        cx.read(app.player)?.as_ref(),
+    )?
     else {
         return Ok(());
     };
-    let shaper = cx.text_shaper();
-    let mut page = editor.resolved_page(canvas::measure(&shaper))?;
-    for binding in page.hierarchy.components.values_mut() {
-        binding.master = false;
-    }
-    let (_, mut clone) = Canvas::open_document(Document::single(page));
-    clone.pages.components = editor.pages.components.clone();
-    clone.pages.component_sets = editor.pages.component_sets.clone();
-    let playback = cx.update_in_place(app.state, |s| {
-        s.playback.clear();
-        s.playback.separate()
-    })?;
-    let mut player = Player {
-        #[cfg(any(unix, windows))]
-        session,
-        playback,
-        shaper,
-        editor: clone,
-        frame,
-        overlay: None,
-        history: Vec::new(),
-        scroll: State::default(),
-        size: Cell::default(),
-        press: None,
-        hover: None,
-        paragraphs: Default::default(),
-    };
-    player.refresh();
+    cx.update_in_place(app.state, |s| s.playback.clear())?;
     cx.set(app.menu, None)?;
     cx.focus(app.focus)?;
     cx.update_in_place(app.player, |p| *p = Some(player))
 }
+
+impl Player {
+    fn prepare(
+        tab: &Tab,
+        shaper: solor::TextShaper,
+        playback: crate::media::Playback,
+        launch: Option<Launch>,
+        _current: Option<&Self>,
+    ) -> Result<Option<Self>> {
+        let Some(editor) = tab.editor() else {
+            return Ok(None);
+        };
+        #[cfg(any(unix, windows))]
+        let session = exit::Session::start(tab.token, _current.map(|p| &p.session));
+        let requested = launch.as_ref().and_then(|l| l.board.as_ref());
+        let visible = |id: &usize| editor.board_by_id(*id).is_some_and(|b| !b.layer.hidden);
+        let default_frame = || {
+            editor
+                .hierarchy
+                .start
+                .filter(visible)
+                .or_else(|| editor.selected.filter(visible))
+                .or_else(|| editor.scene_index().order.iter().copied().find(visible))
+        };
+        let (frame, parked) = if let Some(board) = requested {
+            let Some(index) = editor.pages.index(&board.page) else {
+                return Ok(None);
+            };
+            (
+                board.id,
+                (board.page != editor.pages.active).then_some(index),
+            )
+        } else if let Some(frame) = default_frame() {
+            (frame, None)
+        } else if launch.is_some() {
+            // A project can open on a blank page with playable frames on other pages.
+            let Some(target) =
+                editor
+                    .pages
+                    .entries
+                    .iter()
+                    .enumerate()
+                    .find_map(|(index, entry)| {
+                        let page = &entry.page;
+                        if page.id == editor.pages.active {
+                            return None;
+                        }
+                        let start = page.hierarchy.start.filter(|&id| {
+                            page.boards.iter().any(|b| b.id == id && !b.layer.hidden)
+                        });
+                        let id = start.or_else(|| {
+                            page.boards.iter().find(|b| !b.layer.hidden).map(|b| b.id)
+                        })?;
+                        Some((id, Some(index)))
+                    })
+            else {
+                return Ok(None);
+            };
+            target
+        } else {
+            return Ok(None);
+        };
+        let mut page = if let Some(index) = parked {
+            let mut page = editor.pages.entries[index].page.clone();
+            rovar_core::auto_layout::resolve_page(&mut page, canvas::measure(&shaper))?;
+            page
+        } else {
+            editor.resolved_page(canvas::measure(&shaper))?
+        };
+        if !page.boards.iter().any(|b| b.id == frame && !b.layer.hidden) {
+            return Ok(None);
+        }
+        for binding in page.hierarchy.components.values_mut() {
+            binding.master = false;
+        }
+        let (_, mut clone) = Canvas::open_document(Document::single(page));
+        clone.pages.components = editor.pages.components.clone();
+        clone.pages.component_sets = editor.pages.component_sets.clone();
+        let mut player = Player {
+            #[cfg(any(unix, windows))]
+            session,
+            launch,
+            playback,
+            shaper,
+            editor: clone,
+            frame,
+            overlay: None,
+            history: Vec::new(),
+            scroll: State::default(),
+            size: Cell::default(),
+            press: None,
+            hover: None,
+            paragraphs: Default::default(),
+        };
+        player.refresh();
+        Ok(Some(player))
+    }
+}
 fn stop(app: App, cx: &mut Context<'_>, motion: &SnapshotTransition) -> Result<()> {
     motion.cancel(cx)?;
+    cx.set(app.home.launch, None)?;
     cx.update_in_place(app.player, |p| *p = None)?;
     cx.focus(app.focus)
 }
@@ -138,6 +303,13 @@ pub fn escape(app: App, cx: &mut Context<'_>, motion: &SnapshotTransition) -> Re
     } else {
         stop(app, cx, motion)
     }
+}
+
+pub(crate) fn fit(rect: Rect, size: Size) -> Viewport {
+    let (w, h) = (size.width.get(), size.height.get());
+    let mut view = Viewport::presentation(rect, w, h);
+    view.pan += point(w - rect.width * view.zoom, h - rect.height * view.zoom) * 0.5;
+    view
 }
 
 impl Player {
@@ -166,16 +338,12 @@ impl Player {
             .retain(&self.editor, |id| self.scroll.nodes.contains_key(&id));
     }
     fn frame_view(&self, frame: usize) -> (Viewport, Rect) {
-        let size = self.size.get();
-        let (w, h) = (size.width.get(), size.height.get());
         let r = self
             .editor
             .board_by_id(frame)
             .expect("presentation frame")
             .rect;
-        let mut view = Viewport::presentation(r, w, h);
-        view.pan += point(w - r.width * view.zoom, h - r.height * view.zoom) * 0.5;
-        (view, r)
+        (fit(r, self.size.get()), r)
     }
     fn viewport(&self, root: usize) -> Viewport {
         let (mut view, r) = self.frame_view(self.frame);

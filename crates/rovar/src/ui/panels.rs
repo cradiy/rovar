@@ -57,6 +57,7 @@ struct Resize {
 
 #[derive(Clone, Copy)]
 pub struct Controls {
+    pub viewport_width: Signal<f32>,
     pub view: Signal<State>,
     resize: Signal<Option<Resize>>,
     pub resizing: Signal<bool>,
@@ -67,6 +68,9 @@ pub struct Controls {
 impl Controls {
     pub fn new(cx: &mut Context<'_>, state: Signal<Studio>) -> (Self, ScrollHandle) {
         let (viewport, metrics) = ScrollHandle::with_metrics_signal(cx);
+        let viewport_width = metrics
+            .derived(cx, |m| m.map_or(1200., |v| v.viewport.width.get()))
+            .expect("window width");
         let resize = cx.signal(None::<Resize>);
         let view = cx
             .derived(move |r| {
@@ -92,6 +96,7 @@ impl Controls {
         let resizing = resize.derived(cx, Option::is_some).expect("panel resize");
         (
             Self {
+                viewport_width,
                 view,
                 resize,
                 resizing,

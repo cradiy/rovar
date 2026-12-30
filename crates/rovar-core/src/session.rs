@@ -6,6 +6,8 @@ use std::{
     path::{Path, PathBuf},
 };
 
+pub mod folders;
+
 #[derive(Clone, Serialize, Deserialize)]
 pub struct Recent {
     pub path: PathBuf,
@@ -20,6 +22,8 @@ pub struct Recent {
 #[derive(Default, Serialize, Deserialize)]
 pub struct Session {
     pub recent: Vec<Recent>,
+    #[serde(default, skip_serializing_if = "folders::Folders::is_empty")]
+    pub folders: folders::Folders,
     #[serde(skip)]
     pub removed_recent: BTreeSet<PathBuf>,
     pub open: Vec<PathBuf>,
@@ -35,6 +39,7 @@ impl Session {
         let mut session: Self = serde_json::from_slice(bytes)?;
         session.recent.retain(|file| is_internal(&file.path));
         session.open.retain(|path| is_internal(path));
+        session.folders.retain_files(is_internal);
         Ok(session)
     }
 
@@ -81,8 +86,27 @@ impl Session {
         all: bool,
         sort: FileSort,
         page: usize,
-        mut source_matches: impl FnMut(&Path) -> bool,
+        source_matches: impl FnMut(&Path) -> bool,
     ) -> FilePage {
+        let files = self.matching(query, all, sort, source_matches);
+        let total = files.len();
+        let page = page.min(total.div_ceil(PAGE_SIZE).saturating_sub(1));
+        let files = files
+            .into_iter()
+            .skip(page * PAGE_SIZE)
+            .take(PAGE_SIZE)
+            .cloned()
+            .collect();
+        FilePage { files, total, page }
+    }
+
+    pub fn matching(
+        &self,
+        query: &str,
+        all: bool,
+        sort: FileSort,
+        mut source_matches: impl FnMut(&Path) -> bool,
+    ) -> Vec<&Recent> {
         let search = query.to_lowercase();
         let mut files: Vec<_> = self
             .recent
@@ -95,15 +119,7 @@ impl Session {
             .collect();
         let sort = if all { sort } else { FileSort::ModifiedNewest };
         sort.sort(&mut files);
-        let total = files.len();
-        let page = page.min(total.div_ceil(PAGE_SIZE).saturating_sub(1));
-        let files = files
-            .into_iter()
-            .skip(page * PAGE_SIZE)
-            .take(PAGE_SIZE)
-            .cloned()
-            .collect();
-        FilePage { files, total, page }
+        files
     }
 }
 

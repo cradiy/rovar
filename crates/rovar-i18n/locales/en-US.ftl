@@ -471,6 +471,53 @@ language-save-error = Could not save language preference: { $error }
 home-search = Search files
 home-page-range = { $start }–{ $end } of { $total }
 home-title = Workspace
+my-files = My files
+home-recent = Recent projects
+home-from-frames = Play from frame
+home-frames-short = Play
+home-web = This browser
+home-search-library = Search projects or frames
+home-indexing = Finding frames…
+home-no-frames = No playable frames
+home-empty-read = Open a .rovar file to start browsing.
+home-read-only = Read only
+home-page-previous = Previous
+home-page-next = Next
+home-page-jump = Go to page
+home-now = Now
+home-minutes = { $count }m ago
+home-hours = { $count }h ago
+home-days = { $count }d ago
+home-boards = { $count ->
+        [one] { $count } frame
+       *[other] { $count } frames
+    }
+folder-items = { $count ->
+        [one] { $count } item
+       *[other] { $count } items
+    }
+folder-new = New folder
+more-actions = More actions
+folder-name = Folder name
+folder-create = Create
+folder-rename = Rename folder
+folder-delete = Delete folder
+folder-delete-confirm = Delete the empty folder “{ $name }”?
+folder-move-to = Move to
+folder-move-here = Move here
+folder-current = Current location
+folder-create-move = Create and move
+folder-bring = Move a project here
+folder-up = Go up a level
+folder-browse = Open folder
+folder-empty = This folder is empty
+folder-empty-hint = Move an existing project here or open a file.
+folder-no-projects = No other projects to move
+folder-missing = This item is no longer available.
+folder-duplicate = This folder name is already taken here.
+folder-name-required = Enter a folder name.
+folder-cycle = A folder cannot be moved into itself or a subfolder.
+folder-not-empty = Move all items out of the folder before deleting it.
 home-new-detail = Start with a blank canvas
 home-open-detail = Continue from a .rovar file
 home-no-results = No matching files
@@ -483,6 +530,8 @@ export-failed = Could not export: { $error }
 export-outside-workspace = Choose an export location outside the workspace directory.
 recent-files = Recent
 all-files = All files
+sort-created = Created
+sort-modified = Modified
 sort-created-newest = Created · Newest first
 sort-created-oldest = Created · Oldest first
 sort-modified-newest = Modified · Newest first

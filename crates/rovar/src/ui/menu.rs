@@ -80,6 +80,22 @@ impl ContextKind {
             .item_style_with(self.item_style(app.colors))
     }
 
+    pub fn more(self, app: App, cx: &mut Context<'_>, items: &[MenuItem]) -> DropdownMenu {
+        let open = cx.signal(false);
+        let trigger = super::button(cx, app.colors, "ellipsis", 16.)
+            .label(t("more-actions"))
+            .size(px(if app.home.mobile() { 36. } else { 32. }));
+        DropdownMenu::custom(items.to_vec(), move |menu| {
+            trigger.on_click(move |cx| menu.toggle(cx))
+        })
+        .open(open)
+        .alignment(OverlayAlignment::End)
+        .max_height(px(MENU_MAX_HEIGHT))
+        .style_with(self.style(app.colors))
+        .item_style_with(self.item_style(app.colors))
+        .decorate(move |panel, _| self.panel(panel, open))
+    }
+
     fn radius(self) -> solor::Pixels {
         px(if self == Self::Document { 10. } else { 12. })
     }
@@ -345,21 +361,25 @@ fn popup(app: App, menu: Menu, cx: &mut Context<'_>) -> Div {
             let current = *cx.read(app.home.sort).expect("file order");
             let mut choices = Choices::new(app, cx, 32., None).highlight(alpha(c.accent, 40));
             popup = popup
-                .w(px(232.))
+                .w(px(150.))
                 .px(px(4.))
                 .rounded(px(9.))
                 .border_color(alpha(c.text, 22));
-            for (sort, label) in [
-                (CreatedNewest, "sort-created-newest"),
-                (CreatedOldest, "sort-created-oldest"),
-                (ModifiedNewest, "sort-modified-newest"),
-                (ModifiedOldest, "sort-modified-oldest"),
-            ] {
-                popup = popup.child(choices.item(
-                    item(t(label), sort == current),
-                    false,
-                    move |cx| app.home.sort(app, cx, sort),
-                ));
+            for sort in [CreatedNewest, CreatedOldest, ModifiedNewest, ModifiedOldest] {
+                let label = crate::home::sort_label(sort);
+                popup = popup.child(
+                    choices.item(
+                        item(label.field, sort == current)
+                            .label(label.description)
+                            .child(icon(label.arrow, 14.).text_color(if sort == current {
+                                c.accent
+                            } else {
+                                c.muted
+                            })),
+                        false,
+                        move |cx| app.home.sort(app, cx, sort),
+                    ),
+                );
             }
             choices.bind(popup, 4.)
         }
@@ -498,6 +518,11 @@ fn application(app: App, cx: &mut Context<'_>, popup: Div) -> Div {
     let mut popup = popup.w(px(264.)).px(px(5.)).border_color(alpha(c.text, 22));
     let mut choices = Choices::new(app, cx, 34., None);
     for (id, glyph, shortcut) in file_items().into_iter().chain(app_items()) {
+        if app.home.read_only()
+            && matches!(id, "new-document" | "save-document" | "export-document")
+        {
+            continue;
+        }
         if crate::LOCAL_WEB && id == "server-sign-out" {
             continue;
         }

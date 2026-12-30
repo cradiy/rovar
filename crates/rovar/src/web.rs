@@ -125,19 +125,3 @@ pub async fn start() -> Result<()> {
     }
     Ok(())
 }
-
-pub async fn stage_archive(
-    file: &solor_io::FileHandle,
-) -> Result<rovar_storage::tempfile::TempPath> {
-    let path = rovar_storage::tempfile::NamedTempFile::new()?.into_temp_path();
-    let mut input = file.open_read().await?;
-    let mut out = storage::file(&*path)
-        .open_write(solor_io::WriteOptions::truncate())
-        .await?;
-    while let Some(chunk) = input.read_chunk().await? {
-        out.write_all(&chunk).await?;
-    }
-    input.close().await?;
-    out.close().await?;
-    Ok(path)
-}
