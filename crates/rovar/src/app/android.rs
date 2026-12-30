@@ -243,6 +243,9 @@ pub(super) fn bind(
     player: SnapshotTransition,
     root: Div,
 ) -> Div {
+    if !app.home.read_only() {
+        observe_tablet_size(app, cx, window);
+    }
     // The name editor receives focus as the prompt opens, without a tap on
     // the text field. Request the IME once so Back can still dismiss it.
     let naming = cx
@@ -284,6 +287,61 @@ pub(super) fn bind(
         .flex_1()
         .min_h(px(0.))
         .on_back(enabled, move |event, cx| workspace.handle(event, cx))
+}
+
+fn observe_tablet_size(app: App, cx: &mut Context<'_>, window: &WindowHandle) {
+    use rovar_core::geometry::point;
+
+    let size = cx
+        .derived(move |r| {
+            Ok(point(
+                *r.read(app.panels.viewport_width)?,
+                *r.read(app.panels.viewport_height)?,
+            ))
+        })
+        .expect("tablet workspace size");
+    let (tx, rx) = async_channel::bounded(1);
+    let window = window.clone();
+    cx.subscribe(size, move |&size| {
+        // The IME temporarily occludes the workspace. Keep the last unobscured
+        // measurement so opening a keyboard doesn't move the drawing.
+        if size.x > 0.
+            && size.y > 0.
+            && !window
+                .insets()
+                .is_some_and(|i| i.ime.bottom > i.safe_area.bottom)
+        {
+            let _ = tx.force_send(size);
+        }
+    })
+    .expect("tablet resize");
+    cx.spawn(move |cx| async move {
+        let mut previous = None;
+        while let Ok(size) = rx.recv().await {
+            let Some(old) = previous.replace(size) else {
+                continue;
+            };
+            if old == size {
+                continue;
+            }
+            let delta = (size - old) * 0.5;
+            cx.update_in_place(app.state, |s| {
+                for tab in &mut s.tabs {
+                    if let Some(editor) = tab.editor_mut() {
+                        editor.view.pan += delta;
+                        for saved in &mut editor.pages.entries {
+                            if saved.page.id != editor.pages.active {
+                                saved.view[0] += delta.x;
+                                saved.view[1] += delta.y;
+                            }
+                        }
+                    }
+                }
+            })?;
+        }
+        Ok(())
+    })
+    .detach();
 }
 
 impl Workspace {
