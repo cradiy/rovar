@@ -5,6 +5,8 @@ mod dialogs;
 pub(crate) mod frames;
 #[cfg(any(target_os = "android", target_family = "wasm"))]
 pub(crate) mod phone;
+#[cfg(any(test, target_os = "android", target_family = "wasm"))]
+mod reading;
 mod state;
 mod workspace;
 

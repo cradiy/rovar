@@ -1,9 +1,9 @@
-use super::{picker, visible};
+use super::picker;
 use crate::{
     app::App,
     canvas::{self, render},
-    home::frames::Board,
-    ui::{alpha, button, center, icon, row, show},
+    home::reading::Preview,
+    ui::{button, center, icon, row, show},
 };
 use anyhow::Result;
 use rovar_core::{geometry::point, presentation::scroll::State, viewport::Viewport};
@@ -23,13 +23,6 @@ struct Reader {
     index: Signal<usize>,
 }
 
-#[derive(Clone, PartialEq)]
-struct Frame {
-    board: Board,
-    position: usize,
-    count: usize,
-}
-
 pub(crate) fn view(app: App, cx: &mut Context<'_>) -> Div {
     let reader = Reader {
         app,
@@ -42,21 +35,7 @@ pub(crate) fn view(app: App, cx: &mut Context<'_>) -> Div {
             let wide = *r.read(app.panels.viewport_width)? >= 560.
                 && *r.read(app.panels.viewport_height)? < 500.;
             let index = *r.read(reader.index)?;
-            let frame = r.read(app.state)?.editor().and_then(|e| {
-                let count = visible(e).count();
-                let position = index.min(count.saturating_sub(1));
-                let b = visible(e).nth(position)?;
-                Some(Frame {
-                    board: Board {
-                        id: b.id,
-                        name: b.name.clone(),
-                        page: e.pages.active.clone(),
-                        page_name: e.pages.current().page.name.clone(),
-                    },
-                    position,
-                    count,
-                })
-            });
+            let frame = r.read(app.state)?.editor().map(|e| Preview::new(e, index));
             Ok((frame, wide))
         })
         .expect("reader frame");
@@ -65,9 +44,9 @@ pub(crate) fn view(app: App, cx: &mut Context<'_>) -> Div {
         .min_h(px(0.))
         .items_stretch()
         .child_match(active, move |(frame, wide)| {
-            let frame = frame.clone();
+            let frame = frame.clone()?;
             let wide = *wide;
-            Some(component(move |cx| reader.layout(cx, frame.as_ref(), wide)))
+            Some(component(move |cx| reader.layout(cx, &frame, wide)))
         })
         .child(picker(app, reader.pages, None, move |index, cx| {
             let shaper = cx.text_shaper();
@@ -98,7 +77,7 @@ pub(crate) fn view(app: App, cx: &mut Context<'_>) -> Div {
 }
 
 impl Reader {
-    fn layout(self, cx: &mut Context<'_>, frame: Option<&Frame>, wide: bool) -> Div {
+    fn layout(self, cx: &mut Context<'_>, frame: &Preview, wide: bool) -> Div {
         let app = self.app;
         let c = app.colors;
         let title = app.state.map(|s| {
@@ -109,9 +88,9 @@ impl Reader {
             .min_w(px(0.))
             .items_stretch()
             .child(text(title).text_size(px(16.)).font_weight(600).truncate());
-        if wide && let Some(f) = frame {
+        if wide {
             heading = heading.child(
-                text(f.board.name.clone())
+                text(frame.title().to_owned())
                     .text_size(px(12.))
                     .text_color(c.muted)
                     .truncate(),
@@ -145,45 +124,42 @@ impl Reader {
                     }),
             );
         if wide {
-            if let Some(f) = frame.filter(|f| f.count > 1) {
-                header = header.child(self.navigation(cx, f, true));
+            if frame.count > 1 {
+                header = header.child(self.navigation(cx, frame, true));
             }
             header = header.child(self.tools(frame, true));
         }
         let mut body = div().flex_1().min_h(px(0.)).items_stretch().child(header);
-        if let Some(f) = frame {
-            if !wide {
-                body = body.child(
-                    row()
-                        .h(px(38.))
-                        .px(px(19.))
-                        .gap(px(10.))
-                        .text_color(c.muted)
-                        .child(text(f.board.name.clone()).flex_1().min_w(px(0.)).truncate())
-                        .child(text(f.counter())),
-                );
-            }
-            body = body.child(self.picture(cx, f, wide));
-            if !wide && f.count > 1 {
-                body = body.child(self.navigation(cx, f, false));
-            }
-        } else {
-            body = body.child(
-                center()
-                    .flex_1()
-                    .child(text(t("home-no-frames")).text_color(c.muted)),
-            );
-        }
         if !wide {
+            let mut info = row()
+                .h(px(38.))
+                .px(px(19.))
+                .gap(px(10.))
+                .text_color(c.muted)
+                .child(
+                    text(frame.title().to_owned())
+                        .flex_1()
+                        .min_w(px(0.))
+                        .truncate(),
+                );
+            if frame.count > 0 {
+                info = info.child(text(frame.counter()));
+            }
+            body = body.child(info);
+        }
+        body = body.child(self.picture(cx, frame, wide));
+        if !wide {
+            if frame.count > 1 {
+                body = body.child(self.navigation(cx, frame, false));
+            }
             body = body.pb(px(12.)).child(self.tools(frame, false));
         }
         body
     }
 
-    fn tools(self, frame: Option<&Frame>, wide: bool) -> Div {
+    fn tools(self, frame: &Preview, wide: bool) -> Div {
         let app = self.app;
         let c = app.colors;
-        let board = frame.map(|f| f.board.clone());
         let tool = |glyph, label| {
             center()
                 .h(px(46.))
@@ -197,7 +173,7 @@ impl Reader {
                         .child(text(t(label)).text_size(px(13.)).font_weight(550))
                 })
         };
-        row()
+        let tools = row()
             .flex_shrink(0.)
             .gap(px(5.))
             .when(!wide, |r| {
@@ -209,30 +185,31 @@ impl Reader {
                     .rounded(px(17.))
                     .p(px(6.))
             })
-            .child(tool("files", "pages").on_click(move |cx| cx.set(self.pages, true)))
+            .child(tool("files", "pages").on_click(move |cx| cx.set(self.pages, true)));
+        let Some(board) = frame.playback() else {
+            return tools;
+        };
+        tools
             .child(div().w(px(1.)).h(px(20.)).bg(c.border))
             .child(
                 tool("frame", "prototype-frame-target")
-                    .disabled(frame.is_none())
-                    .opacity(if frame.is_some() { 1. } else { 0.4 })
                     .on_click(move |cx| cx.set(self.boards, true)),
             )
             .child(
                 tool("play", "play")
                     .rounded(px(12.))
                     .text_color(c.on_accent)
-                    .bg(alpha(c.accent, if frame.is_some() { 255 } else { 80 }))
-                    .disabled(frame.is_none())
+                    .bg(c.accent)
                     .on_click(move |cx| {
                         let Some(tab) = cx.read(app.state)?.tab() else {
                             return Ok(());
                         };
-                        app.play_from_home(cx, tab.file.clone(), board.clone())
+                        app.play_from_home(cx, tab.file.clone(), Some(board.clone()))
                     }),
             )
     }
 
-    fn navigation(self, cx: &mut Context<'_>, frame: &Frame, wide: bool) -> Div {
+    fn navigation(self, cx: &mut Context<'_>, frame: &Preview, wide: bool) -> Div {
         let c = self.app.colors;
         let i = frame.position;
         let count = frame.count;
@@ -283,18 +260,21 @@ impl Reader {
                 (i + 1).min(count - 1),
             ))
     }
-    fn picture(self, cx: &mut Context<'_>, frame: &Frame, wide: bool) -> Div {
+    fn picture(self, cx: &mut Context<'_>, frame: &Preview, wide: bool) -> Div {
         let app = self.app;
-        let id = frame.board.id;
+        let Some(rect) = frame.bounds else {
+            return center()
+                .flex_1()
+                .child(text(t("layers-empty")).text_color(app.colors.muted));
+        };
+        let root = frame.board.as_ref().map(|(id, _)| *id);
         let mut scroll = State::default();
-        scroll.active = true;
-        let Some(editor) = cx.read(app.state).expect("workspace").editor() else {
-            return div().flex_1();
-        };
-        let Some(rect) = editor.world_rect(id) else {
-            return div().flex_1();
-        };
-        scroll.refresh(editor, Some([id, id]));
+        if let Some(id) = root
+            && let Some(editor) = cx.read(app.state).expect("workspace").editor()
+        {
+            scroll.active = true;
+            scroll.refresh(editor, Some([id, id]));
+        }
         let cache = canvas::Cache::default();
         let source = render::size(rect.width.max(1.), rect.height.max(1.));
         let zoom = ZoomState::new(cx, source).expect("frame dimensions");
@@ -323,7 +303,7 @@ impl Reader {
                 playback: None,
                 colors: app.colors,
             };
-            render::present(cx, editor, id, view, &scroll, &cache, media)
+            render::present(cx, editor, root, view, &scroll, &cache, media)
         });
         let position = frame.position;
         let count = frame.count;
@@ -338,7 +318,7 @@ impl Reader {
                 picture.child(
                     ZoomView::new(zoom.clone(), div())
                         .variant("plain")
-                        .accessible_label(frame.board.name.clone()),
+                        .accessible_label(frame.title().to_owned()),
                 ),
             )
             .child(
@@ -373,7 +353,7 @@ impl Reader {
     }
 }
 
-impl Frame {
+impl Preview {
     fn counter(&self) -> String {
         format!("{} / {}", self.position + 1, self.count)
     }

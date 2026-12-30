@@ -57,7 +57,7 @@ pub fn board_previews(
                     playback: None,
                     colors: crate::ui::Palette::new(true),
                 };
-                super::present(cx, &editor, id, view, &scroll, &cache, media)
+                super::present(cx, &editor, Some(id), view, &scroll, &cache, media)
             })
         });
         let pixels = rasterize(content, size.at_unit_scale())?;

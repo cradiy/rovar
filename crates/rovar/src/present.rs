@@ -559,7 +559,7 @@ impl Player {
         render::present(
             cx,
             &self.editor,
-            frame,
+            Some(frame),
             view,
             scroll,
             &self.paragraphs,
@@ -579,7 +579,7 @@ impl Player {
             render::present(
                 cx,
                 &self.editor,
-                id,
+                Some(id),
                 self.viewport(id),
                 &self.scroll,
                 &self.paragraphs,

@@ -3,11 +3,11 @@ pub(crate) use reader::view;
 
 use super::{
     Section,
+    reading::visible,
     workspace::{action, brand, search, source},
 };
 use crate::{
     app::App,
-    document::Canvas,
     ui::{Menu, alpha, button, center, icon, menu_button, row},
 };
 use anyhow::Result;
@@ -291,12 +291,6 @@ pub(super) fn header(app: App, cx: &mut Context<'_>, section: Section, wide: boo
             .child(create)
             .child(sort),
     )
-}
-
-fn visible(
-    editor: &Canvas,
-) -> impl Iterator<Item = &rovar_core::shape::Artboard<crate::document::Asset>> {
-    editor.boards.iter().filter(|board| !board.layer.hidden)
 }
 
 pub(super) fn pagination(app: App, cx: &mut Context<'_>, width: Signal<f32>) -> Div {
