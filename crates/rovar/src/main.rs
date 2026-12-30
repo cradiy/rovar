@@ -32,8 +32,9 @@ fn main() -> anyhow::Result<()> {
     #[cfg(all(target_os = "linux", target_env = "gnu"))]
     configure_allocator();
     let _logging = rovar_storage::logging::init();
-    let startup = pollster::block_on(storage::Library::open())?;
-    app::run(startup, solor::Ui::new())
+    pollster::block_on(storage::Library::open())
+        .and_then(|startup| app::run(startup, solor::Ui::new()))
+        .inspect_err(|error| log::error!("Rovar exited with an error: {error:#}"))
 }
 
 #[cfg(all(target_os = "linux", target_env = "gnu"))]
