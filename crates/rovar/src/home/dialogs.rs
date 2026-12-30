@@ -28,6 +28,7 @@ enum Mode {
 pub(crate) struct Prompts {
     pub(crate) open: Signal<bool>,
     mode: Signal<Mode>,
+    browser: Signal<picker::Browser>,
     name: Signal<TextInputState>,
     error: Signal<String>,
 }
@@ -37,6 +38,7 @@ impl Prompts {
         Self {
             open: cx.signal(false),
             mode: cx.signal(Mode::Create(None, None)),
+            browser: cx.signal(picker::Browser::default()),
             name: cx.signal(TextInputState::new("")),
             error: cx.signal(String::new()),
         }
@@ -53,6 +55,16 @@ impl Prompts {
             };
             name = TextInputState::new(folder.name.as_str());
             name.select_all();
+        }
+        if !*cx.read(self.open)? {
+            cx.update_in_place(self.browser, |b| *b = picker::Browser::default())?;
+        } else {
+            if let Mode::Move(_, folder) = *cx.read(self.mode)? {
+                cx.update_in_place(self.browser, |b| b.remember(folder))?;
+            }
+            if let Mode::Move(_, folder) = mode {
+                cx.update_in_place(self.browser, |b| b.restore(folder))??;
+            }
         }
         cx.update_in_place(self.name, |draft| *draft = name)?;
         cx.set(self.error, String::new())?;

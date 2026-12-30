@@ -8,10 +8,36 @@ use anyhow::Result;
 use rovar_core::session::{Recent, folders::Folders};
 use rovar_i18n::t;
 use solor::{
-    Context, Div, IntoElement, Signal, Styled, component, div, px, rgba, text, uniform_list,
+    Context, Div, IntoElement, ListScrollHandle, Signal, Styled, component, div, px, rgba, text,
+    uniform_list,
 };
-use std::path::{Path, PathBuf};
+use std::{
+    collections::BTreeMap,
+    path::{Path, PathBuf},
+};
 use uuid::Uuid;
+
+#[derive(Default)]
+pub(super) struct Browser {
+    offsets: BTreeMap<Option<Uuid>, f64>,
+    scroll: ListScrollHandle,
+}
+
+impl Browser {
+    pub(super) fn remember(&mut self, folder: Option<Uuid>) {
+        if let Some(position) = self.scroll.position() {
+            self.offsets.insert(folder, position.offset_px);
+        }
+    }
+
+    pub(super) fn restore(&mut self, folder: Option<Uuid>) -> Result<()> {
+        self.scroll = ListScrollHandle::new();
+        if let Some(offset) = self.offsets.remove(&folder) {
+            self.scroll.scroll_to_offset_px(offset)?;
+        }
+        Ok(())
+    }
+}
 
 pub(super) struct Location<'a> {
     pub target: &'a Target,
@@ -97,6 +123,7 @@ impl Prompts {
             children.len(),
             // Keep the path and confirmation button in place as we descend.
             Contents::Folders(folders.iter(source).take(5).count()),
+            &cx.read(self.browser).expect("folder browser").scroll,
             move |index, cx| {
                 let (id, name, color) = children[index].clone();
                 let item = item.clone();
@@ -171,30 +198,36 @@ impl Prompts {
             .map(|file| (file.path.clone(), file.title.clone(), file.preview.clone()))
             .collect();
         let previews = directory.join("previews");
-        let list = entries(app, files.len(), Contents::Projects, move |index, cx| {
-            let (path, name, preview) = files[index].clone();
-            let art = center()
-                .w(px(44.))
-                .h(px(26.))
-                .flex_shrink(0.)
-                .rounded(px(4.))
-                .bg(c.workspace)
-                .overflow_hidden();
-            let art = match preview {
-                Some(name) => art.child(cover_image(previews.join(name))),
-                None => art.child(icon("pen-tool", 15.).text_color(c.accent)),
-            };
-            let key = path.clone();
-            entry(app, cx)
-                .child(art)
-                .child(label(name))
-                .child(
-                    icon("check", 17.)
-                        .text_color(c.accent)
-                        .display(selected.map(move |s| ui::show(s.as_ref() == Some(&key)))),
-                )
-                .on_click(move |cx| cx.set(selected, Some(path.clone())))
-        });
+        let list = entries(
+            app,
+            files.len(),
+            Contents::Projects,
+            &ListScrollHandle::new(),
+            move |index, cx| {
+                let (path, name, preview) = files[index].clone();
+                let art = center()
+                    .w(px(44.))
+                    .h(px(26.))
+                    .flex_shrink(0.)
+                    .rounded(px(4.))
+                    .bg(c.workspace)
+                    .overflow_hidden();
+                let art = match preview {
+                    Some(name) => art.child(cover_image(previews.join(name))),
+                    None => art.child(icon("pen-tool", 15.).text_color(c.accent)),
+                };
+                let key = path.clone();
+                entry(app, cx)
+                    .child(art)
+                    .child(label(name))
+                    .child(
+                        icon("check", 17.)
+                            .text_color(c.accent)
+                            .display(selected.map(move |s| ui::show(s.as_ref() == Some(&key)))),
+                    )
+                    .on_click(move |cx| cx.set(selected, Some(path.clone())))
+            },
+        );
         div()
             .items_stretch()
             .min_h(px(0.))
@@ -275,6 +308,7 @@ fn entries(
     app: App,
     count: usize,
     contents: Contents,
+    scroll: &ListScrollHandle,
     build: impl Fn(usize, &mut Context<'_>) -> Div + 'static,
 ) -> Div {
     let c = app.colors;
@@ -290,7 +324,6 @@ fn entries(
         .border_t(px(1.))
         .border_b(px(1.))
         .border_color(c.border);
-    let scroll = solor::ListScrollHandle::new();
     let list = if count == 0 {
         center()
             .w_full()
@@ -303,7 +336,7 @@ fn entries(
             let build = build.clone();
             component(move |cx| build(index, cx))
         })
-        .scroll_handle(&scroll)
+        .scroll_handle(scroll)
         .w_full()
         .h_full()
         .into_element()
@@ -311,7 +344,7 @@ fn entries(
     let sheet = app.home.read_only();
     panel.child(picker_viewport(
         app,
-        &scroll,
+        scroll,
         list,
         height * rows as f32,
         move |h| {
