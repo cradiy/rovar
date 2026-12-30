@@ -16,6 +16,14 @@ install-skill-to directory:
 build-linux:
     nu scripts/build.nu
 
+# Run on an Android device or emulator, optionally selected by ADB serial.
+run-android device="":
+    solor run android -p rovar --bin rovar --locked --app-name Rovar {{if device == "" { "" } else { "--device " + quote(device) }}}
+
+# Build an installable APK with optimized Rust and Android debug signing.
+build-android abi="arm64-v8a":
+    solor build android -p rovar --bin rovar --locked --app-name Rovar --profile release --abi {{quote(abi)}} --out-dir dist/rovar-android
+
 # Package all Windows formats.
 build-windows:
     nu scripts/build.nu windows
