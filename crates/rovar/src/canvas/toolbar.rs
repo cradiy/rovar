@@ -253,5 +253,11 @@ pub fn toolbar(app: App, cx: &mut Context<'_>) -> Div {
         .child(group(ToolGroup::Pen, cx))
         .child(button(cx.signal(Tool::Text), cx))
         .child(crate::inspector::boolean_button(app, cx, true));
-    ui::floating_toolbar(c, 14., bar).bottom(px(18.))
+    let bar = ui::floating_toolbar(c, 14., bar).bottom(px(18.));
+    #[cfg(target_os = "android")]
+    let bar = bar.display(
+        solor_widgets::resolve_window_insets(cx, None)
+            .map(|i| ui::show(i.ime.bottom <= i.safe_area.bottom)),
+    );
+    bar
 }

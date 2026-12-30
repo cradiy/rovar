@@ -246,18 +246,21 @@ pub(super) fn bind(
     if !app.home.read_only() {
         observe_tablet_size(app, cx, window);
     }
-    // The name editor receives focus as the prompt opens, without a tap on
-    // the text field. Request the IME once so Back can still dismiss it.
-    let naming = cx
+    // Autofocused inputs don't receive a tap on the text field. Request the
+    // IME only on entry so Back can hide it without ending the edit.
+    let autofocus = cx
         .derived(move |r| {
             Ok(*r.read(app.typing)?
-                && (*r.read(app.records.rename)? || *r.read(app.home.prompts.open)?))
+                && (*r.read(app.records.rename)?
+                    || *r.read(app.home.prompts.open)?
+                    || r.read(app.state)?.gesture.text.is_some()
+                    || r.read(app.state)?.gesture.inline.is_some()))
         })
-        .expect("file name focus");
+        .expect("Android input focus");
     let keyboard = window.clone();
-    cx.subscribe(naming, move |&focused| {
+    cx.subscribe(autofocus, move |&focused| {
         if focused && let Err(error) = keyboard.set_soft_keyboard_visible(true) {
-            log::warn!("Could not show the keyboard for the file name: {error}");
+            log::warn!("Could not show the keyboard for text input: {error}");
         }
     })
     .expect("Android keyboard request");
@@ -287,6 +290,29 @@ pub(super) fn bind(
         .flex_1()
         .min_h(px(0.))
         .on_back(enabled, move |event, cx| workspace.handle(event, cx))
+}
+
+pub(super) fn editor_surface(app: App, cx: &mut Context<'_>, surface: Div) -> Div {
+    let insets = solor_widgets::resolve_window_insets(cx, None);
+    let cover = cx
+        .derived(move |r| {
+            let i = r.read(insets)?;
+            if i.ime.bottom > i.safe_area.bottom {
+                let g = &r.read(app.state)?.gesture;
+                if g.text.is_some() || g.inline.is_some() {
+                    return Ok(i.ime.bottom - i.safe_area.bottom);
+                }
+            }
+            Ok(px(0.))
+        })
+        .expect("canvas keyboard overlap");
+    // Let Solor reveal the focused caret in the temporarily smaller viewport.
+    // This scroll offset is independent of document pan and collapses on Back.
+    div()
+        .absolute()
+        .inset(px(0.))
+        .overflow_y_scroll()
+        .child(surface.bottom(cover.map(|d| px(0.) - *d)))
 }
 
 fn observe_tablet_size(app: App, cx: &mut Context<'_>, window: &WindowHandle) {

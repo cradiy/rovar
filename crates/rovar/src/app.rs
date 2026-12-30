@@ -1909,12 +1909,15 @@ fn editor_page(app: App) -> impl Render {
                     || matches!(r.read(app.preview)?, Some(Preview::Editor)))
             })
             .expect("editor visibility");
+        let surface = canvas::view(app, cx);
+        #[cfg(target_os = "android")]
+        let surface = android::editor_surface(app, cx, surface);
         div()
             .visible_when(visible)
             .flex_1()
             .min_h(px(0.))
             .overflow_hidden()
-            .child(canvas::view(app, cx))
+            .child(surface)
             .child(layers::sidebar(app, cx))
             .child(inspector::sidebar(app, cx))
             .child(
