@@ -218,10 +218,10 @@ fn content(app: App, cx: &mut Context<'_>, mode: Layout) -> Div {
 fn navigation(app: App, cx: &mut Context<'_>, mode: Layout) -> Div {
     let c = app.colors;
     let compact = mode.compact();
-    let brand = row()
-        .flex_shrink(0.)
-        .display(app.show_tab_bar.map(|v| show(!v)))
-        .child(menu_button(app, Menu::Application, brand(compact)));
+    // A hidden trigger would still register a second application menu overlay.
+    let library_menu = move |&tabs_visible: &bool| {
+        (!tabs_visible).then(|| menu_button(app, Menu::Application, brand(compact)))
+    };
     let mut tabs = row().gap(px(if compact { 4. } else { 10. }));
     for (section, glyph, label) in [
         (Section::Recent, "clock", "home-recent"),
@@ -283,7 +283,7 @@ fn navigation(app: App, cx: &mut Context<'_>, mode: Layout) -> Div {
             .bg(c.panel)
             .border_b(px(1.))
             .border_color(c.border)
-            .child(brand)
+            .child_match(app.show_tab_bar, library_menu)
             .child(tabs.when(compact, |r| r.flex_1().min_w(px(0.))))
             .child(source),
         Layout::Compact | Layout::WidePhone => div()
@@ -292,7 +292,12 @@ fn navigation(app: App, cx: &mut Context<'_>, mode: Layout) -> Div {
             .px(px(16.))
             .py(px(9.))
             .gap(px(10.))
-            .child(row().justify_between().child(brand).child(source))
+            .child(
+                row()
+                    .justify_between()
+                    .child_match(app.show_tab_bar, library_menu)
+                    .child(source),
+            )
             .child(tabs),
     }
 }
