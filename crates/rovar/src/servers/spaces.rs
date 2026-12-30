@@ -13,7 +13,6 @@ use solor::{
     Context, Div, SharedString, Signal, SignalVec, Styled, component, div, px, text,
     text::TextInputState,
 };
-use solor_widgets::Dialog;
 
 #[derive(Clone, Copy, PartialEq)]
 enum View {
@@ -54,10 +53,13 @@ struct Spaces {
     error: Signal<String>,
 }
 
-pub fn dialog(app: App) -> Dialog {
-    ui::dialog(app, app.spaces_dialog, 560.)
-        .accessible_label(t("space-manage"))
-        .body(move || {
+pub fn dialog(app: App) -> solor::AnyElement {
+    super::form_dialog(
+        app,
+        app.spaces_dialog,
+        "space-manage",
+        560.,
+        move || {
             component(move |cx| {
                 let s = cx.read(app.state).expect("workspace");
                 let registry = &s.library.servers;
@@ -80,7 +82,9 @@ pub fn dialog(app: App) -> Dialog {
                 panel.request(cx, Action::Load, None).expect("load spaces");
                 panel.body()
             })
-        })
+        },
+        move |cx| cx.focus(app.focus),
+    )
 }
 
 impl Spaces {

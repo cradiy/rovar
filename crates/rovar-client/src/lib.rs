@@ -1,4 +1,4 @@
-use anyhow::{Result, ensure};
+use anyhow::{Context, Result, ensure};
 use futures_util::StreamExt;
 use rovar_i18n::t;
 use serde::de::DeserializeOwned;
@@ -218,12 +218,12 @@ impl Client {
         }
     }
     pub fn new(url: &str) -> Result<Self> {
-        let url = reqwest::Url::parse(url.trim())?;
+        let url = reqwest::Url::parse(url.trim()).context(t("server-address-invalid"))?;
         ensure!(
             url.scheme() == "https"
                 || (url.scheme() == "http"
                     && matches!(url.host_str(), Some("localhost" | "127.0.0.1" | "[::1]"))),
-            "Use HTTPS, or HTTP on localhost"
+            t("server-address-https")
         );
         ensure!(
             url.username().is_empty()
@@ -231,7 +231,7 @@ impl Client {
                 && url.query().is_none()
                 && url.fragment().is_none()
                 && url.path() == "/",
-            "Enter the server origin, without a path or credentials"
+            t("server-address-origin")
         );
         Ok(Self {
             url: url.as_str().trim_end_matches('/').into(),

@@ -68,7 +68,7 @@ impl Catalog {
         let name = name.trim();
         ensure!(
             !name.is_empty() && name.chars().count() <= 80,
-            "Use a server name of 1–80 characters"
+            rovar_i18n::t("server-name-invalid")
         );
         Ok(name)
     }
