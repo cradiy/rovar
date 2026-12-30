@@ -292,17 +292,22 @@ pub(super) fn bind(
 fn observe_tablet_size(app: App, cx: &mut Context<'_>, window: &WindowHandle) {
     use rovar_core::geometry::point;
 
-    let size = cx
+    let workspace = cx
         .derived(move |r| {
-            Ok(point(
+            let size = point(
                 *r.read(app.panels.viewport_width)?,
                 *r.read(app.panels.viewport_height)?,
-            ))
+            );
+            let ready = r.read(app.state)?.tab().filter(|t| t.editor().is_some());
+            Ok(ready.map(|tab| (tab.token, size)))
         })
         .expect("tablet workspace size");
     let (tx, rx) = async_channel::bounded(1);
     let window = window.clone();
-    cx.subscribe(size, move |&size| {
+    cx.subscribe(workspace, move |&ready| {
+        let Some((token, size)) = ready else {
+            return;
+        };
         // The IME temporarily occludes the workspace. Keep the last unobscured
         // measurement so opening a keyboard doesn't move the drawing.
         if size.x > 0.
@@ -311,31 +316,17 @@ fn observe_tablet_size(app: App, cx: &mut Context<'_>, window: &WindowHandle) {
                 .insets()
                 .is_some_and(|i| i.ime.bottom > i.safe_area.bottom)
         {
-            let _ = tx.force_send(size);
+            let _ = tx.force_send((token, size));
         }
     })
     .expect("tablet resize");
     cx.spawn(move |cx| async move {
-        let mut previous = None;
-        while let Ok(size) = rx.recv().await {
-            let Some(old) = previous.replace(size) else {
-                continue;
-            };
-            if old == size {
-                continue;
-            }
-            let delta = (size - old) * 0.5;
+        while let Ok((token, size)) = rx.recv().await {
             cx.update_in_place(app.state, |s| {
-                for tab in &mut s.tabs {
-                    if let Some(editor) = tab.editor_mut() {
-                        editor.view.pan += delta;
-                        for saved in &mut editor.pages.entries {
-                            if saved.page.id != editor.pages.active {
-                                saved.view[0] += delta.x;
-                                saved.view[1] += delta.y;
-                            }
-                        }
-                    }
+                if s.tab().is_some_and(|tab| tab.token == token)
+                    && s.editor_mut().is_some_and(|e| e.resize_page_views(size))
+                {
+                    s.schedule_save();
                 }
             })?;
         }

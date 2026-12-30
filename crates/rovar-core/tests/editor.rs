@@ -16,6 +16,33 @@ fn measure(text: &Text, _: f32) -> [f32; 2] {
 }
 
 #[test]
+fn session_keeps_each_page_center_after_rotation_and_reopen() -> anyhow::Result<()> {
+    let mut document = Document::single(Page::<Asset>::empty("A".into()));
+    document.pages.push(Page::empty("B".into()));
+    let first = document.pages[0].id.clone();
+    let second = document.pages[1].id.clone();
+    let (_, mut editor) = Editor::open_document(document.clone());
+    editor.view.restore([15., -40., 0.5]);
+    let portrait = point(800., 1280.);
+    let landscape = point(1280., 800.);
+    assert!(editor.resize_page_views(portrait));
+    let a = editor.view.unproject(portrait * 0.5);
+    editor.switch_page(&second, measure)?;
+    editor.view.restore([-120., 60., 2.]);
+    let b = editor.view.unproject(portrait * 0.5);
+    let session = serde_json::to_vec(&editor.page_views())?;
+    let (_, mut editor) = Editor::open_with_views(document, serde_json::from_slice(&session)?);
+    assert!(editor.resize_page_views(landscape));
+    assert!(!editor.resize_page_views(landscape));
+    assert_eq!(editor.view.unproject(landscape * 0.5), b);
+    editor.switch_page(&first, measure)?;
+    assert_eq!(editor.view.unproject(landscape * 0.5), a);
+    editor.resize_page_views(portrait);
+    assert_eq!(editor.view.state(), [15., -40., 0.5]);
+    Ok(())
+}
+
+#[test]
 fn nested_group_bounds_use_only_members_and_include_hidden_children() -> anyhow::Result<()> {
     let page = Page::<Asset>::empty("Page".into());
     let (_, mut editor) = Editor::open_document(Document::single(page));

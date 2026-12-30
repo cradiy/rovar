@@ -3,6 +3,7 @@
 use crate::{
     components::{self, Definitions},
     document::{Document, Page, Sets},
+    geometry::Point,
     history::{PageEdit, SavedPage},
     paint::{ColorStyle, Palette, styles},
     presentation::paint::ImageAsset,
@@ -13,6 +14,9 @@ use std::collections::BTreeMap;
 pub struct PageViews {
     pub active: String,
     pub pages: BTreeMap<String, [f32; 3]>,
+    /// Logical canvas size when pan offsets were last saved on this device.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub viewport: Option<Point>,
 }
 
 pub struct Pages<A> {
@@ -22,6 +26,7 @@ pub struct Pages<A> {
     pub colors: Palette,
     pub components: Definitions<A>,
     pub component_sets: Sets,
+    pub(crate) viewport: Option<Point>,
 }
 
 impl<A: Clone> Page<A> {
@@ -46,6 +51,7 @@ impl<A: Clone> Pages<A> {
             colors: Palette::new(),
             components: Definitions::new(),
             component_sets: Sets::new(),
+            viewport: None,
         }
     }
 
@@ -88,6 +94,7 @@ impl<A: Clone> Pages<A> {
     pub fn views(&self, view: [f32; 3]) -> PageViews {
         PageViews {
             active: self.active.clone(),
+            viewport: self.viewport,
             pages: self
                 .entries
                 .iter()
@@ -106,6 +113,9 @@ impl<A: Clone> Pages<A> {
     }
 
     pub fn restore_views(&mut self, views: PageViews) -> String {
+        self.viewport = views
+            .viewport
+            .filter(|p| p.x.is_finite() && p.y.is_finite() && p.x > 0. && p.y > 0.);
         for state in &mut self.entries {
             if let Some(view) = views.pages.get(&state.page.id)
                 && view.iter().all(|v| v.is_finite())

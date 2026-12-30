@@ -1,6 +1,7 @@
 use super::*;
 use crate::{
     document::{Document, Text},
+    geometry::Point,
     history::SavedPage,
     presentation::paint::ImageAsset,
 };
@@ -28,6 +29,25 @@ impl<A: Clone, T> Editor<A, T> {
 
     pub fn page_views(&self) -> crate::pages::PageViews {
         self.pages.views(self.view.state())
+    }
+
+    /// Keep the same artwork under the center of each page, including pages
+    /// restored from a session saved with the tablet in another orientation.
+    pub fn resize_page_views(&mut self, size: Point) -> bool {
+        if self.pages.viewport == Some(size) {
+            return false;
+        }
+        if let Some(old) = self.pages.viewport.replace(size) {
+            let delta = (size - old) * 0.5;
+            self.view.pan += delta;
+            for saved in &mut self.pages.entries {
+                if saved.page.id != self.pages.active {
+                    saved.view[0] += delta.x;
+                    saved.view[1] += delta.y;
+                }
+            }
+        }
+        true
     }
 
     pub fn page_state(&self, page: Page<A>) -> SavedPage<A> {
