@@ -17,14 +17,16 @@ fn percent(app: App) -> impl solor::IntoElement {
     }))
 }
 
-pub(super) fn floating(app: App, cx: &mut Context<'_>) -> Div {
+pub(super) fn floating(app: App, cx: &mut Context<'_>, presentable: solor::Signal<bool>) -> Div {
     use rovar_core::panels::Side;
 
     let c = app.colors;
+    let touch = app.home.mobile();
     let mut button = |action| {
         let hover = cx.signal(false);
         row()
             .h(px(28.))
+            .when(touch, |b| b.h(px(40.)).min_w(px(40.)).justify_center())
             .px(px(10.))
             .rounded(px(5.))
             .cursor_pointer()
@@ -32,23 +34,39 @@ pub(super) fn floating(app: App, cx: &mut Context<'_>) -> Div {
             .bg(hover.map(move |v| if *v { c.border } else { rgba(0) }))
             .on_click(move |cx| canvas::zoom(app, cx, action))
     };
-    row()
+    let bar = row()
         .absolute()
-        .top(px(16.))
+        .top(px(if touch { 14. } else { 16. }))
         .right(app.panels.insets.map(|&(_, right)| px(right)))
         .display(app.panels.view.map(|s| show(s.collapsed(Side::Right))))
-        .p(px(4.))
-        .rounded(px(8.))
+        .p(px(if touch { 2. } else { 4. }))
+        .rounded(px(if touch { 14. } else { 8. }))
         .bg(c.panel)
         .border(px(1.))
         .border_color(c.border)
-        .text_size(px(11.))
+        .text_size(px(if touch { 14. } else { 11. }))
         .gap(px(2.))
         .on_pointer_down(|_, _| Ok(()))
         .child(button(Zoom::Out).child(text("−")))
         .child(button(Zoom::Scale(1.)).child(percent(app)))
-        .child(button(Zoom::In).child(text("+")))
-        .child(button(Zoom::Fit).child(text(t("zoom-fit"))))
+        .child(button(Zoom::In).child(text("+")));
+    if touch {
+        bar.child(
+            button(Zoom::Fit)
+                .label(t("zoom-fit"))
+                .child(icon("scan", 18.)),
+        )
+        .child(
+            ui::button(cx, c, "play", 18.)
+                .label(t("present"))
+                .size(px(40.))
+                .text_color(c.accent)
+                .display(presentable.map(|ready| show(*ready)))
+                .on_click(move |cx| crate::present::start(app, cx)),
+        )
+    } else {
+        bar.child(button(Zoom::Fit).child(text(t("zoom-fit"))))
+    }
 }
 
 pub(super) fn trigger(app: App, cx: &mut Context<'_>) -> Div {
@@ -70,7 +88,7 @@ pub(super) fn trigger(app: App, cx: &mut Context<'_>) -> Div {
         Menu::Zoom,
         row()
             .gap(px(5.))
-            .h(px(28.))
+            .h(px(if app.home.mobile() { 40. } else { 28. }))
             .px(px(4.))
             .rounded(px(6.))
             .on_hover(move |v, cx| cx.set(hover, v))
@@ -183,7 +201,7 @@ pub(crate) fn menu(app: App, cx: &mut Context<'_>, popup: Div) -> Div {
     let mut option = |label: &'static str, action, enabled| {
         let hover = cx.signal(false);
         row()
-            .h(px(30.))
+            .h(px(if app.home.mobile() { 44. } else { 30. }))
             .flex_shrink(0.)
             .px(px(10.))
             .rounded(px(5.))

@@ -125,6 +125,7 @@ enum Target {
     Search,
     Library(home::Section),
     Input,
+    Drawer(rovar_core::panels::Side),
     Crop,
     Tool,
     Comparison,
@@ -158,6 +159,8 @@ impl Target {
             return Ok(s.tab().map(|tab| Self::Home(tab.token)));
         } else if g.crop.is_some() {
             Self::Crop
+        } else if let Some(side) = cx.read(app.panels.view)?.open_drawer() {
+            Self::Drawer(side)
         } else if s.comparison.is_some() && g.idle() {
             Self::Comparison
         } else if !g.idle()
@@ -192,6 +195,7 @@ impl Target {
             Self::Loading => cx.set(app.home.launch, None),
             Self::Search | Self::Library(_) => app.home.back(app, cx).map(|_| ()),
             Self::Input => cx.focus(app.focus),
+            Self::Drawer(side) => app.toggle_panel(side, cx),
             Self::Crop => canvas::crop::finish(app, cx, false),
             Self::Tool => canvas::escape(app, cx),
             Self::Comparison => comparison::back(app, cx),

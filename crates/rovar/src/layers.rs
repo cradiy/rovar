@@ -605,16 +605,19 @@ pub fn sidebar(app: App, cx: &mut Context<'_>) -> Div {
                         .rounded(px(12.))
                         .child(
                             segment(cx, c, layers, "layers", t("layers"))
+                                .when(app.home.mobile(), |b| b.h(px(40.)))
                                 .on_click(move |cx| app.show_assets(cx, false)),
                         )
                         .child(
                             segment(cx, c, assets, "box", t("assets"))
+                                .when(app.home.mobile(), |b| b.h(px(40.)))
                                 .on_click(move |cx| app.show_assets(cx, true)),
                         ),
                 )
                 .child(ui::hint(
                     t("collapse-sidebar"),
                     button(cx, c, "chevrons-left", 16.)
+                        .when(app.home.mobile(), |b| b.size(px(42.)))
                         .text_color(c.muted)
                         .on_click(move |cx| app.toggle_panel(Side::Left, cx)),
                 ));

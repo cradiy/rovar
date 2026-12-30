@@ -1431,7 +1431,7 @@ fn workspace(
                     &cx.read(state).expect("workspace").library.config.borrow(),
                     frame.window.color_scheme(),
                 );
-                let (panels, viewport) = ui::panels::Controls::new(cx, state);
+                let (panels, viewport) = ui::panels::Controls::new(cx, state, home.mobile());
                 let app = App {
                     panels,
                     colors: Palette::new(dark),
