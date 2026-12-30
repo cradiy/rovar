@@ -4,6 +4,7 @@ use super::{
     cover_image,
     frames::Board,
     preview,
+    workspace::Layout,
 };
 use crate::{
     app::{App, records},
@@ -38,10 +39,12 @@ pub(super) fn view(
     cx: &mut Context<'_>,
     key: Signal<Card>,
     width: Signal<f32>,
-    compact: bool,
+    layout: Layout,
     section: Section,
 ) -> solor::AnyElement {
     let c = app.colors;
+    let compact = layout.compact();
+    let horizontal = layout == Layout::WidePhone;
     let hover = cx.signal(false);
     let tile = div()
         .items_stretch()
@@ -56,17 +59,28 @@ pub(super) fn view(
         .border(px(1.))
         .border_color(hover.map(move |v| if *v { alpha(c.accent, 152) } else { c.border }));
     let margin = if compact { 6. } else { 9. };
-    let art = center()
-        .mt(px(margin))
-        .mx(px(margin))
-        .h(width.map(move |w| px((w - margin * 2.) * 0.5625)))
-        .rounded(px(if compact { 7. } else { 10. }))
-        .overflow_hidden()
-        .bg(c.workspace);
+    let art = if horizontal {
+        thumb(c, 78., 56.)
+    } else {
+        center()
+            .mt(px(margin))
+            .mx(px(margin))
+            .h(width.map(move |w| px((w - margin * 2.) * 0.5625)))
+            .rounded(px(if compact { 7. } else { 10. }))
+            .overflow_hidden()
+            .bg(c.workspace)
+    };
     let footer = row()
-        .h(px(if compact { 65. } else { 80. }))
-        .px(px(if compact { 10. } else { 17. }))
-        .gap(px(if compact { 4. } else { 8. }));
+        .h(px(if horizontal {
+            78.
+        } else if compact {
+            65.
+        } else {
+            80.
+        }))
+        .pl(px(if compact { 10. } else { 17. }))
+        .pr(px(if compact { 5. } else { 12. }))
+        .gap(px(if horizontal { 10. } else { 6. }));
     match cx.read(key).expect("file card").clone() {
         Card::Folder(card) => {
             let id = card.folder.id;
@@ -79,15 +93,13 @@ pub(super) fn view(
             );
             let items = app.home.prompts.menu_items(app, id);
             let more = ui::ContextKind::Document.more(app, cx, &items);
-            let tile = tile
-                .child(art)
-                .child(
-                    footer
-                        .child(details)
-                        .child(more)
-                        .child(icon("chevron-right", 16.).text_color(c.muted)),
-                )
-                .on_click(move |cx| app.home.navigate(app, cx, Section::Files(Some(id))));
+            let tile = if horizontal {
+                tile.child(footer.child(art).child(details).child(more))
+            } else {
+                tile.child(art).child(footer.child(details).child(more))
+            };
+            let tile =
+                tile.on_click(move |cx| app.home.navigate(app, cx, Section::Files(Some(id))));
             ui::ContextKind::Document
                 .wrap(app, tile, items)
                 .into_element()
@@ -98,46 +110,45 @@ pub(super) fn view(
             } else {
                 records::Source::All
             };
-            let path = file.path.clone();
+            let items = records::menu_items(app, file.path.clone(), source);
+            let more = ui::ContextKind::Document.more(app, cx, &items);
             let summary = match boards {
                 Some(n) => format!("{} · {}", timestamp(file.modified), count("home-boards", n)),
                 None => timestamp(file.modified),
             };
             let file_key = cx.signal(file.clone());
             let info = details(c, &file.title, summary, compact);
-            let tile = if section == Section::Recent && compact {
-                let cover = preview(app, cx, file_key, thumb(c, 96., 60.), false);
-                let play = play_button(app, cx, file.clone(), None);
-                tile.child(
-                    row()
-                        .h(px(91.))
-                        .px(px(11.))
-                        .gap(px(12.))
-                        .child(cover)
-                        .child(info)
-                        .child(play),
-                )
+            let recent = section == Section::Recent;
+            let inline = horizontal || (recent && compact);
+            let art = if recent && compact {
+                thumb(c, 78., 52.)
             } else {
-                let body = preview(app, cx, file_key, art, true);
-                let moving = path.clone();
-                let action = if section == Section::Recent {
-                    play_button(app, cx, file.clone(), None)
-                } else {
-                    move_button(app, cx, moving, compact, hover)
-                };
-                tile.child(body).child(footer.child(info).child(action))
+                art
             };
-            records::menu(
-                app,
-                tile.on_click(move |cx| app.open_recent(file.clone(), cx)),
-                path,
-                source,
-            )
-            .into_element()
+            let cover = preview(app, cx, file_key, art, !inline);
+            let (tile, footer) = if inline {
+                (tile, footer.h(px(78.)).gap(px(8.)).child(cover))
+            } else {
+                (tile.child(cover), footer)
+            };
+            let footer = footer
+                .child(info)
+                .when(recent, |r| {
+                    r.child(play_button(app, cx, file.clone(), None))
+                })
+                .child(more);
+            ui::ContextKind::Document
+                .wrap(
+                    app,
+                    tile.child(footer)
+                        .on_click(move |cx| app.open_recent(file.clone(), cx)),
+                    items,
+                )
+                .into_element()
         }
         Card::Board(file, board, image) => {
             let desc = format!("{}  /  {}", file.title, board.page_name);
-            let (w, h) = if compact { (84., 58.) } else { (128., 76.) };
+            let (w, h) = if compact { (78., 54.) } else { (128., 76.) };
             let cover = match image {
                 Some(image) => thumb(c, w, h).child(
                     solor::image(image)
@@ -193,60 +204,17 @@ fn thumb(c: Palette, w: f32, h: f32) -> Div {
         .bg(c.workspace)
 }
 
-fn move_button(
-    app: App,
-    cx: &mut Context<'_>,
-    path: std::path::PathBuf,
-    compact: bool,
-    card: Signal<bool>,
-) -> Div {
-    let c = app.colors;
-    let hover = cx.signal(false);
-    let action = center()
-        .flex_shrink(0.)
-        .gap(px(6.))
-        .rounded(px(8.))
-        .h(px(36.))
-        .px(px(if compact { 8. } else { 11. }))
-        .on_hover(move |v, cx| cx.set(hover, v))
-        .bg(hover.map(move |v| alpha(c.accent, if *v { 55 } else { 27 })))
-        .text_color(c.accent)
-        .cursor_pointer()
-        .child(icon("folder-open", 16.))
-        .when(!compact, |d| {
-            d.child(text(t("tool-move")).text_size(px(12.)).font_weight(550))
-        })
-        .on_click(move |cx| app.home.prompts.move_file(app, cx, path.clone()));
-    if compact || cfg!(target_os = "android") {
-        return action;
-    }
-    center()
-        .flex_shrink(0.)
-        .child(
-            icon("arrow-up-right", 18.)
-                .absolute()
-                .top(px(9.))
-                .right(px(0.))
-                .text_color(c.muted)
-                .display(card.map(|v| ui::show(!*v))),
-        )
-        .child(
-            action
-                .opacity(card.map(|v| if *v { 1. } else { 0. }))
-                .inert(card.map(|v| !*v)),
-        )
-}
-
 fn play_button(app: App, cx: &mut Context<'_>, file: Recent, board: Option<Board>) -> Div {
     let c = app.colors;
     let hover = cx.signal(false);
     center()
-        .size(px(38.))
+        .size(px(44.))
         .flex_shrink(0.)
-        .rounded(px(19.))
+        .rounded(px(22.))
         .on_hover(move |v, cx| cx.set(hover, v))
         .bg(hover.map(move |v| if *v { c.selected } else { c.input }))
         .cursor_pointer()
+        .label(t("play"))
         .child(icon("play", 17.).text_color(c.accent))
         .on_click(move |cx| app.play_from_home(cx, file.clone(), board.clone()))
 }

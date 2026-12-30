@@ -288,8 +288,7 @@ impl Listing {
 impl Section {
     pub(super) const fn page_size(self, phone: bool) -> usize {
         match self {
-            Self::Recent | Self::Frames if phone => 5,
-            Self::Frames => 8,
+            Self::Frames if !phone => 8,
             _ => PAGE_SIZE,
         }
     }

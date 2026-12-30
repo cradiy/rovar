@@ -303,6 +303,10 @@ pub enum Source {
 }
 
 pub fn menu(app: App, target: Div, path: PathBuf, source: Source) -> impl solor::IntoElement {
+    ui::ContextKind::Document.wrap(app, target, menu_items(app, path, source))
+}
+
+pub(crate) fn menu_items(app: App, path: PathBuf, source: Source) -> Vec<MenuItem> {
     let rename_path = path.clone();
     let mut items = vec![
         MenuItem::action(t("rename"), move |cx| {
@@ -347,5 +351,5 @@ pub fn menu(app: App, target: Div, path: PathBuf, source: Source) -> impl solor:
             );
         }
     }
-    ui::ContextKind::Document.wrap(app, target, items)
+    items
 }

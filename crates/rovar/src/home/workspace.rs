@@ -7,24 +7,31 @@ use rovar_i18n::{message, t};
 use solor::{Context, Div, SharedString, Signal, Styled, component, div, px, text};
 use solor_widgets::{Pagination, PaginationItemKind};
 
-#[derive(Clone, Copy, PartialEq)]
-enum Layout {
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(super) enum Layout {
     Bar,
     Compact,
+    WidePhone,
 }
 
 impl Layout {
-    fn at(width: f32) -> Self {
-        if width < 720. {
+    fn at(width: f32, phone: bool) -> Self {
+        if phone && width >= 640. {
+            Self::WidePhone
+        } else if width < 880. {
             Self::Compact
         } else {
             Self::Bar
         }
     }
 
+    pub(super) fn compact(self) -> bool {
+        self != Self::Bar
+    }
+
     fn width(self, window: f32) -> f32 {
         let padding = match self {
-            Self::Compact => 32.,
+            Self::Compact | Self::WidePhone => 32.,
             Self::Bar if window < 960. => 48.,
             _ => 104.,
         };
@@ -32,11 +39,12 @@ impl Layout {
     }
 
     fn gap(self) -> f32 {
-        if self == Self::Compact { 12. } else { 20. }
+        if self.compact() { 12. } else { 20. }
     }
 
     fn card_width(self, available: f32, section: Section) -> f32 {
         let columns = match section {
+            _ if self == Self::WidePhone => 2.,
             Section::Frames if available < 700. => 1.,
             Section::Recent if self == Self::Compact => 1.,
             Section::Frames => 2.,
@@ -53,13 +61,10 @@ impl Layout {
 pub fn view(app: App, cx: &mut Context<'_>) -> Div {
     let files = app.home;
     files.refresh_current(app, cx).expect("workspace files");
-    let layout = app.panels.viewport_width.map(move |width| {
-        if files.read_only() {
-            Layout::Compact
-        } else {
-            Layout::at(*width)
-        }
-    });
+    let layout = app
+        .panels
+        .viewport_width
+        .map(move |width| Layout::at(*width, files.read_only()));
     div()
         .flex_1()
         .items_stretch()
@@ -81,7 +86,7 @@ fn content(app: App, cx: &mut Context<'_>, mode: Layout) -> Div {
         .viewport_width
         .derived(cx, move |w| mode.width(*w))
         .expect("file area width");
-    let compact = mode == Layout::Compact;
+    let compact = mode.compact();
     let card_width = cx
         .derived(move |r| Ok(mode.card_width(*r.read(width)?, *r.read(files.section)?)))
         .expect("card width");
@@ -108,7 +113,7 @@ fn content(app: App, cx: &mut Context<'_>, mode: Layout) -> Div {
                             .items_stretch()
                             .keyed_children(files.cards, move |key| {
                                 component(move |cx| {
-                                    cards::view(app, cx, key, card_width, compact, section)
+                                    cards::view(app, cx, key, card_width, mode, section)
                                 })
                             }),
                     )
@@ -124,14 +129,23 @@ fn content(app: App, cx: &mut Context<'_>, mode: Layout) -> Div {
                 div()
                     .w(width.map(|w| px(*w)))
                     .items_stretch()
-                    .py(px(if compact { 12. } else { 23. }))
+                    .py(px(match mode {
+                        Layout::Bar => 23.,
+                        Layout::Compact => 12.,
+                        Layout::WidePhone => 7.,
+                    }))
                     .border_b(px(1.))
                     .border_color(c.border)
                     .child_match(files.section, move |&section| {
                         Some(component(move |cx| {
                             #[cfg(any(target_os = "android", target_family = "wasm"))]
                             if files.read_only() {
-                                return super::phone::header(app, cx, section);
+                                return super::phone::header(
+                                    app,
+                                    cx,
+                                    section,
+                                    mode == Layout::WidePhone,
+                                );
                             }
                             toolbar(app, cx, mode, section)
                         }))
@@ -149,7 +163,7 @@ fn content(app: App, cx: &mut Context<'_>, mode: Layout) -> Div {
 
 fn navigation(app: App, cx: &mut Context<'_>, mode: Layout) -> Div {
     let c = app.colors;
-    let compact = mode == Layout::Compact;
+    let compact = mode.compact();
     let brand = row()
         .flex_shrink(0.)
         .child_match(app.show_tab_bar, move |&visible| {
@@ -223,7 +237,7 @@ fn navigation(app: App, cx: &mut Context<'_>, mode: Layout) -> Div {
             .child(brand)
             .child(tabs)
             .child(source),
-        Layout::Compact => div()
+        Layout::Compact | Layout::WidePhone => div()
             .items_stretch()
             .flex_shrink(0.)
             .px(px(16.))
@@ -298,10 +312,12 @@ pub(super) fn action(
     let c = app.colors;
     let hover = cx.signal(false);
     center()
-        .h(px(41.))
+        .h(px(44.))
+        .label(t(label))
         .flex_shrink(0.)
         .gap(px(7.))
-        .px(px(if small { 11. } else { 14. }))
+        .px(px(14.))
+        .when(small, |b| b.w(px(44.)).px(px(0.)))
         .rounded(px(9.))
         .cursor_pointer()
         .on_hover(move |v, cx| cx.set(hover, v))
@@ -320,7 +336,7 @@ pub(super) fn action(
 
 fn toolbar(app: App, cx: &mut Context<'_>, mode: Layout, section: Section) -> Div {
     let c = app.colors;
-    let compact = mode == Layout::Compact;
+    let compact = mode.compact();
     let files = app.home;
     let inside = section.folder().is_some();
     let title = if inside {
@@ -400,7 +416,7 @@ pub(super) fn search(app: App, cx: &mut Context<'_>) -> Div {
     ui::search_input(app, files.query, t("home-search-library"), move |cx| {
         files.refresh(app, cx, 0)
     })
-    .h(px(41.))
+    .h(px(44.))
     .min_w(px(0.))
     .bg(c.panel)
     .border(px(1.))
@@ -603,4 +619,36 @@ fn pagination(app: App, cx: &mut Context<'_>, width: Signal<f32>, compact: bool)
                 })
                 .child(pages),
         )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn phone_rotation_keeps_recent_projects_and_files_in_reach() {
+        assert_eq!(Section::Recent.page_size(true) % 2, 0);
+        assert_eq!(Section::Frames.page_size(true) % 2, 0);
+        for (width, recent, files) in [
+            (320., 1, 2),
+            (412., 1, 2),
+            (640., 2, 2),
+            (864., 2, 2),
+            (960., 2, 2),
+        ] {
+            let layout = Layout::at(width, true);
+            let available = layout.width(width);
+            for (section, columns) in [
+                (Section::Recent, recent),
+                (Section::ROOT, files),
+                (Section::Frames, recent),
+            ] {
+                let card = layout.card_width(available, section);
+                let used = columns as f32 * (card + layout.gap()) - layout.gap();
+                assert!(used <= available && available - used < columns as f32);
+            }
+        }
+        assert_eq!(Layout::at(800., false), Layout::Compact);
+        assert_eq!(Layout::at(1280., false), Layout::Bar);
+    }
 }

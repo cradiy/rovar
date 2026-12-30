@@ -61,11 +61,27 @@ pub(super) fn sheet(app: App, open: Signal<bool>) -> BottomSheet {
         .on_close(move |cx| cx.focus(app.focus))
 }
 
-pub(super) fn header(app: App, cx: &mut Context<'_>, section: Section) -> Div {
+pub(super) fn header(app: App, cx: &mut Context<'_>, section: Section, wide: bool) -> Div {
     let files = app.home;
     let c = app.colors;
     let header = div().items_stretch().gap(px(12.));
     if section == Section::Recent {
+        let my_files = action(app, cx, "folder", "my-files", false, false)
+            .on_click(move |cx| files.navigate(app, cx, Section::ROOT));
+        let frames = action(app, cx, "play", "home-from-frames", true, false)
+            .on_click(move |cx| files.navigate(app, cx, Section::Frames));
+        let open = action(app, cx, "folder-open", "open-document", true, false)
+            .on_click(move |cx| app.choose_file(cx));
+        if wide {
+            return row()
+                .gap(px(9.))
+                .child(menu_button(app, Menu::Application, brand(true)))
+                .child(source(app, cx))
+                .child(search(app, cx).flex_1())
+                .child(my_files)
+                .child(frames)
+                .child(open);
+        }
         let count = files
             .total
             .map(|n| solor::SharedString::from(n.to_string()));
@@ -77,10 +93,10 @@ pub(super) fn header(app: App, cx: &mut Context<'_>, section: Section) -> Div {
                     .child(source(app, cx)),
             )
             .child(
-                row().gap(px(9.)).child(search(app, cx).flex_1()).child(
-                    action(app, cx, "folder", "my-files", false, false)
-                        .on_click(move |cx| files.navigate(app, cx, Section::ROOT)),
-                ),
+                row()
+                    .gap(px(9.))
+                    .child(search(app, cx).flex_1())
+                    .child(my_files),
             )
             .child(
                 row()
@@ -89,10 +105,12 @@ pub(super) fn header(app: App, cx: &mut Context<'_>, section: Section) -> Div {
                         text(t("home-recent"))
                             .font_weight(650)
                             .text_size(px(17.))
+                            .min_w(px(0.))
                             .truncate(),
                     )
                     .child(
                         center()
+                            .flex_shrink(0.)
                             .rounded(px(6.))
                             .h(px(22.))
                             .px(px(7.))
@@ -100,14 +118,8 @@ pub(super) fn header(app: App, cx: &mut Context<'_>, section: Section) -> Div {
                             .child(text(count).text_size(px(12.)).text_color(c.muted)),
                     )
                     .child(div().flex_1())
-                    .child(
-                        action(app, cx, "play", "home-from-frames", true, false)
-                            .on_click(move |cx| files.navigate(app, cx, Section::Frames)),
-                    )
-                    .child(
-                        action(app, cx, "folder-open", "open-document", false, false)
-                            .on_click(move |cx| app.choose_file(cx)),
-                    ),
+                    .child(frames)
+                    .child(open),
             );
     }
     let folder = section.folder();
@@ -130,15 +142,36 @@ pub(super) fn header(app: App, cx: &mut Context<'_>, section: Section) -> Div {
             })
             .to_owned()
         });
+    let back = button(cx, c, "arrow-left", 19.)
+        .size(px(44.))
+        .on_click(move |cx| files.back(app, cx).map(|_| ()));
+    let create = action(app, cx, "folder-plus", "folder-new", !wide, false)
+        .on_click(move |cx| files.prompts.create(app, cx));
+    let sort = menu_button(
+        app,
+        Menu::Sort,
+        button(cx, c, "sliders-horizontal", 17.).size(px(44.)),
+    );
+    if wide {
+        let heading = row()
+            .gap(px(9.))
+            .child(back)
+            .child(
+                text(name)
+                    .text_size(px(17.))
+                    .font_weight(650)
+                    .truncate()
+                    .min_w(px(0.))
+                    .flex_1(),
+            )
+            .child(search(app, cx).w(px(230.)));
+        return heading.when(section != Section::Frames, |d| d.child(create).child(sort));
+    }
     let header = header
         .child(
             row()
                 .gap(px(9.))
-                .child(
-                    button(cx, c, "arrow-left", 19.)
-                        .size(px(38.))
-                        .on_click(move |cx| files.back(app, cx).map(|_| ())),
-                )
+                .child(back)
                 .child(
                     text(name.clone())
                         .flex_1()
@@ -154,7 +187,7 @@ pub(super) fn header(app: App, cx: &mut Context<'_>, section: Section) -> Div {
                 )
                 .child(
                     button(cx, c, "search", 19.)
-                        .size(px(39.))
+                        .size(px(44.))
                         .on_click(move |cx| {
                             if *cx.read(files.searching)? {
                                 files.back(app, cx).map(|_| ())
@@ -173,7 +206,7 @@ pub(super) fn header(app: App, cx: &mut Context<'_>, section: Section) -> Div {
     let recent = row()
         .justify_center()
         .flex_1()
-        .h(px(40.))
+        .h(px(44.))
         .gap(px(6.))
         .cursor_pointer()
         .text_color(c.muted)
@@ -183,7 +216,7 @@ pub(super) fn header(app: App, cx: &mut Context<'_>, section: Section) -> Div {
     let path = row()
         .flex_1()
         .min_w(px(0.))
-        .h(px(40.))
+        .h(px(44.))
         .rounded(px(8.))
         .gap(px(7.))
         .text_color(c.accent)
@@ -212,15 +245,8 @@ pub(super) fn header(app: App, cx: &mut Context<'_>, section: Section) -> Div {
             .gap(px(7.))
             .when(folder.is_none(), |r| r.child(recent))
             .child(path)
-            .child(
-                action(app, cx, "folder-plus", "context-create", false, false)
-                    .on_click(move |cx| files.prompts.create(app, cx)),
-            )
-            .child(menu_button(
-                app,
-                Menu::Sort,
-                button(cx, c, "sliders-horizontal", 16.).size(px(35.)),
-            )),
+            .child(create)
+            .child(sort),
     )
 }
 

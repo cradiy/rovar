@@ -55,8 +55,8 @@ impl ContextKind {
     ) -> impl IntoElement {
         let menu = ContextMenu::new(target, items)
             .max_height(px(MENU_MAX_HEIGHT))
-            .style_with(self.style(app.colors))
-            .item_style_with(self.item_style(app.colors));
+            .style_with(self.style(app))
+            .item_style_with(self.item_style(app));
         component(move |cx| {
             let open = cx.signal(false);
             menu.open(open).decorate(move |panel, _| {
@@ -76,23 +76,25 @@ impl ContextKind {
             .gap(px(MENU_OFFSET - 1.))
             .open(open)
             .max_height(px(MENU_MAX_HEIGHT))
-            .style_with(self.style(app.colors))
-            .item_style_with(self.item_style(app.colors))
+            .style_with(self.style(app))
+            .item_style_with(self.item_style(app))
     }
 
     pub fn more(self, app: App, cx: &mut Context<'_>, items: &[MenuItem]) -> DropdownMenu {
         let open = cx.signal(false);
-        let trigger = super::button(cx, app.colors, "ellipsis", 16.)
+        let touch = app.home.mobile();
+        let trigger = super::button(cx, app.colors, "ellipsis", if touch { 19. } else { 16. })
             .label(t("more-actions"))
-            .size(px(if app.home.mobile() { 36. } else { 32. }));
+            .size(px(if touch { 44. } else { 32. }))
+            .when(touch, |b| b.text_color(app.colors.muted));
         DropdownMenu::custom(items.to_vec(), move |menu| {
             trigger.on_click(move |cx| menu.toggle(cx))
         })
         .open(open)
         .alignment(OverlayAlignment::End)
         .max_height(px(MENU_MAX_HEIGHT))
-        .style_with(self.style(app.colors))
-        .item_style_with(self.item_style(app.colors))
+        .style_with(self.style(app))
+        .item_style_with(self.item_style(app))
         .decorate(move |panel, _| self.panel(panel, open))
     }
 
@@ -126,7 +128,17 @@ impl ContextKind {
         }
     }
 
-    fn style(self, c: Palette) -> impl Fn(&mut MenuStyle) {
+    fn item_height(self, app: App) -> solor::Pixels {
+        if self == Self::Document && app.home.mobile() {
+            px(48.)
+        } else {
+            self.height()
+        }
+    }
+
+    fn style(self, app: App) -> impl Fn(&mut MenuStyle) {
+        let c = app.colors;
+        let height = self.item_height(app);
         let width = match self {
             Self::Editor { .. } => 238.,
             Self::Page => 210.,
@@ -147,7 +159,7 @@ impl ContextKind {
             s.gap = px(0.);
             s.radius = self.radius();
             s.border_width = px(1.);
-            s.item_min_height = self.height();
+            s.item_min_height = height;
             s.separator_height = px(1.);
             s.separator_py = match self {
                 Self::Editor { separator, .. } => px((separator.get() - 1.) / 2.),
@@ -158,16 +170,19 @@ impl ContextKind {
         }
     }
 
-    fn item_style(self, c: Palette) -> impl Fn(&mut MenuItemStyle, MenuItemState) {
+    fn item_style(self, app: App) -> impl Fn(&mut MenuItemStyle, MenuItemState) {
+        let c = app.colors;
+        let touch = self == Self::Document && app.home.mobile();
+        let height = self.item_height(app);
         move |s, state| {
-            s.min_height = self.height();
+            s.min_height = height;
             s.padding_y = px(0.);
             s.gap = px(10.);
             s.radius = px(6.);
-            s.font_size = px(12.);
+            s.font_size = px(if touch { 14. } else { 12. });
             s.shortcut_font_size = px(11.);
             s.font_weight = 400;
-            s.icon_size = px(15.);
+            s.icon_size = px(if touch { 18. } else { 15. });
             if state.disabled {
                 return;
             }

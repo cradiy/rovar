@@ -392,19 +392,24 @@ pub fn dialog_choices(
 ) -> Div {
     let c = app.colors;
     let cancel_hover = cx.signal(false);
+    let button = |label| {
+        dialog_button(label).when(app.home.mobile(), |button| {
+            button.h(px(44.)).text_size(px(14.))
+        })
+    };
     row()
         .flex_shrink(0.)
         .justify_end()
         .gap(px(8.))
         .child(
-            dialog_button(secondary)
+            button(secondary)
                 .text_color(c.text)
                 .bg(cancel_hover.map(move |hover| if *hover { c.hover } else { c.input }))
                 .on_hover(move |hover, cx| cx.set(cancel_hover, hover))
                 .on_click(cancel),
         )
         .child(
-            dialog_button(label)
+            button(label)
                 .bg(if delete { c.danger_surface } else { c.accent })
                 .text_color(if delete { c.text } else { c.on_accent })
                 .on_click(confirm),
