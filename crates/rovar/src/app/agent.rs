@@ -57,14 +57,19 @@ pub(super) fn start(
     cx: &mut Context<'_>,
     documents: Documents,
     handle: solor_platform::WindowHandle,
-) -> (Endpoint, async_channel::Sender<Call>) {
+) -> (Option<Endpoint>, async_channel::Sender<Call>) {
+    let (send, receive) = async_channel::bounded::<Call>(1);
+    if documents.home.read_only() {
+        // A phone has no editor. Leave the shared service unpolled so it
+        // never opens an editing endpoint for the reader.
+        return (None, send);
+    }
     let endpoint = Endpoint(cx.signal(None));
     let service = documents.window.desktop.agent.clone();
     cx.spawn(move |_| async move {
         service.await;
         Ok(())
     });
-    let (send, receive) = async_channel::bounded::<Call>(1);
     cx.spawn(move |cx| async move {
         let mut client = Client {
             window: documents.window.id.to_string(),
@@ -79,7 +84,7 @@ pub(super) fn start(
         }
         Ok(())
     });
-    (endpoint, send)
+    (Some(endpoint), send)
 }
 
 struct Client {

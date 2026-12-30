@@ -1092,6 +1092,13 @@ impl Documents {
                 if self.window.activate_owner(&path) {
                     return Ok(());
                 }
+                // The phone reader has no tab strip. Keep the previous document
+                // until the next import succeeds, including multi-file picks.
+                let previous = if self.home.read_only() {
+                    cx.read(self.state, |s| s.tab().map(|tab| tab.file.path.clone()))?
+                } else {
+                    None
+                };
                 let index = match imported.and_then(|tab| self.open(cx, &path, tab, folder)) {
                     Ok(index) => index,
                     Err(error) => {
@@ -1103,6 +1110,11 @@ impl Documents {
                     }
                 };
                 let path = cx.read(self.state, |s| s.tabs[index].file.path.clone())?;
+                if let Some(previous) = previous
+                    && previous != path
+                {
+                    self.remove_tab(cx, &previous, false)?;
+                }
                 self.save(cx, SaveScope::Tab(&path)).await
             }
             Request::Close(path) => {
@@ -1504,7 +1516,9 @@ fn workspace(
                     pending_action: cx.signal(None),
                 };
                 #[cfg(any(unix, windows))]
-                if matches!(page, Page::Workspace(_)) {
+                if let Some(endpoint) = endpoint
+                    && matches!(page, Page::Workspace(_))
+                {
                     endpoint.bind(cx, app);
                 }
                 let theme = solor_widgets::WidgetThemeRuntime::new(cx, app.colors);
@@ -1753,7 +1767,10 @@ fn shell(app: App, cx: &mut Context<'_>, frame: &chrome::Frame) -> solor::Div {
                     Some(WorkspaceShortcut::Settings) => {
                         app.settings(cx, settings::Section::General)?
                     }
-                    _ if event.key == Key::Escape => app.select_tab(cx, None)?,
+                    Some(WorkspaceShortcut::Close { window: false }) => {
+                        app.close_current(cx, false)?
+                    }
+                    _ if event.key == Key::Escape => app.close_current(cx, false)?,
                     _ => return Ok(()),
                 }
                 cx.prevent_default();
