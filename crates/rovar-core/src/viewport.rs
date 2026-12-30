@@ -112,8 +112,12 @@ impl Viewport {
         }
     }
     pub fn presentation(rect: Rect, width: f32, height: f32) -> Self {
-        let zoom = ((width - 32.).max(1.) / rect.width.max(1.))
-            .min((height - 32.).max(1.) / rect.height.max(1.));
+        Self::fit_board(rect, width - 32., height - 32.)
+    }
+
+    /// Fit a board into the available surface, anchored at its top left.
+    pub fn fit_board(rect: Rect, width: f32, height: f32) -> Self {
+        let zoom = (width.max(1.) / rect.width.max(1.)).min(height.max(1.) / rect.height.max(1.));
         Self::board(rect, zoom)
     }
 }
@@ -166,6 +170,22 @@ pub fn overlay(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn fitting_a_board_uses_the_unpadded_area_without_changing_presentation_margins() {
+        let rect = Rect {
+            x: -120.,
+            y: 75.,
+            width: 800.,
+            height: 400.,
+        };
+        let view = Viewport::fit_board(rect, 640., 280.);
+        assert_eq!(view.project(rect.origin()), point(0., 0.));
+        assert_eq!(view.unproject(point(560., 280.)), point(680., 475.));
+        assert_eq!(Viewport::fit_board(rect, 320., 640.).zoom, 0.4);
+        assert_eq!(Viewport::presentation(rect, 352., 672.).zoom, 0.4);
+    }
+
     #[test]
     fn zoom_preserves_world_point_under_pointer_even_at_limits() {
         let mut view = Viewport {

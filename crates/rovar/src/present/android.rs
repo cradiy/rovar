@@ -2,6 +2,7 @@ use super::{App, Context, Player, Result, SnapshotTransition, State, Transition,
 
 #[derive(Clone, Copy, PartialEq)]
 pub(crate) enum Back {
+    Controls,
     Overlay(usize),
     Frame(usize),
     Editor,
@@ -9,7 +10,9 @@ pub(crate) enum Back {
 
 impl Player {
     pub(crate) fn back(&self) -> Back {
-        if let Some(overlay) = self.overlay {
+        if self.fullscreen {
+            Back::Controls
+        } else if let Some(overlay) = self.overlay {
             Back::Overlay(overlay.id)
         } else if let Some(&id) = self.history.last() {
             Back::Frame(id)
@@ -24,7 +27,7 @@ impl Player {
         let id = match self.back() {
             Back::Overlay(_) => self.frame,
             Back::Frame(id) => id,
-            Back::Editor => return None,
+            Back::Controls | Back::Editor => return None,
         };
         let mut scroll = State::default();
         scroll.active = true;
@@ -42,6 +45,12 @@ impl Back {
         motion: &SnapshotTransition,
     ) -> Result<()> {
         match self {
+            Self::Controls => cx.update_in_place(app.player, |p| {
+                if let Some(p) = p {
+                    p.fullscreen = false;
+                    p.press = None;
+                }
+            }),
             Self::Editor => stop(app, cx, motion),
             Self::Overlay(_) => {
                 animate(app, cx, motion, Transition::Instant, Player::close_overlay)

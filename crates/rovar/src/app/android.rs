@@ -246,6 +246,18 @@ pub(super) fn bind(
     if !app.home.read_only() {
         observe_tablet_size(app, cx, window);
     }
+    // Exiting playback (including a remote exit) also restores the system bars.
+    let fullscreen = app
+        .player
+        .derived(cx, |p| p.as_ref().is_some_and(|p| p.fullscreen))
+        .expect("presentation mode");
+    let display = window.clone();
+    cx.subscribe(fullscreen, move |&active| {
+        if let Err(error) = display.set_fullscreen(active) {
+            log::warn!("Could not update presentation fullscreen mode: {error}");
+        }
+    })
+    .expect("presentation system bars");
     // Autofocused inputs don't receive a tap on the text field. Request the
     // IME only on entry so Back can hide it without ending the edit.
     let keyboard = window.clone();

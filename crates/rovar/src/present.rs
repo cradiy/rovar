@@ -70,6 +70,7 @@ pub struct Player {
     history: Vec<usize>,
     overlay: Option<Overlay>,
     size: Cell<Size>,
+    pub(crate) fullscreen: bool,
     scroll: State,
     press: Option<(PointerId, Press<Asset>)>,
     hover: Option<Hover>,
@@ -282,6 +283,7 @@ impl Player {
             history: Vec::new(),
             scroll: State::default(),
             size: Cell::default(),
+            fullscreen: false,
             press: None,
             hover: None,
             paragraphs: Default::default(),
@@ -301,13 +303,21 @@ pub fn escape(app: App, cx: &mut Context<'_>, motion: &SnapshotTransition) -> Re
     if let Some(overlay) = cx.read(app.player)?.as_ref().and_then(|p| p.overlay) {
         animate(app, cx, motion, overlay.transition, Player::close_overlay)
     } else {
+        #[cfg(target_os = "android")]
+        if cx.read(app.player)?.as_ref().is_some_and(|p| p.fullscreen) {
+            return Back::Controls.commit(app, cx, motion);
+        }
         stop(app, cx, motion)
     }
 }
 
-pub(crate) fn fit(rect: Rect, size: Size) -> Viewport {
+fn fit(rect: Rect, size: Size, fullscreen: bool) -> Viewport {
     let (w, h) = (size.width.get(), size.height.get());
-    let mut view = Viewport::presentation(rect, w, h);
+    let mut view = if fullscreen {
+        Viewport::fit_board(rect, w, h)
+    } else {
+        Viewport::presentation(rect, w, h)
+    };
     view.pan += point(w - rect.width * view.zoom, h - rect.height * view.zoom) * 0.5;
     view
 }
@@ -343,7 +353,7 @@ impl Player {
             .board_by_id(frame)
             .expect("presentation frame")
             .rect;
-        (fit(r, self.size.get()), r)
+        (fit(r, self.size.get(), self.fullscreen), r)
     }
     fn viewport(&self, root: usize) -> Viewport {
         let (mut view, r) = self.frame_view(self.frame);
@@ -619,6 +629,12 @@ fn animate(
 
 fn toolbar(app: App, cx: &mut Context<'_>, motion: &SnapshotTransition) -> Div {
     let c = app.colors;
+    let touch = app.home.mobile();
+    let control = |cx: &mut Context<'_>, glyph: &'static str, label: &'static str| {
+        button(cx, c, glyph, if touch { 19. } else { 16. })
+            .label(t(label))
+            .when(touch, |b| b.size(px(44.)))
+    };
     let back = motion.clone();
     let restart = motion.clone();
     let close = motion.clone();
@@ -644,12 +660,12 @@ fn toolbar(app: App, cx: &mut Context<'_>, motion: &SnapshotTransition) -> Div {
             Ok((SharedString::from(name), can_back))
         })
         .expect("presentation title and history");
-    row()
-        .h(px(52.))
-        .px(px(12.))
+    let bar = row()
+        .h(px(if touch { 56. } else { 52. }))
+        .px(px(if touch { 6. } else { 12. }))
         .flex_shrink(0.)
         .bg(c.panel)
-        .gap(px(12.))
+        .gap(px(if touch { 4. } else { 12. }))
         .border_b(px(1.))
         .border_color(c.border)
         .child(
@@ -659,7 +675,7 @@ fn toolbar(app: App, cx: &mut Context<'_>, motion: &SnapshotTransition) -> Div {
                 .rounded(px(9.))
                 .bg(c.input)
                 .child(
-                    button(cx, c, "arrow-left", 16.)
+                    control(cx, "arrow-left", "prototype-back")
                         .opacity(frame.map(|f| if f.1 { 1. } else { 0.35 }))
                         .disabled(frame.map(|f| !f.1))
                         .on_click(move |cx| {
@@ -669,7 +685,7 @@ fn toolbar(app: App, cx: &mut Context<'_>, motion: &SnapshotTransition) -> Div {
                 .child(div().w(px(1.)).h(px(14.)).bg(c.border))
                 .child(crate::ui::hint(
                     t("prototype-restart"),
-                    button(cx, c, "rotate-ccw", 16.).on_click(move |cx| {
+                    control(cx, "rotate-ccw", "prototype-restart").on_click(move |cx| {
                         restart.cancel(cx)?;
                         start(app, cx)
                     }),
@@ -680,16 +696,37 @@ fn toolbar(app: App, cx: &mut Context<'_>, motion: &SnapshotTransition) -> Div {
                 .flex_1()
                 .min_w(px(0.))
                 .gap(px(8.))
+                .when(!app.home.read_only(), |title| {
+                    title.child(
+                        center()
+                            .size(px(24.))
+                            .rounded(px(6.))
+                            .bg(c.selected)
+                            .child(icon("play", 12.).text_color(c.accent)),
+                    )
+                })
                 .child(
-                    center()
-                        .size(px(24.))
-                        .rounded(px(6.))
-                        .bg(c.selected)
-                        .child(icon("play", 12.).text_color(c.accent)),
-                )
-                .child(text(frame.map(|f| f.0.clone())).font_weight(500).truncate()),
+                    text(frame.map(|f| f.0.clone()))
+                        .min_w(px(0.))
+                        .font_weight(500)
+                        .truncate(),
+                ),
+        );
+    #[cfg(target_os = "android")]
+    let bar = bar
+        .display(
+            app.player
+                .map(|p| crate::ui::show(!p.as_ref().is_some_and(|p| p.fullscreen))),
         )
-        .child(button(cx, c, "x", 16.).on_click(move |cx| stop(app, cx, &close)))
+        .child(control(cx, "scan", "menu-fullscreen").on_click(move |cx| {
+            cx.update_in_place(app.player, |p| {
+                if let Some(p) = p {
+                    p.fullscreen = true;
+                    p.press = None;
+                }
+            })
+        }));
+    bar.child(control(cx, "x", "close").on_click(move |cx| stop(app, cx, &close)))
 }
 
 pub fn view(app: App, cx: &mut Context<'_>, motion: SnapshotTransition) -> Div {

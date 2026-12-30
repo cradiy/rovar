@@ -290,7 +290,7 @@ impl Reader {
                 return Ok(());
             }
             let inspect = cx.read(state)?;
-            let scale = (w / source.width.get()).min(h / source.height.get()) * inspect.zoom;
+            let scale = Viewport::fit_board(rect, w, h).zoom * inspect.zoom;
             let mut view = Viewport::board(rect, scale);
             view.pan += point(
                 (w - rect.width * scale) * 0.5 + inspect.offset.x.get(),
