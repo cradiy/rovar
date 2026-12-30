@@ -43,6 +43,67 @@ fn session_keeps_each_page_center_after_rotation_and_reopen() -> anyhow::Result<
 }
 
 #[test]
+fn first_layout_frames_unsaved_pages_and_preserves_saved_ones() -> anyhow::Result<()> {
+    let mut doc = Document::single(Page::<Asset>::empty("Artwork".into()));
+    let art = Rect {
+        x: -2300.,
+        y: 600.,
+        width: 800.,
+        height: 400.,
+    };
+    doc.pages[0].shapes.push(Shape::named(
+        uuid::Uuid::new_v4(),
+        "Background".into(),
+        1,
+        None,
+        ShapeKind::Rectangle,
+        art,
+    ));
+    doc.pages[0].next_id = 2;
+    let (_, mut board) = Editor::open_document(Document::single(Page::empty("Frame".into())));
+    let id = board.add_artboard(art, "Frame".into());
+    board.add_shape(Shape::named(
+        uuid::Uuid::new_v4(),
+        "Child".into(),
+        0,
+        Some(id),
+        ShapeKind::Rectangle,
+        Rect {
+            x: 10.,
+            y: 30.,
+            width: 20.,
+            height: 20.,
+        },
+    ));
+    doc.pages.push(board.resolved_page(measure)?);
+    let second = doc.pages[1].id.clone();
+    let mut saved = rovar_core::pages::PageViews::default();
+    let size = point(1000., 760.);
+    let insets = (280., 120.);
+    let (_, mut editor) = Editor::open_document(doc.clone());
+    editor.frame_new_pages(size, insets);
+    editor.resize_page_views(size);
+    let initial = editor.view;
+    assert_eq!(initial.project(point(-1900., 800.)), point(580., 364.));
+    assert!(initial.project(point(art.x, art.y)).x >= insets.0);
+    editor.switch_page(&second, measure)?;
+    assert_eq!(editor.view, initial);
+    editor.view = Default::default();
+    editor.frame_new_pages(size, insets);
+    assert_eq!(editor.view.state(), [0., 0., 1.]);
+
+    let custom = [55., -25., 1.5];
+    saved.pages.insert(doc.pages[0].id.clone(), custom);
+    saved.pages.insert(second.clone(), [0., 0., 1.]);
+    let (_, mut editor) = Editor::open_with_views(doc, saved);
+    editor.frame_new_pages(size, insets);
+    assert_eq!(editor.view.state(), custom);
+    editor.switch_page(&second, measure)?;
+    assert_eq!(editor.view, initial);
+    Ok(())
+}
+
+#[test]
 fn nested_group_bounds_use_only_members_and_include_hidden_children() -> anyhow::Result<()> {
     let page = Page::<Asset>::empty("Page".into());
     let (_, mut editor) = Editor::open_document(Document::single(page));

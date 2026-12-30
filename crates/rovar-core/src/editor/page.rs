@@ -31,6 +31,56 @@ impl<A: Clone, T> Editor<A, T> {
         self.pages.views(self.view.state())
     }
 
+    /// Frame untouched pages once the host knows the available canvas.
+    /// Use the parked page geometry so opening a document never has to activate
+    /// its other pages or build their text buffers and scene indices.
+    pub fn frame_new_pages(&mut self, size: Point, insets: (f32, f32)) {
+        if self.pages.viewport.is_some() {
+            return;
+        }
+        for entry in &mut self.pages.entries {
+            let page = &entry.page;
+            // A desktop session records the identity view even for unvisited pages.
+            let active = page.id == self.pages.active;
+            let view = if active {
+                self.view.state()
+            } else {
+                entry.view
+            };
+            if view != Viewport::default().state() {
+                continue;
+            }
+            // Children use board-local coordinates. The board already covers them.
+            let content = page
+                .boards
+                .iter()
+                .map(|b| (b.rect, b.layer))
+                .chain(
+                    page.shapes
+                        .iter()
+                        .filter(|s| s.board.is_none())
+                        .map(|s| (s.rect, s.layer)),
+                )
+                .chain(
+                    page.texts
+                        .iter()
+                        .filter(|t| t.board.is_none())
+                        .map(|t| (t.rect, t.layer)),
+                )
+                .filter(|(_, layer)| !layer.hidden)
+                .map(|(rect, layer)| crate::geometry::bounds(rect, layer.rotation))
+                .reduce(crate::geometry::union);
+            if let Some(bounds) = content {
+                let mut view = Viewport::default();
+                view.frame(bounds, true, size.x, size.y, insets);
+                entry.view = view.state();
+                if active {
+                    self.view = view;
+                }
+            }
+        }
+    }
+
     /// Keep the same artwork under the center of each page, including pages
     /// restored from a session saved with the tablet in another orientation.
     pub fn resize_page_views(&mut self, size: Point) -> bool {

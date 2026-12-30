@@ -339,11 +339,16 @@ fn observe_tablet_size(app: App, cx: &mut Context<'_>, window: &WindowHandle) {
     .expect("tablet resize");
     cx.spawn(move |cx| async move {
         while let Ok((token, size)) = rx.recv().await {
+            let insets = cx.read(app.panels.insets, |i| *i)?;
             cx.update_in_place(app.state, |s| {
                 if s.tab().is_some_and(|tab| tab.token == token)
-                    && s.editor_mut().is_some_and(|e| e.resize_page_views(size))
+                    && let Some(editor) = s.editor_mut()
                 {
-                    s.schedule_save();
+                    let canvas = point(size.x, size.y - crate::chrome::HEIGHT);
+                    editor.frame_new_pages(canvas, insets);
+                    if editor.resize_page_views(size) {
+                        s.schedule_save();
+                    }
                 }
             })?;
         }
