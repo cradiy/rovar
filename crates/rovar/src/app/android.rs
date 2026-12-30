@@ -7,8 +7,68 @@ use solor::{
     BackEdge, BackEvent, Context, Div, NavigationAction, SnapshotTransition,
     SnapshotTransitionSpec, Styled, component, div, px, snapshot_transition,
 };
-use solor_platform::WindowHandle;
+use solor_platform::{AppLifecycle, SystemBarAppearance, SystemBarStyle, WindowHandle};
 use std::{cell::Cell, time::Duration};
+
+pub(super) fn observe_lifecycle(cx: &mut Context<'_>, tx: async_channel::Sender<super::Request>) {
+    match solor_platform::observe_app_lifecycle(move |phase| {
+        log::info!("Android app {phase:?}");
+        if phase == AppLifecycle::Background {
+            let _ = tx.try_send(super::Request::Flush);
+            log::logger().flush();
+        }
+    }) {
+        Ok(subscription) => subscription.bind_to(cx),
+        Err(error) => log::warn!("Could not observe Android lifecycle: {error}"),
+    }
+}
+
+pub(super) fn safe_area(
+    cx: &mut Context<'_>,
+    window: &WindowHandle,
+    dark: bool,
+    content: Div,
+) -> impl solor::IntoElement {
+    let icons = if dark {
+        SystemBarStyle::Light
+    } else {
+        SystemBarStyle::Dark
+    };
+    if let Err(error) = window.set_system_bar_appearance(SystemBarAppearance {
+        status: icons,
+        navigation: icons,
+    }) {
+        log::warn!("Could not set Android system bar appearance: {error}");
+    }
+    let insets = cx.signal(window.insets().unwrap_or_default());
+    let (tx, rx) = async_channel::bounded(1);
+    window
+        .observe_insets(move |value| {
+            let _ = tx.force_send(value);
+        })
+        .bind_to(cx);
+    cx.spawn(move |cx| async move {
+        while let Ok(value) = rx.recv().await {
+            cx.set(insets, value)?;
+        }
+        Ok(())
+    })
+    .detach();
+    // Overlays are positioned against the whole window. They need the same
+    // safe area as the page, even when the keyboard covers most of the screen.
+    solor_widgets::provide_window_insets(
+        insets,
+        div()
+            .w_full()
+            .h_full()
+            .bg(ui::Palette::new(dark).workspace)
+            .pt(insets.map(|i| i.effective().top))
+            .pr(insets.map(|i| i.effective().right))
+            .pb(insets.map(|i| i.effective().bottom))
+            .pl(insets.map(|i| i.effective().left))
+            .child(content),
+    )
+}
 
 pub(super) fn slide(window: &WindowHandle, action: NavigationAction) -> SnapshotTransitionSpec {
     let mut spec = solor_effects::page_slide_with_radius(action, px(24.));

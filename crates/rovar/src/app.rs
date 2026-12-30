@@ -134,6 +134,8 @@ enum Request {
     Open(solor_io::FileHandle, Option<uuid::Uuid>),
     Folders,
     Change,
+    #[cfg(target_os = "android")]
+    Flush,
     Save(PathBuf),
     Close(PathBuf),
     Recent {
@@ -1188,6 +1190,9 @@ impl Documents {
                 previous,
             } => self.store_color(cx, origin, id, style, previous).await,
             Request::Change => self.save(cx, SaveScope::All).await,
+            // Receiving this message already ended any pending Change delay.
+            #[cfg(target_os = "android")]
+            Request::Flush => Ok(()),
             Request::Save(path) => self.save(cx, SaveScope::Tab(&path)).await,
         }
     }
@@ -1224,6 +1229,8 @@ fn workspace(
                 .bind_to(cx);
         }
         let (tx, rx) = async_channel::unbounded();
+        #[cfg(target_os = "android")]
+        android::observe_lifecycle(cx, tx.clone());
         let preferences = library.config.clone();
         let refresh = tx.clone();
         let mut previous = window.color_scheme();
@@ -1366,7 +1373,7 @@ fn workspace(
                     },
                 };
                 if matches!(request, Request::Change) {
-                    // Coalesce edits, but wake immediately for a close, drop or explicit save.
+                    // Coalesce edits, but wake on backgrounding, close or explicit save.
                     use futures_util::future::{Either, select};
                     let delay = solor_io::sleep(Duration::from_millis(250));
                     futures_util::pin_mut!(delay);
@@ -1527,11 +1534,15 @@ fn workspace(
                     native_menu.bind(app, cx, &frame.window, view, matches!(page, Page::Settings));
                 #[cfg(any(unix, windows))]
                 let view = view.child(updates.dialog(app));
-                let config = &cx.read(state).expect("workspace").library.config.borrow();
-                let font = settings::font(config);
-                let view = view.when(font != rovar_core::text::SYSTEM_FONT, |v| {
-                    v.font_family(canvas::typography::font_family(font))
-                });
+                let view = {
+                    let config = &cx.read(state).expect("workspace").library.config.borrow();
+                    let font = settings::font(config);
+                    view.when(font != rovar_core::text::SYSTEM_FONT, |v| {
+                        v.font_family(canvas::typography::font_family(font))
+                    })
+                };
+                #[cfg(target_os = "android")]
+                let view = android::safe_area(cx, &frame.window, dark, view);
                 solor_widgets::provide_widget_theme(theme, view)
             })
         };

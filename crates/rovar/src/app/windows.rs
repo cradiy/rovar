@@ -98,6 +98,8 @@ impl Desktop {
             .size(px(1280.), px(800.))
             .min_size(px(840.), px(520.))
             .decorations(mode == chrome::Mode::System);
+        #[cfg(target_os = "android")]
+        let options = options.inset_handling(solor::platform::InsetHandling::Application);
         // On Windows, let Solor select its native renderer. Forcing DX12 can select WARP.
         #[cfg(not(windows))]
         let options = options.renderer(solor_platform::Renderer::Gpu);
