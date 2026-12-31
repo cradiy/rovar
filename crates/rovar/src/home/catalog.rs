@@ -2,6 +2,7 @@ use super::{Section, frames::Board, state::Device};
 use crate::{app::Studio, storage::Library};
 use rovar_core::session::{FileSort, PAGE_SIZE, Recent, Session, folders::Folder};
 use std::{
+    cmp::Reverse,
     collections::{BTreeMap, BTreeSet},
     path::{Path, PathBuf},
 };
@@ -69,6 +70,7 @@ pub(super) enum Target {
 struct PageRequest<'a> {
     number: usize,
     size: usize,
+    sort: FileSort,
     reveal: Option<&'a Target>,
 }
 
@@ -93,20 +95,18 @@ impl Listing {
         let library = &studio.library;
         let session = library.session.borrow();
         let source = studio.source_id();
-        let files = session.matching("", section != Section::Recent, sort, |path| {
-            library.in_workspace(path, source)
-        });
         let index = library.frame_index.borrow();
         Self::collect(
             &session,
             (device != Device::Desktop).then_some(&index),
-            files,
+            |path| library.in_workspace(path, source),
             source,
             section,
             query,
             PageRequest {
                 number: page,
                 size: section.page_size(device == Device::Phone),
+                sort,
                 reveal,
             },
         )
@@ -115,7 +115,7 @@ impl Listing {
     fn collect(
         session: &Session,
         index: Option<&super::frames::Index>,
-        files: Vec<&Recent>,
+        in_workspace: impl FnMut(&Path) -> bool,
         source: Option<&str>,
         mut section: Section,
         query: &str,
@@ -176,6 +176,7 @@ impl Listing {
                         .is_none_or(|ids| id.is_some_and(|i| ids.contains(&i))))
         };
         if matches!(section, Section::Files(_)) {
+            let mut children = Vec::new();
             for f in folders.iter(source) {
                 visible.insert(f.id);
                 if let Some(id) = f.parent {
@@ -183,10 +184,19 @@ impl Listing {
                 }
                 // Search a whole branch, while browsing shows direct children only.
                 if matches(&f.name) && within(f.parent) {
-                    rows.push(Entry::Folder(f));
+                    children.push(f);
                 }
             }
+            match request.sort {
+                FileSort::NameAscending => children.sort_by_cached_key(|f| f.name.to_lowercase()),
+                FileSort::NameDescending => {
+                    children.sort_by_cached_key(|f| Reverse(f.name.to_lowercase()))
+                }
+                _ => {}
+            }
+            rows.extend(children.into_iter().map(Entry::Folder));
         }
+        let files = session.matching("", section != Section::Recent, request.sort, in_workspace);
         for file in files {
             let boards = index.and_then(|index| index.boards(file));
             if section == Section::Frames

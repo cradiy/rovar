@@ -8,22 +8,17 @@ fn collect(
     filter: &str,
     page: usize,
 ) -> Listing {
-    let files = session.matching(
-        "",
-        section != Section::Recent,
-        FileSort::CreatedOldest,
-        |_| true,
-    );
     Listing::collect(
         session,
         Some(index),
-        files,
+        |_| true,
         None,
         section,
         filter,
         PageRequest {
             number: page,
             size: section.page_size(false),
+            sort: FileSort::CreatedOldest,
             reveal: None,
         },
     )
@@ -73,6 +68,52 @@ fn folders_and_documents_share_a_page_and_recent_ignores_membership() {
 }
 
 #[test]
+fn alphabetical_order_sorts_folders_and_titles_before_pagination() {
+    let mut s = Session::default();
+    s.folders.create(None, None, "Zulu").unwrap();
+    s.folders.create(None, None, "beta").unwrap();
+    for (i, title) in ["Delta", "alpha", "Bravo"].into_iter().enumerate() {
+        let mut file = project(&format!("file-{i}"), i as u64);
+        file.title = title.into();
+        s.remember(file);
+    }
+    let page = |sort, number, query| {
+        let list = Listing::collect(
+            &s,
+            None,
+            |_| true,
+            None,
+            Section::ROOT,
+            query,
+            PageRequest {
+                number,
+                size: 3,
+                sort,
+                reveal: None,
+            },
+        );
+        list.cards
+            .into_iter()
+            .map(|card| match card {
+                Card::Folder(f) => f.folder.name,
+                Card::Project(file, _) => file.title,
+                Card::Board(..) => unreachable!(),
+            })
+            .collect::<Vec<_>>()
+    };
+    use FileSort::{NameAscending, NameDescending};
+    assert_eq!(page(NameAscending, 0, ""), ["beta", "Zulu", "alpha"]);
+    assert_eq!(page(NameAscending, 1, ""), ["Bravo", "Delta"]);
+    assert_eq!(page(NameDescending, 0, ""), ["Zulu", "beta", "Delta"]);
+    assert_eq!(page(NameDescending, 1, ""), ["Bravo", "alpha"]);
+    assert_eq!(page(NameAscending, 0, "A"), ["beta", "alpha", "Bravo"]);
+    assert_eq!(
+        page(FileSort::CreatedOldest, 0, ""),
+        ["Zulu", "beta", "Delta"]
+    );
+}
+
+#[test]
 fn moving_an_item_reveals_its_page_in_the_destination() {
     let mut s = Session::default();
     let id = s.folders.create(None, None, "Studio").unwrap();
@@ -86,13 +127,14 @@ fn moving_an_item_reveals_its_page_in_the_destination() {
         Listing::collect(
             &s,
             None,
-            s.matching("", true, FileSort::CreatedOldest, |_| true),
+            |_| true,
             None,
             Section::ROOT,
             "",
             PageRequest {
                 number: previous,
                 size: PAGE_SIZE,
+                sort: FileSort::CreatedOldest,
                 reveal: Some(&target),
             },
         )

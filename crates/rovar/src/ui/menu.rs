@@ -375,7 +375,14 @@ fn popup(app: App, menu: Menu, cx: &mut Context<'_>) -> Div {
                 .px(px(4.))
                 .rounded(px(9.))
                 .border_color(alpha(c.text, 22));
-            for sort in [CreatedNewest, CreatedOldest, ModifiedNewest, ModifiedOldest] {
+            for sort in [
+                CreatedNewest,
+                CreatedOldest,
+                ModifiedNewest,
+                ModifiedOldest,
+                NameAscending,
+                NameDescending,
+            ] {
                 let label = crate::home::sort_label(sort);
                 popup = popup.child(
                     choices.item(

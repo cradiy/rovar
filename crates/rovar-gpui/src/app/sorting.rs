@@ -18,6 +18,8 @@ fn label(sort: FileSort) -> &'static str {
         FileSort::CreatedOldest => "sort-created-oldest",
         FileSort::ModifiedNewest => "sort-modified-newest",
         FileSort::ModifiedOldest => "sort-modified-oldest",
+        FileSort::NameAscending => "sort-name-ascending",
+        FileSort::NameDescending => "sort-name-descending",
     }
 }
 

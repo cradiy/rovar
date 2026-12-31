@@ -64,13 +64,15 @@ pub(crate) struct SortLabel {
 pub(crate) fn sort_label(sort: FileSort) -> SortLabel {
     use FileSort::*;
     let (field, arrow, description) = match sort {
-        CreatedNewest => ("sort-created", "arrow-down", "sort-created-newest"),
-        CreatedOldest => ("sort-created", "arrow-up", "sort-created-oldest"),
-        ModifiedNewest => ("sort-modified", "arrow-down", "sort-modified-newest"),
-        ModifiedOldest => ("sort-modified", "arrow-up", "sort-modified-oldest"),
+        CreatedNewest => (t("sort-created"), "arrow-down", "sort-created-newest"),
+        CreatedOldest => (t("sort-created"), "arrow-up", "sort-created-oldest"),
+        ModifiedNewest => (t("sort-modified"), "arrow-down", "sort-modified-newest"),
+        ModifiedOldest => (t("sort-modified"), "arrow-up", "sort-modified-oldest"),
+        NameAscending => ("A–Z", "arrow-up", "sort-name-ascending"),
+        NameDescending => ("Z–A", "arrow-down", "sort-name-descending"),
     };
     SortLabel {
-        field: t(field),
+        field,
         arrow,
         description: t(description),
     }

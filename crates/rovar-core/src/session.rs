@@ -2,6 +2,7 @@
 use crate::pages::PageViews;
 use serde::{Deserialize, Serialize};
 use std::{
+    cmp::Reverse,
     collections::{BTreeMap, BTreeSet},
     path::{Path, PathBuf},
 };
@@ -137,18 +138,21 @@ pub enum FileSort {
     CreatedOldest,
     ModifiedNewest,
     ModifiedOldest,
+    NameAscending,
+    NameDescending,
 }
 
 impl FileSort {
     fn sort(self, files: &mut [&Recent]) {
-        files.sort_by(|a, b| {
-            let order = match self {
-                Self::CreatedNewest => b.created.cmp(&a.created),
-                Self::CreatedOldest => a.created.cmp(&b.created),
-                Self::ModifiedNewest => b.modified.cmp(&a.modified),
-                Self::ModifiedOldest => a.modified.cmp(&b.modified),
-            };
-            order.then_with(|| a.path.cmp(&b.path))
-        });
+        match self {
+            Self::CreatedNewest => files.sort_by_key(|f| (Reverse(f.created), &f.path)),
+            Self::CreatedOldest => files.sort_by_key(|f| (f.created, &f.path)),
+            Self::ModifiedNewest => files.sort_by_key(|f| (Reverse(f.modified), &f.path)),
+            Self::ModifiedOldest => files.sort_by_key(|f| (f.modified, &f.path)),
+            Self::NameAscending => files.sort_by_cached_key(|f| (f.title.to_lowercase(), &f.path)),
+            Self::NameDescending => {
+                files.sort_by_cached_key(|f| (Reverse(f.title.to_lowercase()), &f.path))
+            }
+        }
     }
 }
