@@ -4457,7 +4457,7 @@ dependencies = [
 
 [[package]]
 name = "rovar"
-version = "0.5.1"
+version = "0.6.0"
 dependencies = [
  "anyhow",
  "async-channel",
@@ -4509,7 +4509,7 @@ dependencies = [
 
 [[package]]
 name = "rovar-agent"
-version = "0.5.1"
+version = "0.6.0"
 dependencies = [
  "anyhow",
  "base64 0.23.1",
@@ -4540,14 +4540,14 @@ dependencies = [
 
 [[package]]
 name = "rovar-api"
-version = "0.5.1"
+version = "0.6.0"
 dependencies = [
  "serde",
 ]
 
 [[package]]
 name = "rovar-client"
-version = "0.5.1"
+version = "0.6.0"
 dependencies = [
  "anyhow",
  "futures-channel",
@@ -4574,7 +4574,7 @@ dependencies = [
 
 [[package]]
 name = "rovar-core"
-version = "0.5.1"
+version = "0.6.0"
 dependencies = [
  "anyhow",
  "derive_more",
@@ -4597,7 +4597,7 @@ dependencies = [
 
 [[package]]
 name = "rovar-export"
-version = "0.5.1"
+version = "0.6.0"
 dependencies = [
  "anyhow",
  "base64 0.23.1",
@@ -4609,7 +4609,7 @@ dependencies = [
 
 [[package]]
 name = "rovar-format"
-version = "0.5.1"
+version = "0.6.0"
 dependencies = [
  "anyhow",
  "base64 0.22.1",
@@ -4622,7 +4622,7 @@ dependencies = [
 
 [[package]]
 name = "rovar-i18n"
-version = "0.5.1"
+version = "0.6.0"
 dependencies = [
  "fluent-bundle",
  "fluent-langneg 0.14.2",
@@ -4634,7 +4634,7 @@ dependencies = [
 
 [[package]]
 name = "rovar-server"
-version = "0.5.1"
+version = "0.6.0"
 dependencies = [
  "aes-gcm",
  "anyhow",
@@ -4660,7 +4660,7 @@ dependencies = [
 
 [[package]]
 name = "rovar-storage"
-version = "0.5.1"
+version = "0.6.0"
 dependencies = [
  "anyhow",
  "flexi_logger",
@@ -4677,7 +4677,7 @@ dependencies = [
 
 [[package]]
 name = "rovar-svg"
-version = "0.5.1"
+version = "0.6.0"
 dependencies = [
  "resvg",
  "serde",
@@ -4686,7 +4686,7 @@ dependencies = [
 
 [[package]]
 name = "rovar-sync"
-version = "0.5.1"
+version = "0.6.0"
 dependencies = [
  "anyhow",
  "base64 0.23.1",
