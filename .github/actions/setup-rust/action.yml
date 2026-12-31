@@ -34,10 +34,12 @@ runs:
         if [[ ! -d "$ndk" || ! -d "$ANDROID_HOME/platforms/android-36" || ! -d "$ANDROID_HOME/build-tools/36.0.0" ]]; then
           sdkmanager 'platforms;android-36' 'build-tools;36.0.0' 'ndk;30.0.16248370'
         fi
-        clang="$ndk/toolchains/llvm/prebuilt/linux-x86_64/bin/aarch64-linux-android26-clang"
+        bin="$ndk/toolchains/llvm/prebuilt/linux-x86_64/bin"
+        clang="$bin/aarch64-linux-android26-clang"
         {
           echo "ANDROID_NDK_HOME=$ndk"
           echo "CC_aarch64_linux_android=$clang"
+          echo "AR_aarch64_linux_android=$bin/llvm-ar"
           echo "CARGO_TARGET_AARCH64_LINUX_ANDROID_LINKER=$clang"
         } >> "$GITHUB_ENV"
         echo "$ANDROID_HOME/build-tools/36.0.0" >> "$GITHUB_PATH"
