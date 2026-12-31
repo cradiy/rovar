@@ -147,43 +147,74 @@ fn content(app: App, cx: &mut Context<'_>, mode: Layout) -> Div {
         .derived(cx, move |w| mode.width(*w))
         .expect("file area width");
     let compact = mode.compact();
+    let height = files.list_height;
+    #[cfg(any(target_os = "android", target_family = "wasm"))]
+    let portrait = files.is_phone() && mode == Layout::Compact;
+    #[cfg(any(target_os = "android", target_family = "wasm"))]
+    let height = if portrait {
+        cx.derived(move |r| {
+            Ok(*r.read(height)? - super::phone::heading_height(*r.read(files.section)?))
+        })
+        .expect("phone file area height")
+    } else {
+        height
+    };
     let size = cx
         .derived(move |r| {
             Ok(mode.card_size(
                 *r.read(width)?,
-                *r.read(files.list_height)?,
+                *r.read(height)?,
                 *r.read(files.section)?,
                 files.is_phone(),
             ))
         })
         .expect("file card size");
     let scroll = files.scroll(cx);
+    // Extend scroll travel instead of resizing the viewport used to size cards.
+    #[cfg(target_os = "android")]
+    let keyboard = files
+        .is_phone()
+        .then(|| super::phone::search_overlap(app, cx, mode == Layout::WidePhone));
     let list = div()
         .flex_1()
         .min_h(px(0.))
         .overflow_y_scroll()
         .track_scroll(&scroll)
-        .items_center()
-        .child(
-            div()
-                .w(width.map(|w| px(*w)))
-                .flex_shrink(0.)
-                .items_stretch()
-                .py(px(mode.gap()))
-                .child(empty(app, cx))
-                .child_match(files.section, move |&section| {
-                    Some(
-                        div()
-                            .flex_row()
-                            .flex_wrap()
-                            .gap(px(mode.gap()))
-                            .items_stretch()
-                            .keyed_children(files.cards, move |key| {
-                                component(move |cx| cards::view(app, cx, key, size, mode, section))
-                            }),
-                    )
-                }),
-        );
+        .items_center();
+    #[cfg(any(target_os = "android", target_family = "wasm"))]
+    let list = list.when(portrait, |list| {
+        list.child_match(files.section, move |&section| {
+            (section != Section::Frames).then(|| {
+                component(move |cx| {
+                    super::phone::list_heading(app, cx, section).w(width.map(|w| px(*w)))
+                })
+            })
+        })
+    });
+    let list = list.child(
+        div()
+            .w(width.map(|w| px(*w)))
+            .flex_shrink(0.)
+            .items_stretch()
+            .py(px(mode.gap()))
+            .child(empty(app, cx, height))
+            .child_match(files.section, move |&section| {
+                Some(
+                    div()
+                        .flex_row()
+                        .flex_wrap()
+                        .gap(px(mode.gap()))
+                        .items_stretch()
+                        .keyed_children(files.cards, move |key| {
+                            component(move |cx| cards::view(app, cx, key, size, mode, section))
+                        }),
+                )
+            }),
+    );
+    #[cfg(target_os = "android")]
+    let list = list.when_some(keyboard, |list, overlap| {
+        list.child(div().h(overlap).flex_shrink(0.))
+    });
     let body = div()
         .flex_1()
         .min_w(px(0.))
@@ -220,7 +251,12 @@ fn content(app: App, cx: &mut Context<'_>, mode: Layout) -> Div {
         )
         .child(list)
         .when(mode != Layout::WidePhone, |body| {
-            body.child(pagination(app, cx, width, compact))
+            let pager = pagination(app, cx, width, compact);
+            #[cfg(target_os = "android")]
+            let pager = pager.when_some(keyboard, |pager, overlap| {
+                pager.relative().bottom(overlap).bg(c.panel)
+            });
+            body.child(pager)
         });
     let root = div().flex_1().min_h(px(0.)).items_stretch();
     #[cfg(any(target_os = "android", target_family = "wasm"))]
@@ -568,7 +604,7 @@ pub(super) fn breadcrumbs(app: App, cx: &mut Context<'_>, compact: bool) -> Div 
         )
 }
 
-fn empty(app: App, cx: &mut Context<'_>) -> Div {
+fn empty(app: App, cx: &mut Context<'_>, height: Signal<f32>) -> Div {
     let c = app.colors;
     let files = app.home;
     let label = cx
@@ -637,7 +673,7 @@ fn empty(app: App, cx: &mut Context<'_>) -> Div {
         })
         .expect("empty phone workspace");
     empty
-        .h(files.list_height.map(|h| px((h - 16.).clamp(190., 460.))))
+        .h(height.map(|h| px((h - 16.).clamp(190., 460.))))
         .child(
             action(app, cx, "folder-open", "phone-open", false, true)
                 .display(can_open.map(|v| show(*v)))

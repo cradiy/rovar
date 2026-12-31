@@ -26,6 +26,29 @@ const TABS: [(Tab, &str, &str); 3] = [
     (Tab::Settings, "settings", "settings"),
 ];
 
+const BAR_HEIGHT: f32 = 72.;
+const BORDER: f32 = 1.;
+const TITLE_HEIGHT: f32 = 48.;
+const SHORTCUT_HEIGHT: f32 = 54.;
+const SHORTCUT_GAP: f32 = 12.;
+
+#[cfg(target_os = "android")]
+pub(in crate::home) fn search_overlap(
+    app: App,
+    cx: &mut Context<'_>,
+    wide: bool,
+) -> solor::Signal<solor::Pixels> {
+    let insets = solor_widgets::resolve_window_insets(cx, None);
+    let below = px(if wide { 0. } else { BAR_HEIGHT + BORDER });
+    cx.derived(move |r| {
+        if !*r.read(app.home.searching)? {
+            return Ok(px(0.));
+        }
+        Ok(crate::app::insets::keyboard_overlap(r.read(insets)?).saturating_sub(below))
+    })
+    .expect("search keyboard overlap")
+}
+
 pub(crate) fn navigation(app: App, cx: &mut Context<'_>, body: Div, wide: bool) -> Div {
     let c = app.colors;
     let files = app.home;
@@ -52,20 +75,6 @@ pub(crate) fn navigation(app: App, cx: &mut Context<'_>, body: Div, wide: bool) 
             Tab::Home if current != Section::Recent => files.navigate(app, cx, Section::Recent),
             _ => files.resume_library(cx),
         }
-    };
-    // Only inline search needs to keep its results and pager above the IME.
-    #[cfg(target_os = "android")]
-    let body = {
-        let insets = solor_widgets::resolve_window_insets(cx, None);
-        let overlap = cx
-            .derived(move |r| {
-                if !*r.read(files.searching)? {
-                    return Ok(px(0.));
-                }
-                Ok(crate::app::insets::keyboard_overlap(r.read(insets)?))
-            })
-            .expect("search keyboard overlap");
-        body.pb(overlap)
     };
     let body = div()
         .flex_1()
@@ -123,7 +132,7 @@ pub(crate) fn navigation(app: App, cx: &mut Context<'_>, body: Div, wide: bool) 
         .map(|(s, glyph, label)| NavigationBarItem::new(s, t(label)).icon(IconSource::svg(glyph)));
     let bar = NavigationBar::new(selected, items)
         .style_with(move |s| {
-            s.height = px(72.);
+            s.height = px(BAR_HEIGHT);
             s.radius = px(0.);
             s.bg = c.panel.into();
             s.sliding_indicator = false;
@@ -148,20 +157,12 @@ pub(crate) fn navigation(app: App, cx: &mut Context<'_>, body: Div, wide: bool) 
             s.indicator_bg = c.selected.into();
         })
         .on_change(switch);
-    let visible = cx
-        .derived(move |r| {
-            Ok(show(
-                r.read(files.settings_origin)?.is_some() || !*r.read(files.searching)?,
-            ))
-        })
-        .expect("phone navigation visibility");
     root.child(body).child(
         div()
             .flex_shrink(0.)
             .items_stretch()
-            .border_t(px(1.))
+            .border_t(px(BORDER))
             .border_color(c.border)
-            .display(visible)
             .child(bar),
     )
 }
@@ -179,7 +180,7 @@ fn shortcuts(app: App, wide: bool) -> Div {
     let c = app.colors;
     let action = |glyph, label, primary| {
         center()
-            .h(px(if wide { 44. } else { 54. }))
+            .h(px(if wide { 44. } else { SHORTCUT_HEIGHT }))
             .rounded(px(if wide { 22. } else { 16. }))
             .label(t(label))
             .gap(px(8.))
@@ -209,13 +210,9 @@ fn shortcuts(app: App, wide: bool) -> Div {
         )
 }
 
-pub(in crate::home) fn header(app: App, cx: &mut Context<'_>, section: Section, wide: bool) -> Div {
+fn heading(app: App, cx: &mut Context<'_>, section: Section, wide: bool) -> Div {
     let c = app.colors;
     let files = app.home;
-    let search = button(cx, c, "search", 21.)
-        .size(px(44.))
-        .label(t("home-search-library"))
-        .on_click(move |cx| cx.set(files.searching, true));
     let mut title =
         row()
             .min_w(px(0.))
@@ -268,28 +265,57 @@ pub(in crate::home) fn header(app: App, cx: &mut Context<'_>, section: Section, 
         )
         .child(sort::phone_button(app, cx, wide))
     });
-    let heading = row().h(px(48.)).child(title).child(actions);
+    row().h(px(TITLE_HEIGHT)).child(title).child(actions)
+}
+
+// In portrait only the first row is pinned. The title and shortcuts scroll
+// with the results, leaving room for them above even a tall keyboard.
+pub(in crate::home) fn heading_height(section: Section) -> f32 {
+    match section {
+        Section::Recent => TITLE_HEIGHT + SHORTCUT_HEIGHT + SHORTCUT_GAP * 2.,
+        Section::Files(_) => TITLE_HEIGHT + 8.,
+        Section::Frames => 0.,
+    }
+}
+
+pub(in crate::home) fn list_heading(app: App, cx: &mut Context<'_>, section: Section) -> Div {
+    div()
+        .items_stretch()
+        .flex_shrink(0.)
+        .h(px(heading_height(section)))
+        .when(section == Section::Recent, |d| {
+            d.pt(px(4.))
+                .gap(px(SHORTCUT_GAP))
+                .child(shortcuts(app, false))
+        })
+        .child(heading(app, cx, section, false))
+}
+
+pub(in crate::home) fn header(app: App, cx: &mut Context<'_>, section: Section, wide: bool) -> Div {
+    let c = app.colors;
+    let files = app.home;
+    let search = button(cx, c, "search", 21.)
+        .size(px(44.))
+        .label(t("home-search-library"))
+        .on_click(move |cx| cx.set(files.searching, true));
     let normal = if wide || section == Section::Frames {
-        heading
+        heading(app, cx, section, wide)
             .when(section == Section::Recent, |r| {
                 r.child(shortcuts(app, true))
             })
             .child(search)
     } else if section == Section::Recent {
-        div()
-            .items_stretch()
-            .gap(px(12.))
-            .child(row().child(brand()).child(search))
-            .child(shortcuts(app, false))
-            .child(heading)
+        row().child(brand()).child(search)
     } else {
-        div()
-            .items_stretch()
-            .gap(px(8.))
-            .child(row().child(spaces::trigger(app, cx, false)).child(search))
-            .child(heading)
+        row().child(spaces::trigger(app, cx, false)).child(search)
+    };
+    let height = if !wide && matches!(section, Section::Files(_)) {
+        44.
+    } else {
+        48.
     };
     row()
+        .h(px(height))
         .child(
             normal
                 .flex_1()
@@ -302,7 +328,7 @@ pub(in crate::home) fn header(app: App, cx: &mut Context<'_>, section: Section, 
                     row()
                         .flex_1()
                         .min_w(px(0.))
-                        .h(px(48.))
+                        .h(px(height))
                         .gap(px(4.))
                         .child(
                             button(cx, c, "arrow-left", 21.)
