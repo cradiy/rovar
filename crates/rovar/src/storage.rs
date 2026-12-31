@@ -49,6 +49,28 @@ pub fn location(path: PathBuf) -> LocationHandle {
     LocationHandle::from_path(path, IoExecutor::default())
 }
 
+#[cfg(target_os = "android")]
+static ANDROID_CACHE: std::sync::OnceLock<PathBuf> = std::sync::OnceLock::new();
+
+/// Media imports and archive decodes already run on the bounded I/O pool.
+/// Keep both directory access and chunk writes on the calling worker.
+#[cfg(not(target_family = "wasm"))]
+pub(crate) fn media_cache() -> Result<LocationHandle> {
+    let inline = IoExecutor::new(|work| work());
+    #[cfg(target_os = "android")]
+    {
+        let root = ANDROID_CACHE
+            .get()
+            .context("Android media cache unavailable")?;
+        Ok(LocationHandle::from_path(root, inline))
+    }
+    #[cfg(not(target_os = "android"))]
+    {
+        let system = FileSystem::desktop("rovar", inline)?;
+        pollster::block_on(system.location(SystemLocation::Cache))
+    }
+}
+
 #[cfg(not(target_family = "wasm"))]
 async fn path(system: &FileSystem, kind: SystemLocation) -> Result<PathBuf> {
     let location = system.location(kind).await?;
@@ -206,6 +228,17 @@ impl Library {
     #[cfg(not(target_family = "wasm"))]
     async fn paths() -> Result<(PathBuf, PathBuf)> {
         let system = FileSystem::current("rovar")?;
+        // Android's location provider uses the I/O pool itself. Resolve its
+        // private cache here, before any media worker can block on that pool.
+        #[cfg(target_os = "android")]
+        if ANDROID_CACHE.get().is_none() {
+            match path(&system, SystemLocation::Cache).await {
+                Ok(root) => {
+                    let _ = ANDROID_CACHE.set(root);
+                }
+                Err(error) => log::warn!("Could not locate Android media cache: {error:#}"),
+            }
+        }
         let directory = match std::env::var_os("ROVAR_DATA_DIR") {
             Some(path) => std::path::absolute(path)?,
             None => path(&system, SystemLocation::AppData).await?,

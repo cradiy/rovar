@@ -16,7 +16,7 @@ pub struct Clip(pub FileHandle);
 mod native {
     use super::*;
     use anyhow::Context as _;
-    use solor_io::{FileSystem, FileWriter, IoExecutor, SystemLocation, WriteOptions};
+    use solor_io::{FileWriter, IoExecutor, WriteOptions};
     use std::io::{Read, Write};
 
     struct Output(FileWriter);
@@ -52,10 +52,7 @@ mod native {
             name: &Path,
             copy: impl FnOnce(&mut Output) -> Result<T>,
         ) -> Result<(Arc<Self>, T)> {
-            // Called on the I/O worker. Dispatching each chunk back to the same
-            // bounded pool would deadlock concurrent imports.
-            let fs = FileSystem::desktop("rovar", IoExecutor::new(|work| work()))?;
-            let root = pollster::block_on(fs.location(SystemLocation::Cache))?;
+            let root = crate::storage::media_cache()?;
             let ext = name
                 .extension()
                 .and_then(|s| s.to_str())
@@ -96,7 +93,12 @@ mod native {
         if asset::kind(name) == ShapeKind::Audio {
             return Ok(audio(clip.open()?, clip, dimensions));
         }
-        #[cfg(any(target_os = "linux", target_os = "macos", windows))]
+        #[cfg(any(
+            target_os = "android",
+            target_os = "linux",
+            target_os = "macos",
+            windows
+        ))]
         match pollster::block_on(video_frame(&clip)) {
             Ok(frame) => return Ok(video(clip, frame, dimensions)),
             Err(error) if dimensions.is_none() => return Err(error),
@@ -185,6 +187,7 @@ fn audio(
 
 #[cfg(any(
     target_family = "wasm",
+    target_os = "android",
     target_os = "linux",
     target_os = "macos",
     windows
@@ -198,6 +201,7 @@ fn video(clip: Arc<Clip>, frame: ImageAsset, dimensions: Option<[u32; 2]>) -> (u
 
 #[cfg(any(
     target_family = "wasm",
+    target_os = "android",
     target_os = "linux",
     target_os = "macos",
     windows
