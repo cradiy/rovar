@@ -26,7 +26,7 @@ use solor::{
     Styled, component, div,
     keyboard::{Key, KeyDownContext, KeyEvent, Modifier, NamedKey, Shortcut},
     layout::{Origin, Size},
-    pointer::{Modifiers, PinchPhase, PointerButton, PointerEvent, PointerId},
+    pointer::{Modifiers, PinchPhase, PointerButton, PointerEvent, PointerId, PointerKind},
     px,
     style::Cursor,
     text,
@@ -55,10 +55,17 @@ pub struct Gesture {
     pub(super) gap_hover: Option<usize>,
     pub text: Option<usize>,
     pub drag: Option<Motion>,
+    touch: Cell<Option<Touch>>,
     pub space: bool,
     pub(super) inactive_layer: Option<usize>,
     pub(super) context_origin: Point,
     clicks: crate::ui::DoubleClick<(usize, usize)>,
+}
+
+#[derive(Clone, Copy)]
+struct Touch {
+    down: PointerEvent,
+    started: solor::Instant,
 }
 
 pub struct Motion {
@@ -121,7 +128,7 @@ fn pos(p: Origin) -> Point {
 
 pub(super) enum ViewDelta {
     Scroll(Point),
-    Pinch(f32),
+    Pinch { scale: f32, pan: Point },
 }
 
 impl ViewDelta {
@@ -132,9 +139,17 @@ impl ViewDelta {
                 let mods = pointer.sample.modifiers;
                 view.scroll(anchor, delta, mods.control || mods.secondary());
             }
-            Self::Pinch(scale) => view.zoom_at(anchor, view.zoom * scale),
+            Self::Pinch { scale, pan } => pinch(view, anchor, scale, pan),
         }
     }
+}
+
+fn pinch(view: &mut Viewport, anchor: Point, scale: f32, pan: Point) {
+    // Keep the world point under the previous midpoint under the new one.
+    if scale != 1. {
+        view.zoom_at(anchor - pan, view.zoom * scale);
+    }
+    view.pan += pan;
 }
 
 pub(super) fn viewport_events(
@@ -146,6 +161,7 @@ pub(super) fn viewport_events(
         crate::web::track_control(event.sample.modifiers);
         Ok(())
     });
+    let midpoint = Cell::new(None);
     surface
         .on_scroll(move |event, cx| {
             #[cfg(not(target_family = "wasm"))]
@@ -159,8 +175,27 @@ pub(super) fn viewport_events(
             apply(&event.pointer, ViewDelta::Scroll(delta), cx)
         })
         .on_pinch(move |event, cx| {
-            if event.phase == PinchPhase::Update && event.scale != 1. {
-                apply(&event.pointer, ViewDelta::Pinch(event.scale), cx)?;
+            let at = pos(event.pointer.content_position());
+            match event.phase {
+                PinchPhase::Start => midpoint.set(Some(at)),
+                PinchPhase::End | PinchPhase::Cancel => midpoint.set(None),
+                PinchPhase::Update => {
+                    let pan = if event.pointer.sample.kind == PointerKind::Touch {
+                        at - midpoint.replace(Some(at)).unwrap_or(at)
+                    } else {
+                        Point::default()
+                    };
+                    if event.scale != 1. || pan != Point::default() {
+                        apply(
+                            &event.pointer,
+                            ViewDelta::Pinch {
+                                scale: event.scale,
+                                pan,
+                            },
+                            cx,
+                        )?;
+                    }
+                }
             }
             Ok(())
         })
@@ -297,6 +332,18 @@ impl Gesture {
 
     pub fn idle(&self) -> bool {
         self.drag.is_none() && self.pen.is_none()
+    }
+
+    pub(crate) fn cancel_touch(&self) {
+        self.touch.take();
+    }
+
+    fn can_hold(&self, editor: &Canvas) -> bool {
+        self.idle()
+            && !self.space
+            && self.inline.is_none()
+            && self.crop.is_none()
+            && editor.tools.active(self.text.is_some()) == Tool::Move
     }
 
     pub fn selection_shortcuts(&self, editor: &Canvas) -> bool {
@@ -1005,6 +1052,33 @@ pub fn bind(app: App, cx: &mut Context<'_>, canvas: Div) -> Div {
         let d = pos(event.content_position()) - center;
         (d.x.abs() <= 8. && d.y.abs() <= 8.).then_some(source)
     };
+    let press = move |event: &PointerEvent, cx: &mut Context<'_>| -> Result<()> {
+        let handle = if event.is_primary_action()
+            && let Some(source) = port_hit(cx.read(port)?, event)
+            && let Some(e) = cx.read(s)?.editor()
+        {
+            let world = e.view.unproject(pos(event.content_position()));
+            let insets = super::insets(app, cx)?;
+            app.prototype
+                .connection(cx, cx.read(s)?, source, world)?
+                .map(|drag| Action::Connect(Box::new(drag), insets))
+        } else if event.is_primary_action()
+            && let Some(points) = *cx.read(app.paint.points)?
+            && let Some(e) = cx.read(s)?.editor()
+            && let Some(drag) = points.hit(e.view, pos(event.content_position()))
+        {
+            app.paint.select_point(app, cx, drag.field())?;
+            Some(Action::Gradient(Box::new(drag)))
+        } else {
+            None
+        };
+        cx.update_in_place(s, |studio| {
+            if let Some((e, g, playback)) = input_parts(studio) {
+                g.press(e, playback, event, handle);
+            }
+        })?;
+        Ok(())
+    };
     let hover = cx.signal(Cursor::Default);
     let hint = cx.signal(None::<&'static str>);
     let hint_at = cx.signal(Origin::default());
@@ -1031,8 +1105,23 @@ pub fn bind(app: App, cx: &mut Context<'_>, canvas: Div) -> Div {
             )
         })
         .expect("canvas cursor");
+    let held = cx.signal(None::<solor::Instant>);
     let canvas = canvas
         .cursor(cursor)
+        .when(app.home.mobile(), |canvas| {
+            canvas.on_frame_when(held.map(Option::is_some), move |_, cx| {
+                let started = cx.update_in_place(held, Option::take)?;
+                let studio = cx.read(s)?;
+                if let Some(touch) = studio.gesture.touch.get()
+                    && Some(touch.started) == started
+                    && studio.editor().is_some_and(|e| studio.gesture.can_hold(e))
+                {
+                    studio.gesture.cancel_touch();
+                    app.after_input(cx, move |cx| open_menu(app, Some(&touch.down), cx))?;
+                }
+                Ok(())
+            })
+        })
         .child_when_some(hint, move |&key| {
             component(move |cx| handle_hint(app, cx, key, hint_at))
         })
@@ -1066,34 +1155,46 @@ pub fn bind(app: App, cx: &mut Context<'_>, canvas: Div) -> Div {
             if event.is_primary_action() || event.button == Some(PointerButton::Middle) {
                 cx.focus(app.focus)?;
                 cx.capture_pointer();
-                let handle = if event.is_primary_action()
-                    && let Some(source) = port_hit(cx.read(port)?, event)
-                    && let Some(e) = cx.read(s)?.editor()
-                {
-                    let world = e.view.unproject(pos(event.content_position()));
-                    let insets = super::insets(app, cx)?;
-                    app.prototype
-                        .connection(cx, cx.read(s)?, source, world)?
-                        .map(|drag| Action::Connect(Box::new(drag), insets))
-                } else if event.is_primary_action()
-                    && let Some(points) = *cx.read(app.paint.points)?
-                    && let Some(e) = cx.read(s)?.editor()
-                    && let Some(drag) = points.hit(e.view, pos(event.content_position()))
-                {
-                    app.paint.select_point(app, cx, drag.field())?;
-                    Some(Action::Gradient(Box::new(drag)))
-                } else {
-                    None
-                };
-                cx.update_in_place(s, |studio| {
-                    if let Some((e, g, playback)) = input_parts(studio) {
-                        g.press(e, playback, event, handle);
+                // Solor cancels the first contact when a second starts a pinch.
+                // Wait for a real drag or tap before picking a layer or drawing.
+                if event.sample.kind == PointerKind::Touch {
+                    let studio = cx.read(s)?;
+                    let started = solor::Instant::now();
+                    studio.gesture.touch.set(Some(Touch {
+                        down: *event,
+                        started,
+                    }));
+                    if app.home.mobile()
+                        && studio.editor().is_some_and(|e| studio.gesture.can_hold(e))
+                    {
+                        // Pointer IDs are reused. Only wake the canvas for this same contact.
+                        crate::ui::schedule_long_press(app, cx, move |cx| {
+                            let active = cx.read(s, |s| {
+                                s.gesture.touch.get().is_some_and(|t| t.started == started)
+                            })?;
+                            if active {
+                                cx.set(held, Some(started))?;
+                            }
+                            Ok(active)
+                        });
                     }
-                })?;
+                } else {
+                    press(event, cx)?;
+                }
             }
             Ok(())
         })
         .on_pointer_move(move |event, cx| {
+            if let Some(Touch { down, .. }) = cx.read(s)?.gesture.touch.get()
+                && down.pointer_id() == event.pointer_id()
+            {
+                let delta = pos(event.content_position()) - pos(down.content_position());
+                if delta.x.hypot(delta.y) < 5. {
+                    return Ok(());
+                }
+                cx.read(s)?.gesture.cancel_touch();
+                press(&down, cx)?;
+            }
             if !cx.read(s)?.gesture.idle() {
                 cx.update_in_place(s, |studio| {
                     if let Some((e, g)) = split(studio) {
@@ -1198,14 +1299,33 @@ pub fn bind(app: App, cx: &mut Context<'_>, canvas: Div) -> Div {
             Ok(())
         })
         .on_pointer_up(move |event, cx| {
+            let tap = cx
+                .read(s)?
+                .gesture
+                .touch
+                .get()
+                .map(|t| t.down)
+                .filter(|down| down.pointer_id() == event.pointer_id());
+            if let Some(down) = tap {
+                cx.read(s)?.gesture.cancel_touch();
+                press(&down, cx)?;
+            } else if event.sample.kind == PointerKind::Touch && cx.read(s)?.gesture.drag.is_none()
+            {
+                return Ok(());
+            }
             cx.update_in_place(s, |studio| {
                 if let Some((e, g)) = split(studio) {
-                    g.release(e, event);
+                    g.release(e, tap.as_ref().unwrap_or(event));
                     studio.changed();
                 }
             })
         })
         .on_pointer_cancel(move |pointer, cx| {
+            let touch = &cx.read(s)?.gesture.touch;
+            if touch.get().is_some_and(|t| t.down.pointer_id() == pointer) {
+                touch.take();
+                return Ok(());
+            }
             cx.update_in_place(s, |studio| {
                 if let Some((e, g)) = split(studio)
                     && g.drag.as_ref().is_some_and(|drag| drag.pointer == pointer)
@@ -1303,6 +1423,15 @@ pub(crate) fn review(app: App, cx: &mut Context<'_>) -> Div {
     })
 }
 
+pub(crate) fn escape(app: App, cx: &mut Context<'_>) -> Result<()> {
+    cx.update_in_place(app.state, |s| {
+        if let Some((e, g)) = split(s) {
+            g.escape(e);
+            s.reflow(false);
+        }
+    })
+}
+
 pub fn key(app: App, event: &KeyEvent, cx: &mut KeyDownContext<'_>) -> Result<()> {
     let studio = cx.read(app.state)?;
     let Some(editor) = studio.editor() else {
@@ -1349,12 +1478,7 @@ pub fn key(app: App, event: &KeyEvent, cx: &mut KeyDownContext<'_>) -> Result<()
         }
     } else {
         match event.key {
-            Key::Escape => cx.update_in_place(app.state, |s| {
-                if let Some((e, g)) = split(s) {
-                    g.escape(e);
-                    s.reflow(false);
-                }
-            })?,
+            Key::Escape => escape(app, cx)?,
             Key::Space => cx.update_in_place(app.state, |s| s.gesture.space = true)?,
             Key::Digit1 | Key::Character('!') if mods.shift => zoom(app, cx, Zoom::Fit)?,
             Key::Digit2 | Key::Character('@') if mods.shift => zoom(app, cx, Zoom::Selection)?,
@@ -1420,4 +1544,30 @@ pub fn key(app: App, event: &KeyEvent, cx: &mut KeyDownContext<'_>) -> Result<()
     }
     cx.prevent_default();
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn two_finger_translation_and_zoom_follow_the_midpoint_even_at_zoom_limits() {
+        let mut view = Viewport {
+            pan: point(-42., 80.),
+            zoom: 2.,
+        };
+        let mut anchor = point(215., 391.);
+        let world = view.unproject(anchor);
+        for (scale, delta) in [
+            (1., point(60., -15.)),
+            (2., point(-5., 13.)),
+            (100., point(27., -80.)),
+            (0.0001, point(20., 11.)),
+        ] {
+            anchor += delta;
+            pinch(&mut view, anchor, scale, delta);
+            let error = view.project(world) - anchor;
+            assert!(error.x.hypot(error.y) < 0.005);
+        }
+    }
 }

@@ -71,11 +71,46 @@ pub(crate) fn font_family(name: &str) -> FontFamily {
     if name == SYSTEM_FONT {
         return FontFamily::default();
     }
+    #[cfg(target_os = "android")]
+    if let Some(fallback) = android_fallback(name) {
+        return fallback;
+    }
     #[cfg(target_family = "wasm")]
     if let Some((_, family)) = browser::FAMILIES.iter().find(|(css, _)| *css == name) {
         return (*family).into();
     }
     FontFamily::from(name.to_owned())
+}
+
+// Documents authored on a desktop often name families absent from Android.
+// Request the system face explicitly instead of letting an arbitrary decorative
+// font supply the Latin glyphs. Keep the original family in the document.
+#[cfg(target_os = "android")]
+fn android_fallback(name: &str) -> Option<FontFamily> {
+    use std::{collections::HashSet, sync::OnceLock};
+    static FAMILIES: OnceLock<HashSet<String>> = OnceLock::new();
+    let families = FAMILIES.get_or_init(|| {
+        solor::Fonts::system()
+            .families()
+            .into_iter()
+            .map(str::to_owned)
+            .collect()
+    });
+    if families.contains(name) {
+        return None;
+    }
+    let fallback = if name.ends_with(" Serif") || name == "serif" {
+        "Noto Serif"
+    } else if name.ends_with(" Mono") || name == "monospace" {
+        "Droid Sans Mono"
+    } else {
+        return Some(FontFamily::default());
+    };
+    Some(if families.contains(fallback) {
+        fallback.into()
+    } else {
+        FontFamily::default()
+    })
 }
 
 fn slant(s: &TextStyle) -> FontStyle {
@@ -184,6 +219,7 @@ struct Entry {
     styles: StyledText,
     layout: Rc<Paragraph>,
     zoom: f32,
+    last_view_zoom: f32,
     paragraph: Rc<StyledParagraph>,
 }
 
@@ -256,7 +292,14 @@ impl Cache {
                 && entry.styles == t.styles
                 && entry.layout.text.as_str() == t.content
         }) {
-            if entry.zoom != zoom {
+            // The rotated paragraph is a CPU-rendered image. Reuse nearby pixels
+            // during a gesture, then redraw exactly on the first stationary frame.
+            let reuse = text.layer.rotation != 0.
+                && !t.editing
+                && entry.last_view_zoom != zoom
+                && (0.8..=1.2).contains(&(zoom / entry.zoom));
+            entry.last_view_zoom = zoom;
+            if entry.zoom != zoom && !reuse {
                 entry.paragraph = project_text(&entry.layout, &entry.styles, zoom)?;
                 entry.zoom = zoom;
             }
@@ -277,18 +320,29 @@ impl Cache {
                     paragraph: project_text(&layout, &t.styles, zoom)?,
                     layout,
                     zoom,
+                    last_view_zoom: zoom,
                     width: text.rect.width,
                     styles: t.styles.clone(),
                 },
             );
         }
-        let para = &entries[&text.uid].paragraph;
+        let entry = &entries[&text.uid];
+        let para = &entry.paragraph;
         let s = &t.styles.default;
         let color = ink(s.fill_mode, s.color, &s.gradient, 1.);
         if text.layer.rotation != 0. {
+            let scale = zoom / entry.zoom;
+            let raster = Rect {
+                width: text.rect.width * entry.zoom,
+                height: text.rect.height * entry.zoom,
+                ..rect
+            };
+            if scale != 1. {
+                cx.request_animation_frame();
+            }
             return self
                 .rotated
-                .paint(cx, para, rect, text.layer.rotation, color);
+                .paint(cx, para, raster, text.layer.rotation, color, scale);
         }
         cx.with_offset(origin(rect.origin()), |cx| {
             para.paint(cx, size(rect.width, rect.height), color)

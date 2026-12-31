@@ -23,10 +23,13 @@ use crate::{
 use anyhow::Result;
 use rovar_i18n::t;
 use solor::{
-    AsyncContext, Context, Div, SharedString, Signal, SignalVec, Styled, component, div, px, text,
-    text::TextInputState,
+    AnyElement, AsyncContext, Context, Div, FocusHandle, IntoElement, SharedString, Signal,
+    SignalVec, Styled, component, div, px, text, text::TextInputState,
 };
-use solor_widgets::{Dialog, TextInput, TextInputMode};
+use solor_widgets::{TextInput, TextInputMode};
+
+// Reserve space for typing based on the phone's size before the IME appears.
+const PHONE_HINTS_HEIGHT: f32 = 700.;
 
 #[derive(Clone, PartialEq)]
 pub struct Server {
@@ -76,6 +79,16 @@ impl Workspace {
 }
 
 fn server_input(app: App, input: TextInput) -> Div {
+    #[cfg(any(target_os = "android", target_family = "wasm"))]
+    if app.home.is_phone() {
+        // In landscape only a single row may fit above the keyboard. Solor
+        // scrolls the caret line into view, so give it the field's inner height.
+        let line = app
+            .panels
+            .viewport_height
+            .map(|h| px(if *h < 480. { 42. } else { 22. }));
+        return crate::home::phone::sheet_input(app, input.line_height(line));
+    }
     let c = app.colors;
     div().items_stretch().child(component(move |cx| {
         ui::input_frame(app, cx)
@@ -161,6 +174,17 @@ enum Screen {
     SignOut(Server, String),
 }
 
+impl Screen {
+    fn parent(&self) -> Option<Self> {
+        Some(match self {
+            Self::List => return None,
+            Self::Login(form) => Self::Accounts(form.server.clone()),
+            Self::SignOut(server, _) | Self::Account(server, _) => Self::Accounts(server.clone()),
+            Self::Rename(_) | Self::Remove(_) | Self::Accounts(_) => Self::List,
+        })
+    }
+}
+
 #[derive(Clone, Copy)]
 struct Panel {
     app: App,
@@ -170,57 +194,110 @@ struct Panel {
     error: Signal<Option<UserMessage>>,
 }
 
-pub fn dialog(app: App) -> Dialog {
-    ui::dialog(app, app.server_dialog, 460.)
-        .accessible_label(t("server-manage"))
-        .body(move || {
-            component(move |cx| {
-                let destination = cx.read(app.server_destination).expect("server destination");
-                let screen = match destination {
-                    Destination::List => Screen::List,
-                    #[cfg(target_family = "wasm")]
-                    Destination::SignOut(id) => {
-                        let registry = &cx.read(app.state).expect("workspace").library.servers;
-                        registry.signed_in(id).map_or(Screen::List, |account| {
-                            Screen::SignOut(
-                                Server {
-                                    name: account.identity.username,
-                                    address: account.url,
-                                },
-                                id.clone(),
-                            )
-                        })
-                    }
-                    Destination::Reconnect(id) | Destination::Account(id) => {
-                        let registry = &cx.read(app.state).expect("workspace").library.servers;
-                        let engine = registry.read();
-                        engine.connection(id).map_or(Screen::List, |account| {
-                            let server = Server {
-                                name: engine.server_name(&account.url).into(),
-                                address: account.url.clone(),
-                            };
-                            if account.authenticated
-                                && matches!(destination, Destination::Account(_))
-                            {
-                                return Screen::Account(server, id.clone());
-                            }
-                            Screen::Login(session::Form::resume(server, id.clone()))
-                        })
-                    }
-                };
-                let panel = Panel::new(app, cx, screen);
+fn form_dialog<E: IntoElement>(
+    app: App,
+    open: Signal<bool>,
+    label: &'static str,
+    width: f32,
+    body: impl Fn() -> E + 'static,
+    close: impl Fn(&mut Context<'_>) -> Result<()> + 'static,
+) -> AnyElement {
+    #[cfg(any(target_os = "android", target_family = "wasm"))]
+    if app.home.is_phone() {
+        return crate::home::phone::form_sheet(app, open)
+            .py(app
+                .panels
+                .viewport_height
+                .map(|h| px(if *h < PHONE_HINTS_HEIGHT { 10. } else { 17. })))
+            .content(move |_| {
                 div()
+                    .label(t(label))
                     .items_stretch()
-                    .gap(px(14.))
-                    .text_size(px(13.))
-                    .text_color(app.colors.text)
-                    .child_match(panel.screen, move |screen| {
-                        let screen = screen.clone();
-                        Some(component(move |cx| panel.view(cx, screen)))
-                    })
-                    .child(panel.error_label().text_size(px(12.)))
+                    .flex_shrink(0.)
+                    .child(body())
             })
+            .on_close(close)
+            .into_element();
+    }
+    ui::dialog(app, open, width)
+        .accessible_label(t(label))
+        .body(body)
+        .on_close(close)
+        .into_element()
+}
+
+pub fn dialog(app: App) -> AnyElement {
+    // The body and its screen are created afresh each time the dialog opens.
+    #[cfg(target_os = "android")]
+    let active = std::rc::Rc::new(std::cell::Cell::new(None::<Panel>));
+    #[cfg(target_os = "android")]
+    let mounted = active.clone();
+    let body = move || {
+        #[cfg(target_os = "android")]
+        let mounted = mounted.clone();
+        component(move |cx| {
+            let destination = cx.read(app.server_destination).expect("server destination");
+            let screen = match destination {
+                Destination::List => Screen::List,
+                #[cfg(target_family = "wasm")]
+                Destination::SignOut(id) => {
+                    let registry = &cx.read(app.state).expect("workspace").library.servers;
+                    registry.signed_in(id).map_or(Screen::List, |account| {
+                        Screen::SignOut(
+                            Server {
+                                name: account.identity.username,
+                                address: account.url,
+                            },
+                            id.clone(),
+                        )
+                    })
+                }
+                Destination::Reconnect(id) | Destination::Account(id) => {
+                    let registry = &cx.read(app.state).expect("workspace").library.servers;
+                    let engine = registry.read();
+                    engine.connection(id).map_or(Screen::List, |account| {
+                        let server = Server {
+                            name: engine.server_name(&account.url).into(),
+                            address: account.url.clone(),
+                        };
+                        if account.authenticated && matches!(destination, Destination::Account(_)) {
+                            return Screen::Account(server, id.clone());
+                        }
+                        Screen::Login(session::Form::resume(server, id.clone()))
+                    })
+                }
+            };
+            let panel = Panel::new(app, cx, screen);
+            #[cfg(target_os = "android")]
+            mounted.set(Some(panel));
+            div()
+                .items_stretch()
+                .gap(px(14.))
+                .text_size(px(13.))
+                .text_color(app.colors.text)
+                .child_match(panel.screen, move |screen| {
+                    let screen = screen.clone();
+                    Some(component(move |cx| panel.view(cx, screen)))
+                })
+                .child(panel.error_label().text_size(px(12.)))
         })
+    };
+    // Solor dismisses the modal before calling on_close. Keep it open while
+    // navigating within the panel, just like its back arrow.
+    let close = move |cx: &mut Context<'_>| {
+        #[cfg(target_os = "android")]
+        if let Some(panel) = active.get()
+            && let Some(parent) = cx.read(panel.screen)?.parent()
+        {
+            cx.set(app.server_dialog, true)?;
+            if !*cx.read(panel.busy)? {
+                panel.show(cx, parent)?;
+            }
+            return Ok(());
+        }
+        cx.focus(app.focus)
+    };
+    form_dialog(app, app.server_dialog, "server-manage", 460., body, close)
 }
 
 impl Panel {
@@ -282,13 +359,6 @@ impl Panel {
     fn view(self, cx: &mut Context<'_>, screen: Screen) -> Div {
         let app = self.app;
         let c = app.colors;
-        let back = match &screen {
-            Screen::Login(form) => Screen::Accounts(form.server.clone()),
-            Screen::SignOut(server, _) | Screen::Account(server, _) => {
-                Screen::Accounts(server.clone())
-            }
-            _ => Screen::List,
-        };
         let (label, subtitle) = match &screen {
             Screen::List => ("server-manage", t("server-address-first").to_owned()),
             Screen::Rename(server) => ("server-rename", server.address.clone()),
@@ -299,13 +369,17 @@ impl Panel {
             Screen::SignOut(server, _) => ("server-sign-out", server.name.clone()),
         };
         let mode = cx.signal(session::Mode::Login);
+        let phone = app.home.is_phone();
+        let height = app.panels.viewport_height;
         let header = row()
             .gap(px(12.))
-            .when(
-                !cfg!(target_family = "wasm") && screen != Screen::List,
-                |bar| {
+            .when(phone, |el| el.display(height.map(|h| show(*h >= 200.))))
+            .when_some(
+                screen.parent().filter(|_| !cfg!(target_family = "wasm")),
+                |bar, back| {
                     bar.child(
                         ui::button(cx, c, "arrow-left", 18.)
+                            .when(phone, |b| b.size(px(44.)))
                             .inert(self.busy)
                             .on_click(move |cx| self.show(cx, back.clone())),
                     )
@@ -329,6 +403,9 @@ impl Panel {
                     )
                     .child(
                         text(subtitle)
+                            .when(phone, |el| {
+                                el.display(height.map(|h| show(*h >= PHONE_HINTS_HEIGHT)))
+                            })
                             .text_size(px(12.))
                             .text_color(c.muted)
                             .truncate(),
@@ -336,6 +413,7 @@ impl Panel {
             )
             .child(
                 ui::button(cx, c, "x", 17.)
+                    .when(phone, |b| b.size(px(44.)))
                     .text_color(c.muted)
                     .on_click(move |cx| {
                         cx.set(app.server_dialog, false)?;
@@ -414,18 +492,28 @@ impl Panel {
         div()
             .items_stretch()
             .gap(px(20.))
+            .when(phone, |el| {
+                el.gap(height.map(|h| px(if *h < PHONE_HINTS_HEIGHT { 8. } else { 14. })))
+            })
             .child(header)
             .child(content.inert(self.busy))
     }
 
     fn field(self, label: &'static str, input: TextInput) -> Div {
+        let height = self.app.panels.viewport_height;
         div()
             .items_stretch()
             .gap(px(8.))
+            .when(self.app.home.is_phone(), |el| {
+                el.gap(height.map(|h| px(if *h < PHONE_HINTS_HEIGHT { 4. } else { 8. })))
+            })
             .child(
                 text(t(label))
                     .font_weight(500)
                     .text_color(self.app.colors.text)
+                    .when(self.app.home.is_phone(), |label| {
+                        label.display(height.map(|h| show(*h >= 340.)))
+                    })
                     .text_size(px(12.)),
             )
             .child(server_input(
@@ -526,6 +614,13 @@ impl Panel {
                     .gap(px(8.))
                     .text_size(px(12.))
                     .text_color(c.muted)
+                    .when(app.home.is_phone(), |el| {
+                        el.display(
+                            app.panels
+                                .viewport_height
+                                .map(|h| show(*h >= PHONE_HINTS_HEIGHT)),
+                        )
+                    })
                     .child(icon("laptop", 15.))
                     .child(text(t("server-local-available"))),
             )
@@ -597,10 +692,17 @@ impl Panel {
     }
 
     fn add(self, cx: &mut Context<'_>, adding: Signal<bool>) -> Div {
+        use solor::{
+            Length,
+            style::{Align, FlexDirection},
+            text::{TextInputAction, TextInputPurpose},
+        };
+        const INLINE: f32 = 480.;
         let app = self.app;
         let c = app.colors;
         let name = cx.signal(TextInputState::new(""));
         let address = cx.signal(TextInputState::new(""));
+        let address_focus = FocusHandle::new();
         let submit = move |cx: &mut Context<'_>| {
             self.submit(
                 cx,
@@ -610,31 +712,65 @@ impl Panel {
                 },
             )
         };
+        let phone = app.home.is_phone();
+        let width = app.panels.viewport_width;
+        let field = |name, input, weight| {
+            self.field(name, input).min_w(px(0.)).when(phone, |el| {
+                el.flex_basis(width.map(|w| {
+                    if *w >= INLINE {
+                        px(0.).into()
+                    } else {
+                        Length::Auto
+                    }
+                }))
+                .flex_grow(width.map(move |w| if *w >= INLINE { weight } else { 0. }))
+            })
+        };
         div()
             .items_stretch()
             .gap(px(12.))
+            .when(phone, |el| {
+                el.flex_direction(width.map(|w| {
+                    if *w >= INLINE {
+                        FlexDirection::Row
+                    } else {
+                        FlexDirection::Column
+                    }
+                }))
+                .align_items(width.map(|w| {
+                    if *w >= INLINE {
+                        Align::End
+                    } else {
+                        Align::Stretch
+                    }
+                }))
+            })
             .when(*cx.read(adding).expect("add server"), |el| {
                 el.pt(px(16.)).border_t(px(1.)).border_color(c.border)
             })
-            .child(
-                self.field(
-                    "server-name",
-                    ui::text_input(app, name)
-                        .auto_focus(true)
-                        .placeholder(t("server-name-placeholder")),
-                ),
-            )
-            .child(
-                self.field(
-                    "server-address",
-                    ui::text_input(app, address)
-                        .placeholder("https://design.example.com")
-                        .on_submit(move |_, cx| submit(cx)),
-                ),
-            )
+            .child(field(
+                "server-name",
+                ui::text_input(app, name)
+                    .auto_focus(!phone)
+                    .submit_action(TextInputAction::Next)
+                    .on_submit(move |_, cx| cx.focus(address_focus))
+                    .placeholder(t("server-name-placeholder")),
+                2.,
+            ))
+            .child(field(
+                "server-address",
+                ui::text_input(app, address)
+                    .focus_handle(address_focus)
+                    .purpose(TextInputPurpose::Url)
+                    .submit_action(TextInputAction::Go)
+                    .placeholder("https://design.example.com")
+                    .on_submit(move |_, cx| submit(cx)),
+                3.,
+            ))
             .child(
                 center()
-                    .h(px(38.))
+                    .h(px(if phone { 44. } else { 38. }))
+                    .when(phone, |el| el.px(px(18.)).flex_shrink(0.))
                     .rounded(px(8.))
                     .bg(c.accent)
                     .text_color(c.on_accent)

@@ -1,4 +1,4 @@
-use super::{Layer, ROW};
+use super::{Layer, row_height};
 use crate::{app::App, canvas::select, document::Canvas, ui};
 use anyhow::Result;
 use rovar_core::tools::Tool;
@@ -107,6 +107,11 @@ impl Tree {
         else {
             return Ok(());
         };
+        if app.home.mobile() {
+            return app
+                .records
+                .rename_item(app, crate::app::records::Rename::Layer(id), cx);
+        }
         app.show_assets(cx, false)?;
         cx.update_in_place(app.state, |s| {
             s.cancel_gesture();
@@ -134,14 +139,15 @@ impl Tree {
         Ok(false)
     }
 
-    fn press(
+    pub(super) fn press(
         self,
         app: App,
         id: usize,
-        event: &PointerEvent,
+        event: Option<&PointerEvent>,
+        shift: bool,
         cx: &mut Context<'_>,
     ) -> Result<bool> {
-        if !event.is_primary_action() || app.sidebar_dragging(cx)? {
+        if app.sidebar_dragging(cx)? {
             return Ok(false);
         }
         let studio = cx.read(app.state)?;
@@ -151,14 +157,13 @@ impl Tree {
         if !editor.layer_editable(id) {
             return Ok(false);
         }
-        let shift = event.sample.modifiers.shift;
         let clicks = cx.read(self.clicks)?;
-        let double = if shift {
+        let double = if shift || (app.home.mobile() && event.is_some()) {
             clicks.clear();
             false
         } else {
             let key = (tab.token, editor.pages.generation, id);
-            clicks.press_at(key, event.sample.position)
+            clicks.press_at(key, event.map(|e| e.sample.position).unwrap_or_default())
         };
         cx.focus(app.focus)?;
         let drag = cx.update_in_place(app.state, |s| {
@@ -168,12 +173,17 @@ impl Tree {
             let e = s.editor_mut()?;
             e.end_vector_edit();
             e.tools.choose(Tool::Move);
-            if shift || double || !e.is_selected(id) {
+            if shift
+                || double
+                || !e.is_selected(id)
+                || (event.is_none() && e.single_selection().is_none())
+            {
                 select(e, id, shift);
             }
             if shift || double {
                 return None;
             }
+            let event = event?;
             let selection = e.selection_ids();
             Some(Drag {
                 pointer: event.pointer_id(),
@@ -184,7 +194,11 @@ impl Tree {
             })
         })?;
         if double {
-            cx.set(self.renaming, Some(id))?;
+            if app.home.mobile() {
+                self.rename(app, cx)?;
+            } else {
+                cx.set(self.renaming, Some(id))?;
+            }
         }
         let capture = drag.is_some();
         cx.set(self.drag, drag)?;
@@ -210,7 +224,7 @@ impl Tree {
             return Ok(());
         }
         let target = cx.read(app.state)?.editor().and_then(|e| {
-            let (row, above) = super::drop_row(event, index, ROW, scroll)?;
+            let (row, above) = super::drop_row(event, index, row_height(app), scroll)?;
             let rows = e.layer_rows(&e.scene_index());
             let id = rows.get(row)?.id;
             (!drag.ids.contains(&id) && e.layer_parent(id) == drag.parent).then_some((id, above))
@@ -271,26 +285,24 @@ impl Tree {
             })
     }
 
-    pub(super) fn row(
+    pub(super) fn drag_source(
         self,
         app: App,
-        cx: &mut Context<'_>,
         item: Div,
         model: Signal<Layer>,
         index: usize,
         scroll: ListScrollHandle,
     ) -> Div {
-        let target = cx
-            .derived(move |r| {
-                let id = r.read(model)?.id;
-                Ok(r.read(self.drag)?
-                    .as_ref()
-                    .and_then(|d| d.target)
-                    .and_then(|(other, above)| (id == other).then_some(above)))
-            })
-            .expect("layer insertion edge");
         item.on_pointer_down(move |event, cx| {
-            if self.press(app, cx.read(model)?.id, event, cx)? {
+            if event.is_primary_action()
+                && self.press(
+                    app,
+                    cx.read(model)?.id,
+                    Some(event),
+                    event.sample.modifiers.shift,
+                    cx,
+                )?
+            {
                 cx.capture_pointer();
             }
             Ok(())
@@ -312,17 +324,34 @@ impl Tree {
             }
             Ok(())
         })
-        .child(
-            div()
-                .absolute()
-                .left(px(0.))
-                .right(px(0.))
-                .h(px(2.))
-                .rounded(px(1.))
-                .bg(app.colors.accent)
-                .pointer_events(solor::style::PointerEvents::None)
-                .top(target.map(|above| px(if *above == Some(true) { 0. } else { ROW - 2. })))
-                .display(target.map(|edge| ui::show(edge.is_some()))),
-        )
+    }
+
+    pub(super) fn insertion(self, app: App, cx: &mut Context<'_>, model: Signal<Layer>) -> Div {
+        let target = cx
+            .derived(move |r| {
+                let id = r.read(model)?.id;
+                Ok(r.read(self.drag)?
+                    .as_ref()
+                    .and_then(|d| d.target)
+                    .and_then(|(other, above)| (id == other).then_some(above)))
+            })
+            .expect("layer insertion edge");
+        let height = row_height(app);
+        div()
+            .absolute()
+            .left(px(0.))
+            .right(px(0.))
+            .h(px(2.))
+            .rounded(px(1.))
+            .bg(app.colors.accent)
+            .pointer_events(solor::style::PointerEvents::None)
+            .top(target.map(move |above| {
+                px(if *above == Some(true) {
+                    0.
+                } else {
+                    height - 2.
+                })
+            }))
+            .display(target.map(|edge| ui::show(edge.is_some())))
     }
 }

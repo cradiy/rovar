@@ -4,6 +4,7 @@ use anyhow::Result;
 use rovar_core::geometry::{Rect, around, bounds, center, point};
 use solor::{
     ImageAsset, ImageFill, Ink, PaintContext, Styled, component, div, px, raster::DeviceSize,
+    style::ObjectFit,
 };
 use std::{
     cell::RefCell,
@@ -63,6 +64,7 @@ impl Tiles {
         rect: Rect,
         angle: f32,
         color: Ink,
+        scale: f32,
     ) -> Result<()> {
         let frame = Rect {
             x: 0.,
@@ -80,12 +82,12 @@ impl Tiles {
         let mut area = bounds(content, angle);
         area.x += shift.x;
         area.y += shift.y;
-        let at = rect.origin() + area.origin();
+        let at = rect.origin() + area.origin() * scale;
         let visible = area.intersect(Rect {
-            x: -rect.x,
-            y: -rect.y,
-            width: cx.size.width.get(),
-            height: cx.size.height.get(),
+            x: -rect.x / scale,
+            y: -rect.y / scale,
+            width: cx.size.width.get() / scale,
+            height: cx.size.height.get() / scale,
         });
         if visible.is_empty() {
             return Ok(());
@@ -134,10 +136,81 @@ impl Tiles {
                         image,
                     }
                 };
-                cx.paint_tile(origin(at + offset), extent.at_unit_scale(), &tile.image)?;
+                let at = origin(at + offset * scale);
+                let size = super::size(extent.width as f32 * scale, extent.height as f32 * scale);
+                if scale != 1. && area.width.max(area.height) <= TILE as f32 {
+                    cx.paint_image(at, size, &tile.image, ObjectFit::Fill)?;
+                } else {
+                    cx.paint_tile(at, size, &tile.image)?;
+                }
                 cache.push_back(tile);
             }
         }
         Ok(())
     }
+}
+
+#[cfg(all(test, not(target_family = "wasm")))]
+#[test]
+fn zoom_reuses_rotated_text_until_the_first_stationary_frame() -> Result<()> {
+    use rovar_core::{editor::TextBox, layer::LayerState, text::TextBuffer, viewport::Viewport};
+    use solor::Ui;
+
+    let mut ui = Ui::new();
+    let zoom = ui.context().signal(1.);
+    let cache = Rc::new(super::Cache::default());
+    let mut editor = TextBuffer::default();
+    editor.content.push_str("Lago di Braies");
+    let label = TextBox {
+        uid: uuid::Uuid::nil(),
+        id: 1,
+        board: None,
+        rect: Rect {
+            x: 30.,
+            y: 100.,
+            width: 240.,
+            height: 42.,
+        },
+        layer: LayerState {
+            rotation: -42.,
+            ..Default::default()
+        },
+        editor,
+    };
+    let uid = label.uid;
+    let paint = cache.clone();
+    let view = ui.mount(component(move |_| {
+        div().w_full().h_full().paint(move |cx| {
+            let zoom = *cx.read(zoom)?;
+            let rect = super::project(
+                Viewport {
+                    zoom,
+                    ..Default::default()
+                },
+                label.rect,
+            );
+            paint.paint(cx, &label, rect, zoom)
+        })
+    }))?;
+    ui.layout(view, super::size(480., 360.))?;
+    assert!(!ui.record_frame(view)?.requests_animation_frame());
+    let original = cache.entries.borrow()[&uid].paragraph.clone();
+    for next in [1.04, 1.08, 1.12] {
+        ui.context().set(zoom, next)?;
+        ui.flush()?;
+        assert!(ui.record_frame(view)?.requests_animation_frame());
+        assert!(Rc::ptr_eq(
+            &original,
+            &cache.entries.borrow()[&uid].paragraph
+        ));
+        assert_eq!(cache.rotated.0.borrow().len(), 1);
+    }
+    assert!(!ui.record_frame(view)?.requests_animation_frame());
+    assert_eq!(cache.entries.borrow()[&uid].zoom, 1.12);
+    ui.context().set(zoom, 2.)?;
+    ui.flush()?;
+    assert!(!ui.record_frame(view)?.requests_animation_frame());
+    assert_eq!(cache.entries.borrow()[&uid].zoom, 2.);
+    ui.unmount(view)?;
+    Ok(())
 }

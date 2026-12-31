@@ -1,5 +1,7 @@
 //! Compare a read-only server snapshot with the live local editor.
 mod view;
+#[cfg(target_os = "android")]
+pub(super) use view::back;
 pub(super) use view::{key, review_key, view};
 
 use super::{App, Documents, Request, SaveScope, Studio};

@@ -2,9 +2,12 @@
 use crate::pages::PageViews;
 use serde::{Deserialize, Serialize};
 use std::{
+    cmp::Reverse,
     collections::{BTreeMap, BTreeSet},
     path::{Path, PathBuf},
 };
+
+pub mod folders;
 
 #[derive(Clone, Serialize, Deserialize)]
 pub struct Recent {
@@ -20,6 +23,8 @@ pub struct Recent {
 #[derive(Default, Serialize, Deserialize)]
 pub struct Session {
     pub recent: Vec<Recent>,
+    #[serde(default, skip_serializing_if = "folders::Folders::is_empty")]
+    pub folders: folders::Folders,
     #[serde(skip)]
     pub removed_recent: BTreeSet<PathBuf>,
     pub open: Vec<PathBuf>,
@@ -35,6 +40,7 @@ impl Session {
         let mut session: Self = serde_json::from_slice(bytes)?;
         session.recent.retain(|file| is_internal(&file.path));
         session.open.retain(|path| is_internal(path));
+        session.folders.retain_files(is_internal);
         Ok(session)
     }
 
@@ -81,8 +87,27 @@ impl Session {
         all: bool,
         sort: FileSort,
         page: usize,
-        mut source_matches: impl FnMut(&Path) -> bool,
+        source_matches: impl FnMut(&Path) -> bool,
     ) -> FilePage {
+        let files = self.matching(query, all, sort, source_matches);
+        let total = files.len();
+        let page = page.min(total.div_ceil(PAGE_SIZE).saturating_sub(1));
+        let files = files
+            .into_iter()
+            .skip(page * PAGE_SIZE)
+            .take(PAGE_SIZE)
+            .cloned()
+            .collect();
+        FilePage { files, total, page }
+    }
+
+    pub fn matching(
+        &self,
+        query: &str,
+        all: bool,
+        sort: FileSort,
+        mut source_matches: impl FnMut(&Path) -> bool,
+    ) -> Vec<&Recent> {
         let search = query.to_lowercase();
         let mut files: Vec<_> = self
             .recent
@@ -95,15 +120,7 @@ impl Session {
             .collect();
         let sort = if all { sort } else { FileSort::ModifiedNewest };
         sort.sort(&mut files);
-        let total = files.len();
-        let page = page.min(total.div_ceil(PAGE_SIZE).saturating_sub(1));
-        let files = files
-            .into_iter()
-            .skip(page * PAGE_SIZE)
-            .take(PAGE_SIZE)
-            .cloned()
-            .collect();
-        FilePage { files, total, page }
+        files
     }
 }
 
@@ -121,18 +138,21 @@ pub enum FileSort {
     CreatedOldest,
     ModifiedNewest,
     ModifiedOldest,
+    NameAscending,
+    NameDescending,
 }
 
 impl FileSort {
     fn sort(self, files: &mut [&Recent]) {
-        files.sort_by(|a, b| {
-            let order = match self {
-                Self::CreatedNewest => b.created.cmp(&a.created),
-                Self::CreatedOldest => a.created.cmp(&b.created),
-                Self::ModifiedNewest => b.modified.cmp(&a.modified),
-                Self::ModifiedOldest => a.modified.cmp(&b.modified),
-            };
-            order.then_with(|| a.path.cmp(&b.path))
-        });
+        match self {
+            Self::CreatedNewest => files.sort_by_key(|f| (Reverse(f.created), &f.path)),
+            Self::CreatedOldest => files.sort_by_key(|f| (f.created, &f.path)),
+            Self::ModifiedNewest => files.sort_by_key(|f| (Reverse(f.modified), &f.path)),
+            Self::ModifiedOldest => files.sort_by_key(|f| (f.modified, &f.path)),
+            Self::NameAscending => files.sort_by_cached_key(|f| (f.title.to_lowercase(), &f.path)),
+            Self::NameDescending => {
+                files.sort_by_cached_key(|f| (Reverse(f.title.to_lowercase()), &f.path))
+            }
+        }
     }
 }

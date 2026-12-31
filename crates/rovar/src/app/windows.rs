@@ -98,6 +98,8 @@ impl Desktop {
             .size(px(1280.), px(800.))
             .min_size(px(840.), px(520.))
             .decorations(mode == chrome::Mode::System);
+        #[cfg(target_os = "android")]
+        let options = options.inset_handling(solor::platform::InsetHandling::Application);
         // On Windows, let Solor select its native renderer. Forcing DX12 can select WARP.
         #[cfg(not(windows))]
         let options = options.renderer(solor_platform::Renderer::Gpu);
@@ -181,6 +183,14 @@ impl Desktop {
 }
 
 impl Window {
+    pub(crate) fn long_press_feedback(&self) {
+        if let Some(window) = self.desktop.windows.borrow().get(&self.id) {
+            window
+                .handle
+                .perform_haptic_feedback(solor_platform::HapticFeedback::LongPress);
+        }
+    }
+
     pub(crate) fn clipboard(&self) -> Option<Rc<Clipboard>> {
         self.desktop.clipboard.borrow().clone()
     }

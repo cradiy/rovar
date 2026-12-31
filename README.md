@@ -2,20 +2,18 @@
 
 English | [简体中文](README.zh-CN.md)
 
-Rovar is a UI design and prototyping tool built with Rust and [Solor](https://github.com/cradiy/solor). Design on a canvas, turn screens into interactive prototypes, and export your work as PNG or SVG. On desktop, an AI agent can edit the same layers you work with by hand.
+Rovar is a UI design and prototyping tool built with Rust and [Solor](https://github.com/cradiy/solor). Draw screens, reuse components, and connect frames to test an interaction. On desktop, an AI agent can work directly with the layers you select.
 
-Rovar runs on Linux (Wayland), macOS, Windows, and the Web. The interface is available in English and Simplified Chinese. You can work locally or connect to a self-hosted server for personal and team workspaces.
+The full editor runs on Linux (Wayland), macOS, Windows, desktop browsers, and Android tablets. On Android phones, you can organize projects, inspect individual frames, and play prototypes. The interface is available in English and Simplified Chinese.
 
-**Solor is the default for both desktop and Web.** The [previous GPUI editor](crates/rovar-gpui) is kept for reference and is no longer maintained.
-
-![Forma analytics dashboard](docs/screenshots/analytics.png)
+![Rovar’s prototype editor connecting a project card in the Android workspace to its preview screen](docs/screenshots/android-prototype.png)
 
 <details>
-<summary>More designs made with Rovar</summary>
+<summary>More screenshots of Rovar’s Android designs</summary>
 
-![Still music player](docs/screenshots/music.png)
+![The tablet workspace design with folders and project previews in the same grid](docs/screenshots/tablet-workspace.png)
 
-![Sora interface components](docs/screenshots/components.png)
+![Editing a heading in one of three screens for Rovar’s Android prototype player](docs/screenshots/android-player.png)
 
 </details>
 
@@ -29,6 +27,8 @@ cargo run --locked -p rovar
 
 With Nix flakes, use `nix run .#rovar` to launch the editor or `nix develop` to enter the development shell. The flake supports Linux (x86-64 and ARM64) and Apple silicon Macs.
 
+The [previous GPUI editor](crates/rovar-gpui) is kept for reference and is no longer maintained.
+
 ## Features
 
 - **Canvas and layout** — Organize frames and layers across pages. Use snapping, distance measurements, alignment, auto layout, grids, and responsive constraints.
@@ -36,7 +36,8 @@ With Nix flakes, use `nix run .#rovar` to launch the editor or `nix develop` to 
 - **Text and appearance** — Format or highlight selected text. Layer fills and strokes, edit gradient stops on the canvas, and apply blend modes, shadows, glow, and layer or background blur.
 - **Components and styles** — Reuse components and color styles across documents. Switch component variants while keeping matching instance overrides.
 - **Prototypes** — Trigger several actions with one click or hover. Open overlays, switch variants, change properties, and control media. Build nested scrolling areas with fixed layers and animate transitions with adjustable timing and easing.
-- **Files and sync** — Export editable `.rovar` documents or save selections as PNG or SVG. Connect to a self-hosted server to sync documents and libraries and compare conflicting versions.
+- **Workspaces** — Organize projects in folders, search by project or frame name, and start a presentation from any visible frame. Work locally or sync documents and libraries with a self-hosted server for personal and team workspaces.
+- **Export** — Save an editable `.rovar` copy or export a selection as PNG or SVG.
 
 ## Try a prototype
 
@@ -57,16 +58,21 @@ The agent can inspect the selection, edit layers, import assets, configure inter
 
 To install the skill from source with [just](https://github.com/casey/just) and [Nushell](https://www.nushell.sh/), run `just install-skill` or `just install-skill-to /path/to/skills`.
 
-## Web
+## Web and Android
 
-The Web editor is experimental. Open it over HTTPS or localhost, preferably in a browser with WebGPU. Use one browser tab per Rovar site. You can open multiple documents inside that tab.
-
-For Web builds, install [just](https://github.com/casey/just) and [Nushell](https://www.nushell.sh/). Run these commands in Nushell from the repository root to install the Solor CLI at the revision used by Rovar and check the Web toolchain.
+Install [just](https://github.com/casey/just) and [Nushell](https://www.nushell.sh/). From the repository root, run the following in Nushell to install the Solor CLI at the revision used by Rovar.
 
 ```nu
-rustup target add wasm32-unknown-unknown
 let solor = (open Cargo.toml).workspace.dependencies.solor
 cargo install --locked --git $solor.git --rev $solor.rev cargo-solor --bin solor
+```
+
+### Web
+
+Open the experimental Web editor over HTTPS or localhost, preferably in a browser with WebGPU. Use one browser tab per Rovar site. You can open multiple documents inside that tab.
+
+```sh
+rustup target add wasm32-unknown-unknown
 solor doctor web -p rovar --locked
 ```
 
@@ -75,10 +81,26 @@ If `wasm-bindgen` is missing or its version differs from `Cargo.lock`, run the i
 | Command | Result |
 | --- | --- |
 | `just serve` | Start the local Web editor at the URL printed in the terminal. Documents stay in this browser. |
+| `solor run web -p rovar --locked --features web-server` | Preview the server edition’s sign-in screen without starting a backend. Signing in requires a running Rovar Server. |
 | `just build-web` | Build the standalone site in `dist/rovar-web/` with browser storage. |
 | `just build-server` | Build Rovar Server with the Web editor embedded. See [server setup](crates/rovar-server/README.md) for PostgreSQL, accounts, and deployment. |
 
 For the local Web editor, export a `.rovar` copy before clearing site data or switching browsers.
+
+### Android
+
+- **Phone** — Open a recent project from **Home** or choose **Play from frame**. Swipe between frames, pinch to zoom, or tap **Play**. In **Workspace**, long-press a file or folder to rename or move it. Change the language or theme in **Settings**.
+- **Tablet** — Use the layers panel, inspector, and canvas tools to edit designs and connect frames. Long-press a layer or asset to open its actions.
+
+Install a JDK, the Android SDK, and the NDK. To run Rovar on a connected ARM64 device, use the following commands.
+
+```sh
+rustup target add aarch64-linux-android
+solor doctor android -p rovar --locked --abi arm64-v8a
+just run-android
+```
+
+If several devices are connected, pass a serial from `adb devices` to `just run-android`. Run `just build-android` to create a debug-signed APK in `dist/rovar-android/`. For an x86-64 emulator, install `x86_64-linux-android` with rustup and use `just build-android x86_64`.
 
 ## Desktop packages
 

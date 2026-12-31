@@ -185,6 +185,8 @@ impl Tab {
             .into_owned();
         let (snapshot, _) = load(path.clone(), None).await?;
         let mut document = crate::storage::work(move || snapshot.into_document()).await??;
+        #[cfg(target_family = "wasm")]
+        crate::media::Images::prepare_posters(document.first_page(), None).await;
         document.id = Uuid::new_v4().to_string();
         let file = recent(directory, &document.id, title);
         let mut tab = Self::from_document(file, document, None);
@@ -416,14 +418,24 @@ pub async fn load_component(path: PathBuf) -> Result<Document<Asset>> {
 }
 
 fn read_snapshot(reader: &Reader) -> Result<Loaded<Asset>> {
-    Loaded::read(reader, |media, hash, block| {
-        FileAsset::deferred(
-            media.name.clone().into(),
-            Arc::new(crate::media::Source::Block(block)),
-            hash.into(),
-            media.size,
-        )
-    })
+    Loaded::read(reader, deferred_asset)
+}
+
+fn deferred_asset(
+    media: &rovar_core::document::Media,
+    hash: &str,
+    block: rovar_format::BlockHandle,
+) -> Asset {
+    FileAsset::deferred(
+        media.name.clone().into(),
+        Arc::new(crate::media::Source::Block(block)),
+        hash.into(),
+        media.size,
+    )
+}
+
+pub(crate) fn preview_page(path: &Path, page: &str) -> Result<rovar_core::document::Page<Asset>> {
+    rovar_core::document::Page::read_preview(&reader(path)?, page, deferred_asset)
 }
 
 fn cover_source(reader: Reader) -> Option<(Reader, String)> {

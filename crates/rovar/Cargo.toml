@@ -8,6 +8,15 @@ publish = false
 license = "MIT"
 description = "A canvas-first desktop design editor"
 
+[package.metadata.solor.android]
+application-id = "com.cradiy.rovar"
+permissions = ["android.permission.INTERNET"]
+
+[package.metadata.solor.android.icon]
+foreground = "@drawable/rovar_mark"
+background = "#FFFFFF"
+monochrome = "@drawable/rovar_mark"
+
 [package.metadata.solor.web]
 icon = "../../assets/rovar-mark.svg"
 apple-touch-icon = "../../assets/rovar-icon.png"

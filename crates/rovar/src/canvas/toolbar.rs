@@ -132,8 +132,13 @@ impl ToolGroup {
 
     pub fn menu(self, app: App, cx: &mut Context<'_>, popup: Div) -> Div {
         let c = app.colors;
+        let touch = app.home.mobile();
         let selected = self.selection(app, cx);
-        let width = if self == Self::Shapes { 304. } else { 216. };
+        let width = if !touch && self == Self::Shapes {
+            304.
+        } else {
+            216.
+        };
         let mut popup = popup.w(px(width)).bg(c.input).text_size(px(13.));
         let mut choices = ui::Choices::new(app, cx, 36., None);
         for &tool in self.items() {
@@ -152,6 +157,7 @@ impl ToolGroup {
                         .child(text(item.title()).flex_1().min_w(px(0.)).truncate())
                         .children(
                             item.shortcut
+                                .filter(|_| !touch)
                                 .map(|keys| text(shortcut_label(keys)).text_color(c.muted)),
                         ),
                     false,
@@ -165,6 +171,8 @@ impl ToolGroup {
 
 pub fn toolbar(app: App, cx: &mut Context<'_>) -> Div {
     let c = app.colors;
+    let touch = app.home.mobile();
+    let size = if touch { 46. } else { 40. };
     let active = app
         .state
         .derived(cx, |s| {
@@ -180,7 +188,8 @@ pub fn toolbar(app: App, cx: &mut Context<'_>) -> Div {
             .derived(cx, |&tool| info(tool))
             .expect("toolbar item");
         let target = center()
-            .size(px(40.))
+            .size(px(size))
+            .label(item.map(|i| SharedString::from(i.title())))
             .rounded(px(8.))
             .cursor_pointer()
             .bg(state.map(move |(active, hover)| {
@@ -214,27 +223,41 @@ pub fn toolbar(app: App, cx: &mut Context<'_>) -> Div {
             .derived(move |r| Ok(*r.read(hover)? || *r.read(app.menu)? == Some(menu)))
             .expect("tool menu highlight");
         let trigger = center()
-            .w(px(18.))
-            .h(px(40.))
+            .w(px(if touch { 36. } else { 18. }))
+            .h(px(size))
             .rounded(px(5.))
             .bg(highlighted.map(move |on| if *on { c.hover } else { rgba(0) }))
             .on_hover(move |over, cx| cx.set(hover, over))
             .text_color(c.muted)
-            .child(icon("chevron-down", 12.));
+            .child(icon("chevron-down", if touch { 15. } else { 12. }));
         row()
             .gap(px(2.))
             .child(button(group.selection(app, cx), cx))
             .child(menu_button(app, menu, trigger))
     };
+    let navigation = if touch {
+        row()
+            .gap(px(4.))
+            .child(button(cx.signal(Tool::Move), cx))
+            .child(button(cx.signal(Tool::Hand), cx))
+    } else {
+        group(ToolGroup::Navigation, cx)
+    };
     let bar = row()
-        .h(px(56.))
+        .h(px(size + 16.))
         .p(px(7.))
-        .child(group(ToolGroup::Navigation, cx))
+        .child(navigation)
         .child(div().w(px(1.)).h(px(24.)).mx(px(2.)).bg(c.border))
         .child(button(cx.signal(Tool::Board), cx))
         .child(group(ToolGroup::Shapes, cx))
         .child(group(ToolGroup::Pen, cx))
         .child(button(cx.signal(Tool::Text), cx))
         .child(crate::inspector::boolean_button(app, cx, true));
-    ui::floating_toolbar(c, 14., bar).bottom(px(18.))
+    let bar = ui::floating_toolbar(c, 14., bar).bottom(px(18.));
+    #[cfg(target_os = "android")]
+    let bar = bar.display(
+        solor_widgets::resolve_window_insets(cx, None)
+            .map(|i| ui::show(i.ime.bottom <= i.safe_area.bottom)),
+    );
+    bar
 }

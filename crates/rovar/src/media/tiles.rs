@@ -1,4 +1,6 @@
 mod svg;
+#[cfg(test)]
+mod tests;
 
 use super::{Asset, File, Images, origin, size};
 use anyhow::{Context as _, Result};
@@ -21,6 +23,7 @@ const TILE: u32 = 512;
 // CPU-side RGBA cache per window. The live frame may reserve 3/4 for SVGs.
 const MAX_PIXELS: u32 = 8 * 1024 * 1024;
 const MAX_TILES: usize = 512;
+const FRAME_PIXELS: u32 = MAX_PIXELS * 3 / 4;
 const PREVIEW_PIXELS: u32 = 128 * 1024;
 const INLINE_PIXELS: u32 = 96 * 96;
 const MOTION_PIXELS: u32 = if cfg!(target_family = "wasm") {
@@ -143,6 +146,20 @@ impl PartialEq for Key {
     }
 }
 
+impl Key {
+    // Crops at the same level share the source pixel grid, including after a pan.
+    fn contains(&self, other: &Self) -> bool {
+        let (a, b) = (self.region, other.region);
+        self.file.ptr_eq(&other.file)
+            && self.angle == other.angle
+            && a.extent == b.extent
+            && a.x <= b.x
+            && a.y <= b.y
+            && a.x + a.width >= b.x + b.width
+            && a.y + a.height >= b.y + b.height
+    }
+}
+
 struct Projection {
     file: Weak<File>,
     angle: f32,
@@ -178,9 +195,10 @@ struct Request {
 struct Demand {
     view: Option<Viewport>,
     moved: Option<Instant>,
+    // Live textures and pending requests share one budget, counted once each.
     visible: Vec<Key>,
-    pixels: u32,
     pending: VecDeque<Request>,
+    pixels: u32,
 }
 
 impl Demand {
@@ -193,17 +211,67 @@ impl Demand {
         self.pending.clear();
     }
 
-    // Count shared textures once. Leave room for previews and rotated bitmaps.
+    fn fits(&self, key: &Key) -> bool {
+        self.pixels + key.region.pixels() <= FRAME_PIXELS
+            && self.visible.len() + self.pending.len() < MAX_TILES / 2
+    }
+
     fn reserve(&mut self, key: &Key) -> bool {
         if self.visible.contains(key) {
             return true;
         }
-        let pixels = self.pixels + key.region.pixels();
-        if pixels > MAX_PIXELS * 3 / 4 || self.visible.len() >= MAX_TILES / 2 {
+        if !self.fits(key) {
             return false;
         }
-        self.pixels = pixels;
+        self.pixels += key.region.pixels();
         self.visible.push(key.clone());
+        true
+    }
+
+    // A larger crop can replace smaller requests, including those made while
+    // it was rendering. Keep the requests intact if the replacement won't fit.
+    fn take_covered(&mut self, key: &Key) -> bool {
+        let covered = |job: &Request| key.contains(&job.key);
+        let released = self
+            .pending
+            .iter()
+            .filter(|job| covered(job))
+            .map(|job| job.key.region.pixels())
+            .sum::<u32>();
+        if released == 0 || self.pixels - released + key.region.pixels() > FRAME_PIXELS {
+            return false;
+        }
+        self.pending.retain(|job| !covered(job));
+        self.pixels -= released;
+        true
+    }
+
+    fn request(
+        &mut self,
+        key: Key,
+        projection: &Projection,
+        svg: &Arc<usvg::Tree>,
+        wake: &async_channel::Sender<()>,
+    ) -> bool {
+        if self.pending.iter().any(|job| job.key.contains(&key)) {
+            return true;
+        }
+        if !self.take_covered(&key) && !self.fits(&key) {
+            return false;
+        }
+        let region = key.region;
+        self.pixels += region.pixels();
+        let job = Request {
+            key,
+            svg: svg.clone(),
+            transform: projection.transform(region),
+        };
+        if region.pixels() <= MOTION_PIXELS {
+            self.pending.push_front(job);
+        } else {
+            self.pending.push_back(job);
+        }
+        let _ = wake.try_send(());
         true
     }
 
@@ -219,11 +287,15 @@ impl Demand {
         Some((job.clone(), delay))
     }
 
-    fn complete(&mut self, key: &Key) -> bool {
+    fn complete(&mut self, key: &Key, rendered: bool) -> bool {
+        if rendered {
+            return self.take_covered(key) && self.reserve(key);
+        }
         let Some(i) = self.pending.iter().position(|job| job.key == *key) else {
             return false;
         };
         self.pending.remove(i);
+        self.pixels -= key.region.pixels();
         true
     }
 }
@@ -281,16 +353,10 @@ impl Cache {
                     let tree = job.svg;
                     let transform = job.transform;
                     let result = work(move || svg::rasterize(&tree, region, transform)).await?;
-                    let wanted =
-                        cx.read(images, |s| s.tiles.demand.borrow_mut().complete(&job.key))?;
-                    if !wanted || job.key.file.strong_count() == 0 {
-                        continue;
-                    }
-                    match result {
-                        Ok(image) => {
-                            cx.update_in_place(images, |s| s.tiles.insert(job.key, image))?
-                        }
-                        Err(error) => log::warn!("Could not render SVG region: {error:#}"),
+                    if let Some((key, image)) =
+                        cx.read(images, |s| s.tiles.complete(job.key, result))?
+                    {
+                        cx.update_in_place(images, |s| s.tiles.insert(key, image))?;
                     }
                     // Browser rasterization shares the event loop with input.
                     #[cfg(target_family = "wasm")]
@@ -308,6 +374,43 @@ impl Cache {
         let demand = self.demand.get_mut();
         demand.pending.retain(|r| r.key.file.strong_count() > 0);
         demand.visible.retain(|k| k.file.strong_count() > 0);
+        demand.pixels = demand
+            .visible
+            .iter()
+            .chain(demand.pending.iter().map(|job| &job.key))
+            .map(|key| key.region.pixels())
+            .sum();
+    }
+
+    fn complete(&self, key: Key, result: Result<ImageAsset>) -> Option<(Key, ImageAsset)> {
+        let wanted = self.demand.borrow_mut().complete(&key, result.is_ok());
+        if key.file.strong_count() == 0 {
+            return None;
+        }
+        let image = result
+            .inspect_err(|error| {
+                if wanted {
+                    log::warn!("Could not render SVG region: {error:#}");
+                }
+            })
+            .ok()?;
+        if wanted {
+            return Some((key, image));
+        }
+
+        // Zoom can reverse before the next frame. Keep a completed region cold
+        // without evicting anything or waking subscribers for an offscreen job.
+        let mut cache = self.tiles.borrow_mut();
+        if cache.len() < MAX_TILES
+            && cache.iter().map(|t| t.key.region.pixels()).sum::<u32>() + key.region.pixels()
+                <= MAX_PIXELS
+        {
+            cache.push_front(Tile {
+                key,
+                image: image.into(),
+            });
+        }
+        None
     }
 
     fn insert(&self, key: Key, image: ImageAsset) {
@@ -368,36 +471,27 @@ impl Cache {
             } else {
                 whole.crop(projection.visible, 128)
             };
-            if region.fits(MAX_PIXELS / 2)
-                && (self.wake.is_none()
-                    || region.pixels() <= INLINE_PIXELS
-                    || self.demand.borrow_mut().reserve(&projection.key(region)))
-            {
-                break region;
+            if region.fits(MAX_PIXELS / 2) {
+                let key = projection.key(region);
+                if let Some(hit) = self.find(|k| {
+                    k.contains(&key)
+                        && (self.wake.is_none()
+                            || k.region.pixels() <= INLINE_PIXELS
+                            || self.demand.borrow_mut().reserve(k))
+                }) {
+                    return Ok(hit);
+                }
+                if region.pixels() <= INLINE_PIXELS
+                    || self.wake.as_ref().is_none_or(|wake| {
+                        self.demand.borrow_mut().request(key, projection, svg, wake)
+                    })
+                {
+                    break region;
+                }
             }
             level *= 0.5;
         };
-        let key = projection.key(region);
-        if let Some(hit) = self.find(|k| *k == key) {
-            return Ok(hit);
-        }
-        if region.pixels() > INLINE_PIXELS
-            && let Some(wake) = &self.wake
-        {
-            let queue = &mut self.demand.borrow_mut().pending;
-            if !queue.iter().any(|job| job.key == key) {
-                let job = Request {
-                    key,
-                    svg: svg.clone(),
-                    transform: projection.transform(region),
-                };
-                if region.pixels() <= MOTION_PIXELS {
-                    queue.push_front(job);
-                } else {
-                    queue.push_back(job);
-                }
-                let _ = wake.try_send(());
-            }
+        if region.pixels() > INLINE_PIXELS && self.wake.is_some() {
             if let Some(hit) = self.find(|k| {
                 k.angle == projection.angle
                     && k.file.ptr_eq(&projection.file)

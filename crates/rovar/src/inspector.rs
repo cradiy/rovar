@@ -653,6 +653,7 @@ pub fn sidebar(app: App, cx: &mut Context<'_>) -> Div {
         let active = if is_proto { proto } else { designing };
         let label = t(if is_proto { "prototype" } else { "design" });
         ui::segment(cx, c, active, "", label)
+            .when(app.home.mobile(), |b| b.h(px(40.)))
             .bind_style(proto, true, move |&on, style| {
                 style.when(on, |s| {
                     s.h(px(38.))
@@ -705,7 +706,7 @@ pub fn sidebar(app: App, cx: &mut Context<'_>) -> Div {
                         .child(ui::hint(
                             t("collapse-properties"),
                             button(cx, c, "chevrons-right", 16.)
-                                .size(px(28.))
+                                .size(px(if app.home.mobile() { 42. } else { 28. }))
                                 .text_color(c.muted)
                                 .on_click(move |cx| app.toggle_panel(Side::Right, cx)),
                         )),
@@ -715,7 +716,7 @@ pub fn sidebar(app: App, cx: &mut Context<'_>) -> Div {
                         .px(px(8.))
                         .mt(proto.map(|&on| px(if on { 12. } else { 0. })))
                         .mb(proto.map(|&on| px(if on { 0. } else { 6. })))
-                        .h(px(28.))
+                        .h(px(if app.home.mobile() { 42. } else { 28. }))
                         .flex_shrink(0.)
                         .justify_between()
                         .child(zoom::trigger(app, cx))
@@ -724,7 +725,7 @@ pub fn sidebar(app: App, cx: &mut Context<'_>) -> Div {
                                 .gap(px(6.))
                                 .cursor_pointer()
                                 .disabled(presentable.map(|&ready| !ready))
-                                .h(px(28.))
+                                .h(px(if app.home.mobile() { 40. } else { 28. }))
                                 .px(px(8.))
                                 .rounded(px(8.))
                                 .on_hover(move |over, cx| cx.set(present_hover, over))
@@ -747,6 +748,6 @@ pub fn sidebar(app: App, cx: &mut Context<'_>) -> Div {
                     }))
                 })
         })
-        .child(zoom::floating(app, cx))
+        .child(zoom::floating(app, cx, presentable))
         .child(ui::panels::expand(app, cx, Side::Right))
 }

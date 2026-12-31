@@ -1,6 +1,12 @@
 #[cfg(any(unix, windows))]
 mod agent;
+#[cfg(target_os = "android")]
+mod android;
+#[cfg(target_os = "android")]
+pub(crate) use android::Preview;
 mod comparison;
+#[cfg(any(test, target_os = "android", target_family = "wasm"))]
+pub(crate) mod insets;
 mod library;
 mod open_error;
 pub mod records;
@@ -63,6 +69,7 @@ pub struct App {
     pub nodes: Signal<Option<canvas::vector::Controls>>,
     pub batch: Signal<Option<inspector::Batch>>,
     pub headers: SignalVec<TabItem>,
+    pub show_tab_bar: Signal<bool>,
     pub fonts: SignalVec<String>,
     pub images: Signal<crate::media::Images>,
     pub player: Signal<Option<crate::present::Player>>,
@@ -91,12 +98,14 @@ pub struct App {
     pub assets: assets::Panel,
     pub settings_section: Signal<settings::Section>,
     pages: solor::NavigationStack<Page>,
+    #[cfg(target_os = "android")]
+    pub(crate) preview: Signal<Option<Preview>>,
 }
 
 #[derive(Clone, Copy)]
 enum Page {
     Workspace(FocusHandle),
-    Settings,
+    Settings(settings::Section),
 }
 
 type FocusAction = Box<dyn FnOnce(&mut Context<'_>) -> Result<()>>;
@@ -124,8 +133,11 @@ enum Request {
     Source,
     #[cfg(target_family = "wasm")]
     SignOut(String),
-    Open(solor_io::FileHandle),
+    Open(solor_io::FileHandle, Option<uuid::Uuid>),
+    Folders,
     Change,
+    #[cfg(target_os = "android")]
+    Flush,
     Save(PathBuf),
     Close(PathBuf),
     Recent {
@@ -251,6 +263,7 @@ impl Studio {
     }
 
     pub(crate) fn cancel_gesture(&mut self) {
+        self.gesture.cancel_touch();
         self.finish_scrub(false);
         self.gesture.crop = None;
         self.gesture.inline = None;
@@ -345,9 +358,29 @@ impl Studio {
             })
     }
 
-    fn create(&mut self, title: Option<String>) -> TabItem {
+    pub(crate) fn folders_changed(&self) {
+        self.window.refresh_others();
+        self.request(Request::Folders);
+    }
+
+    fn place_new(&self, tab: &Tab, folder: Option<uuid::Uuid>) {
+        self.track(tab);
+        if let Some(id) = folder {
+            // A folder can disappear in another window while the file picker is open.
+            let mut session = self.library.session.borrow_mut();
+            if session
+                .folders
+                .move_file(self.source_id(), &tab.file.path, Some(id))
+                .is_err()
+            {
+                log::info!("Destination folder no longer exists, keeping document at the root");
+            }
+        }
+    }
+
+    fn create(&mut self, title: Option<String>, folder: Option<uuid::Uuid>) -> TabItem {
         let tab = Tab::new(&self.library.directory, self.next, title);
-        self.track(&tab);
+        self.place_new(&tab, folder);
         let item = self.push(tab);
         self.request(Request::Change);
         item
@@ -448,6 +481,8 @@ impl App {
             || *r.read(self.spaces_dialog)?
             || *r.read(self.records.rename)?
             || *r.read(self.records.delete)?
+            || *r.read(self.home.prompts.open)?
+            || r.read(self.home.launch)?.is_some()
             || *r.read(self.imports.open)?
             || *r.read(self.picker.open)?
             || r.read(self.menu)?.is_some()
@@ -482,9 +517,13 @@ impl App {
     }
 
     pub fn new_tab(self, cx: &mut Context<'_>) -> Result<()> {
+        if self.home.is_phone() {
+            return Ok(());
+        }
         self.after_input(cx, move |cx| {
             cx.set(self.menu, None)?;
-            let header = cx.update_in_place(self.state, |s| s.create(None))?;
+            let folder = self.home.destination(self, cx)?;
+            let header = cx.update_in_place(self.state, |s| s.create(None, folder))?;
             self.headers.push(header, cx)?;
             Ok(())
         })
@@ -556,6 +595,7 @@ impl App {
 
     pub fn choose_file(self, cx: &mut Context<'_>) -> Result<()> {
         let tx = cx.read(self.state)?.tx.clone();
+        let folder = self.home.destination(self, cx)?;
         cx.set(self.menu, None)?;
         cx.spawn(move |cx| async move {
             let options = FilePickerOptions::default()
@@ -564,7 +604,7 @@ impl App {
             match pick_files(options).await {
                 Ok(files) => {
                     for file in files {
-                        tx.send(Request::Open(file)).await?;
+                        tx.send(Request::Open(file, folder)).await?;
                     }
                 }
                 Err(error) => cx.set(self.error, ui::error("file-dialog-error", error))?,
@@ -720,15 +760,30 @@ impl App {
 
     pub fn settings(self, cx: &mut Context<'_>, section: settings::Section) -> Result<()> {
         cx.set(self.menu, None)?;
+        #[cfg(any(target_os = "android", target_family = "wasm"))]
+        if self.home.is_phone() {
+            if section == settings::Section::About {
+                return self.pages.push(Page::Settings(section), cx);
+            }
+            if cx.read(self.state)?.tab().is_none() {
+                cx.focus(self.focus)?;
+                return self.home.show_settings(cx);
+            }
+        }
         cx.set(self.settings_section, section)?;
-        if matches!(self.pages.current(cx)?, Page::Settings) {
+        if matches!(self.pages.current(cx)?, Page::Settings(_)) {
             return Ok(());
         }
         cx.update_in_place(self.state, |studio| {
             studio.cancel_gesture();
             studio.playback.clear();
         })?;
-        self.pages.push(Page::Settings, cx)
+        self.pages.push(Page::Settings(section), cx)
+    }
+
+    #[cfg(any(target_os = "android", target_family = "wasm"))]
+    pub(crate) fn phone_settings_tab(self, wide: bool) -> solor::LazyPage {
+        self.page(phone_settings_page(self, wide))
     }
 
     pub fn back(self, cx: &mut Context<'_>) -> Result<()> {
@@ -841,14 +896,20 @@ impl Documents {
         }
     }
 
-    fn open(&self, cx: &AsyncContext, path: &Path, imported: Option<Tab>) -> Result<usize> {
+    fn open(
+        &self,
+        cx: &AsyncContext,
+        path: &Path,
+        imported: Option<Tab>,
+        folder: Option<uuid::Uuid>,
+    ) -> Result<usize> {
         let (header, index) = cx.update_in_place(self.state, |s| -> Result<_> {
             // Another open may have finished while the archive was being read.
             let header = if let Some(file) = s.local_file(path) {
                 s.open_recent(file)
             } else {
                 let tab = imported.context("Document is no longer available")?;
-                s.track(&tab);
+                s.place_new(&tab, folder);
                 Some(s.push(tab))
             };
             Ok((header, s.active.expect("opened tab")))
@@ -887,6 +948,7 @@ impl Documents {
             tab.saving = false;
             tab.error = result.as_ref().err().map(|error| format!("{error:#}"));
             tab.saved(result.with_context(|| tab.file.title.clone())?);
+            studio.library.frame_index.borrow_mut().invalidate(path);
             studio.library.servers.changed(path, None, false);
             Ok(true)
         })?
@@ -1010,7 +1072,8 @@ impl Documents {
             Request::SignOut(id) => self.sign_out(cx, id).await,
             Request::Recent { path, visible } => self.set_recent(cx, &path, visible).await,
             Request::Delete(path) => self.delete(cx, &path).await,
-            Request::Open(file) => {
+            Request::Folders => self.persist_session(cx, false).await,
+            Request::Open(file, folder) => {
                 let title = || {
                     Path::new(file.name())
                         .file_stem()
@@ -1018,20 +1081,24 @@ impl Documents {
                         .to_string_lossy()
                         .into_owned()
                 };
-                #[cfg(not(target_family = "wasm"))]
+                #[cfg(not(any(target_family = "wasm", target_os = "android")))]
                 let path = file
                     .path()
                     .context("A local .rovar file is required")?
                     .to_owned();
-                #[cfg(target_family = "wasm")]
-                let temporary = crate::web::stage_archive(&file).await?;
-                #[cfg(target_family = "wasm")]
+                #[cfg(any(target_family = "wasm", target_os = "android"))]
+                let temporary = storage::stage_archive(
+                    &file,
+                    &cx.read(self.state, |s| s.library.directory.clone())?,
+                )
+                .await?;
+                #[cfg(any(target_family = "wasm", target_os = "android"))]
                 let path = temporary.to_path_buf();
                 if self.window.activate_owner(&path) {
                     return Ok(());
                 }
                 let imported = self.import_external(cx, &path).await;
-                #[cfg(target_family = "wasm")]
+                #[cfg(any(target_family = "wasm", target_os = "android"))]
                 let imported = imported.map(|tab| {
                     tab.map(|mut tab| {
                         tab.file.title = title();
@@ -1042,7 +1109,14 @@ impl Documents {
                 if self.window.activate_owner(&path) {
                     return Ok(());
                 }
-                let index = match imported.and_then(|tab| self.open(cx, &path, tab)) {
+                // The phone reader has no tab strip. Keep the previous document
+                // until the next import succeeds, including multi-file picks.
+                let previous = if self.home.is_phone() {
+                    cx.read(self.state, |s| s.tab().map(|tab| tab.file.path.clone()))?
+                } else {
+                    None
+                };
+                let index = match imported.and_then(|tab| self.open(cx, &path, tab, folder)) {
                     Ok(index) => index,
                     Err(error) => {
                         let title = title();
@@ -1053,6 +1127,11 @@ impl Documents {
                     }
                 };
                 let path = cx.read(self.state, |s| s.tabs[index].file.path.clone())?;
+                if let Some(previous) = previous
+                    && previous != path
+                {
+                    self.remove_tab(cx, &previous, false)?;
+                }
                 self.save(cx, SaveScope::Tab(&path)).await
             }
             Request::Close(path) => {
@@ -1141,6 +1220,9 @@ impl Documents {
                 previous,
             } => self.store_color(cx, origin, id, style, previous).await,
             Request::Change => self.save(cx, SaveScope::All).await,
+            // Receiving this message already ended any pending Change delay.
+            #[cfg(target_os = "android")]
+            Request::Flush => Ok(()),
             Request::Save(path) => self.save(cx, SaveScope::Tab(&path)).await,
         }
     }
@@ -1177,6 +1259,8 @@ fn workspace(
                 .bind_to(cx);
         }
         let (tx, rx) = async_channel::unbounded();
+        #[cfg(target_os = "android")]
+        android::observe_lifecycle(cx, tx.clone());
         let preferences = library.config.clone();
         let refresh = tx.clone();
         let mut previous = window.color_scheme();
@@ -1191,7 +1275,8 @@ fn workspace(
             })
             .bind_to(cx);
         let initial = windows.id == 1;
-        let tabs: Vec<_> = if initial && !crate::WEB_SERVER {
+        let home = home::Files::new(cx);
+        let tabs: Vec<_> = if initial && !crate::WEB_SERVER && !home.is_phone() {
             library
                 .session
                 .borrow()
@@ -1228,7 +1313,6 @@ fn workspace(
             grid_guides: true,
         });
         let images = crate::media::Images::attach(cx);
-        let home = home::Files::new(cx);
         let appearance = cx.signal(0_u64);
         let documents = Documents {
             window: windows.clone(),
@@ -1241,7 +1325,14 @@ fn workspace(
             server_rows,
             images,
         };
-        let pages = cx.navigation_stack(Page::Workspace(FocusHandle::new()));
+        let root = Page::Workspace(FocusHandle::new());
+        #[cfg(target_os = "android")]
+        let pages = {
+            let window = window.clone();
+            cx.navigation_stack_with_transition(root, move |action| android::slide(&window, action))
+        };
+        #[cfg(not(target_os = "android"))]
+        let pages = cx.navigation_stack(root);
         let settings_section = cx.signal(settings::Section::General);
         #[cfg(any(unix, windows))]
         let (endpoint, agent) = agent::start(cx, documents.clone(), window.clone());
@@ -1257,6 +1348,9 @@ fn workspace(
             .expect("workspace activity");
         #[cfg(any(unix, windows))]
         let updates = settings::Updates::start(cx, state, initial);
+        // Android also consults the close guard for system Back. At Home the
+        // Activity must be free to return to the launcher without closing tabs.
+        #[cfg(not(target_os = "android"))]
         window.set_close_guard(move || tx.try_send(Request::Quit).is_err());
         cx.spawn(move |cx| async move {
             if !unlisted.is_empty() {
@@ -1290,7 +1384,7 @@ fn workspace(
             #[cfg(not(target_family = "wasm"))]
             for path in std::env::args_os().skip(1).filter(|_| initial) {
                 if let Err(error) = documents
-                    .handle(&cx, Request::Open(storage::file(path)), &window)
+                    .handle(&cx, Request::Open(storage::file(path), None), &window)
                     .await
                 {
                     log::error!("{error:#}");
@@ -1309,7 +1403,7 @@ fn workspace(
                     },
                 };
                 if matches!(request, Request::Change) {
-                    // Coalesce edits, but wake immediately for a close, drop or explicit save.
+                    // Coalesce edits, but wake on backgrounding, close or explicit save.
                     use futures_util::future::{Either, select};
                     let delay = solor_io::sleep(Duration::from_millis(250));
                     futures_util::pin_mut!(delay);
@@ -1331,9 +1425,11 @@ fn workspace(
                 }
                 let preferences = matches!(request, Request::Preferences(_));
                 let saving = match request {
-                    Request::Change | Request::Save(_) | Request::Close(_) | Request::Quit => {
-                        Some(("save-failed", &mut save_error))
-                    }
+                    Request::Change
+                    | Request::Folders
+                    | Request::Save(_)
+                    | Request::Close(_)
+                    | Request::Quit => Some(("save-failed", &mut save_error)),
                     Request::Preferences(key) => Some((key, &mut preference_error)),
                     _ => None,
                 };
@@ -1365,7 +1461,7 @@ fn workspace(
                     &cx.read(state).expect("workspace").library.config.borrow(),
                     frame.window.color_scheme(),
                 );
-                let (panels, viewport) = ui::panels::Controls::new(cx, state);
+                let (panels, viewport) = ui::panels::Controls::new(cx, state, home.mobile());
                 let app = App {
                     panels,
                     colors: Palette::new(dark),
@@ -1390,6 +1486,12 @@ fn workspace(
                         })
                         .expect("composition controls"),
                     headers,
+                    show_tab_bar: cx
+                        .derived(move |r| {
+                            Ok(!home.mobile()
+                                || (!home.is_phone() && !headers.read_items(r)?.is_empty()))
+                        })
+                        .expect("tab bar visibility"),
                     images,
                     home,
                     server_dialog: cx.signal(false),
@@ -1409,12 +1511,14 @@ fn workspace(
                     assets: assets::Panel::new(cx, state),
                     settings_section,
                     pages,
+                    #[cfg(target_os = "android")]
+                    preview: cx.signal(None),
                     error: errors,
                     open_failed,
                     player: cx.signal(None),
                     focus: match page {
                         Page::Workspace(focus) => focus,
-                        Page::Settings => FocusHandle::new(),
+                        Page::Settings(_) => FocusHandle::new(),
                     },
                     layers: layers::Tree::new(cx),
                     picker: canvas::LayerPicker::new(cx),
@@ -1429,7 +1533,9 @@ fn workspace(
                     pending_action: cx.signal(None),
                 };
                 #[cfg(any(unix, windows))]
-                if matches!(page, Page::Workspace(_)) {
+                if let Some(endpoint) = endpoint
+                    && matches!(page, Page::Workspace(_))
+                {
                     endpoint.bind(cx, app);
                 }
                 let theme = solor_widgets::WidgetThemeRuntime::new(cx, app.colors);
@@ -1442,7 +1548,7 @@ fn workspace(
                         .items_stretch()
                         .child(app.page(match page {
                             Page::Workspace(_) => workspace_page(app, frame.clone()),
-                            Page::Settings => settings_page(app, frame.clone()),
+                            Page::Settings(section) => settings_page(app, frame.clone(), section),
                         }))
                         .child(app.open_error_dialog())
                 };
@@ -1456,15 +1562,24 @@ fn workspace(
                 #[cfg(not(target_family = "wasm"))]
                 let view = document_view();
                 #[cfg(any(target_os = "linux", target_os = "macos", windows))]
-                let view =
-                    native_menu.bind(app, cx, &frame.window, view, matches!(page, Page::Settings));
+                let view = native_menu.bind(
+                    app,
+                    cx,
+                    &frame.window,
+                    view,
+                    matches!(page, Page::Settings(_)),
+                );
                 #[cfg(any(unix, windows))]
                 let view = view.child(updates.dialog(app));
-                let config = &cx.read(state).expect("workspace").library.config.borrow();
-                let font = settings::font(config);
-                let view = view.when(font != rovar_core::text::SYSTEM_FONT, |v| {
-                    v.font_family(canvas::typography::font_family(font))
-                });
+                let view = {
+                    let config = &cx.read(state).expect("workspace").library.config.borrow();
+                    let font = settings::font(config);
+                    view.when(font != rovar_core::text::SYSTEM_FONT, |v| {
+                        v.font_family(canvas::typography::font_family(font))
+                    })
+                };
+                #[cfg(target_os = "android")]
+                let view = android::safe_area(app, cx, &frame.window, dark, view);
                 solor_widgets::provide_widget_theme(theme, view)
             })
         };
@@ -1484,8 +1599,14 @@ fn workspace(
 }
 
 #[solor::lazy_page(settings)]
-fn settings_page(app: App, frame: chrome::Frame) -> impl Render {
-    component(move |cx| settings::view(app, cx, &frame))
+fn settings_page(app: App, frame: chrome::Frame, section: settings::Section) -> impl Render {
+    component(move |cx| settings::view(app, cx, &frame, section))
+}
+
+#[cfg(any(target_os = "android", target_family = "wasm"))]
+#[solor::lazy_page(phone_settings)]
+fn phone_settings_page(app: App, wide: bool) -> impl Render {
+    component(move |cx| settings::phone(app, cx, wide, None))
 }
 
 #[solor::lazy_page(workspace)]
@@ -1544,6 +1665,8 @@ fn shell(app: App, cx: &mut Context<'_>, frame: &chrome::Frame) -> solor::Div {
     #[derive(Clone, PartialEq)]
     enum View {
         Home,
+        #[cfg(any(target_os = "android", target_family = "wasm"))]
+        Reader(uuid::Uuid),
         Loading(PathBuf),
         Deleted,
         Editor,
@@ -1551,11 +1674,13 @@ fn shell(app: App, cx: &mut Context<'_>, frame: &chrome::Frame) -> solor::Div {
     }
     let state = app.state;
     let view = state
-        .derived(cx, |s| match s.tab() {
+        .derived(cx, move |s| match s.tab() {
             None => View::Home,
             Some(_) if s.comparison.is_some() => View::Comparison,
             Some(tab) if tab.editor().is_none() => View::Loading(tab.file.path.clone()),
             Some(tab) if tab.deleted => View::Deleted,
+            #[cfg(any(target_os = "android", target_family = "wasm"))]
+            Some(tab) if app.home.is_phone() => View::Reader(tab.token),
             Some(_) => View::Editor,
         })
         .expect("workspace view");
@@ -1569,7 +1694,8 @@ fn shell(app: App, cx: &mut Context<'_>, frame: &chrome::Frame) -> solor::Div {
         }
         Ok(())
     });
-    root.w_full()
+    let root = root
+        .w_full()
         .h_full()
         .items_stretch()
         .min_h(px(0.))
@@ -1602,6 +1728,13 @@ fn shell(app: App, cx: &mut Context<'_>, frame: &chrome::Frame) -> solor::Div {
             if *cx.read(app.updates.open)? {
                 return Ok(());
             }
+            if cx.read(app.home.launch)?.is_some() {
+                if event.key == Key::Escape {
+                    cx.set(app.home.launch, None)?;
+                }
+                cx.prevent_default();
+                return Ok(());
+            }
             if cx.read(app.player)?.is_some() {
                 if event.key == Key::Escape {
                     crate::present::escape(app, cx, &escape_motion)?;
@@ -1620,6 +1753,7 @@ fn shell(app: App, cx: &mut Context<'_>, frame: &chrome::Frame) -> solor::Div {
                 || *cx.read(app.server_dialog)?
                 || *cx.read(app.spaces_dialog)?
                 || app.records.active(cx)?
+                || *cx.read(app.home.prompts.open)?
                 || app.assets.prompt_active(cx)?
                 || *cx.read(app.imports.open)?
             {
@@ -1645,6 +1779,29 @@ fn shell(app: App, cx: &mut Context<'_>, frame: &chrome::Frame) -> solor::Div {
             }
             let command = WorkspaceShortcut::from_key(event);
             if menu_open && command.is_none() {
+                return Ok(());
+            }
+            if cx.read(state)?.tab().is_none()
+                && (event.key == Key::Escape
+                    || (event.key == Key::Backspace && !*cx.read(app.typing)?))
+                && app.home.back(app, cx)?
+            {
+                cx.prevent_default();
+                return Ok(());
+            }
+            if app.home.is_phone() {
+                match command {
+                    Some(WorkspaceShortcut::Open) => app.choose_file(cx)?,
+                    Some(WorkspaceShortcut::Settings) => {
+                        app.settings(cx, settings::Section::General)?
+                    }
+                    Some(WorkspaceShortcut::Close { window: false }) => {
+                        app.close_current(cx, false)?
+                    }
+                    _ if event.key == Key::Escape => app.close_current(cx, false)?,
+                    _ => return Ok(()),
+                }
+                cx.prevent_default();
                 return Ok(());
             }
             if cx.read(state)?.gesture.crop.is_some() {
@@ -1683,47 +1840,94 @@ fn shell(app: App, cx: &mut Context<'_>, frame: &chrome::Frame) -> solor::Div {
             }
             Ok(())
         })
-        .child(
-            frame.bar(
-                app.colors,
-                chrome::titlebar(app, cx).inert(
-                    cx.derived(move |r| {
-                        Ok(r.read(app.player)?.is_some() || r.read(state)?.comparison.is_some())
-                    })
-                    .expect("titlebar activity"),
-                ),
-            ),
-        )
-        .child(sync::status(app, cx))
-        .child(ui::error_banner(app))
-        .child_match(view, move |view| {
-            Some(match view {
-                View::Home => component(move |cx| home::view(app, cx)).into_element(),
-                View::Loading(_) => component(move |cx| app.load_tab(cx)).into_element(),
-                View::Comparison => app.page(comparison_page(app)).into_element(),
-                View::Deleted => component(move |cx| sync::deleted_view(app, cx)).into_element(),
-                View::Editor => app.page(editor_page(app)).into_element(),
-            })
+        .child_match(app.show_tab_bar, {
+            let frame = frame.clone();
+            move |&visible| {
+                if !visible {
+                    return None;
+                }
+                let frame = frame.clone();
+                Some(component(move |cx| {
+                    frame.bar(
+                        app.colors,
+                        chrome::titlebar(app, cx).inert(
+                            cx.derived(move |r| {
+                                #[cfg(target_os = "android")]
+                                if r.read(app.preview)?.is_some() {
+                                    return Ok(true);
+                                }
+                                Ok(r.read(app.player)?.is_some()
+                                    || r.read(state)?.comparison.is_some())
+                            })
+                            .expect("titlebar activity"),
+                        ),
+                    )
+                }))
+            }
         })
+        .child(sync::status(app, cx))
+        .child(ui::error_banner(app));
+    let render = move |view: &View| {
+        Some(match view {
+            #[cfg(target_os = "android")]
+            View::Home => return None,
+            #[cfg(not(target_os = "android"))]
+            View::Home => component(move |cx| home::view(app, cx)).into_element(),
+            #[cfg(any(target_os = "android", target_family = "wasm"))]
+            View::Reader(_) => component(move |cx| home::phone::view(app, cx)).into_element(),
+            View::Loading(_) => component(move |cx| app.load_tab(cx)).into_element(),
+            View::Comparison => app.page(comparison_page(app)).into_element(),
+            View::Deleted => component(move |cx| sync::deleted_view(app, cx)).into_element(),
+            View::Editor => app.page(editor_page(app)).into_element(),
+        })
+    };
+    #[cfg(not(target_os = "android"))]
+    let content = root.child_match(view, render);
+    #[cfg(target_os = "android")]
+    let content = android::documents(app, cx, div().child_match(view, render));
+    #[cfg(target_os = "android")]
+    let player_motion = motion.clone();
+    let content = content
         .child(app.imports.status(app))
         .child(app.records.rename_dialog(app))
+        .child(app.home.prompts.dialog(app))
         .child(app.imports.dialog(app))
         .child(app.records.delete_dialog(app))
         .child(assets::dialog(app))
         .child(app.assets.styles.dialog(app))
         .child(crate::servers::dialog(app))
         .child(crate::servers::spaces::dialog(app))
+        .child_match(app.home.launch, move |launch| {
+            let job = launch.clone()?;
+            Some(component(move |cx| job.load(app, cx)))
+        })
         .child_when(app.player.map(Option::is_some), move || {
-            div()
-                .absolute()
-                .inset(px(0.))
-                .top(px(46.))
+            let layer = div().absolute().inset(px(0.));
+            #[cfg(not(target_os = "android"))]
+            let layer = layer.top(
+                app.show_tab_bar
+                    .map(|visible| px(if *visible { chrome::HEIGHT } else { 0. })),
+            );
+            #[cfg(target_os = "android")]
+            let layer = layer.display(
+                app.preview
+                    .map(|p| ui::show(!matches!(p, Some(Preview::Editor)))),
+            );
+            layer
                 .items_stretch()
                 .bg(app.colors.workspace)
                 .on_pointer_down(|_, _| Ok(()))
                 .child(app.page(presentation_page(app, motion.clone())))
-        })
-        .child(ui::overlay(app))
+        });
+    #[cfg(target_os = "android")]
+    let content = root.child(android::bind(
+        app,
+        cx,
+        &frame.window,
+        player_motion,
+        content,
+    ));
+    content.child(ui::overlay(app))
 }
 
 #[solor::lazy_page(presentation)]
@@ -1739,16 +1943,27 @@ fn comparison_page(app: App) -> impl Render {
 #[solor::lazy_page(editor)]
 fn editor_page(app: App) -> impl Render {
     component(move |cx| {
+        #[cfg(not(target_os = "android"))]
         let visible = app
             .player
             .derived(cx, Option::is_none)
             .expect("editor visibility");
+        #[cfg(target_os = "android")]
+        let visible = cx
+            .derived(move |r| {
+                Ok(r.read(app.player)?.is_none()
+                    || matches!(r.read(app.preview)?, Some(Preview::Editor)))
+            })
+            .expect("editor visibility");
+        let surface = canvas::view(app, cx);
+        #[cfg(target_os = "android")]
+        let surface = android::editor_surface(app, cx, surface);
         div()
             .visible_when(visible)
             .flex_1()
             .min_h(px(0.))
             .overflow_hidden()
-            .child(canvas::view(app, cx))
+            .child(surface)
             .child(layers::sidebar(app, cx))
             .child(inspector::sidebar(app, cx))
             .child(

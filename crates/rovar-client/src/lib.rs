@@ -1,4 +1,4 @@
-use anyhow::{Result, ensure};
+use anyhow::{Context, Result, ensure};
 use futures_util::StreamExt;
 use rovar_i18n::t;
 use serde::de::DeserializeOwned;
@@ -11,6 +11,25 @@ mod media;
 pub mod release;
 #[cfg(any(unix, windows))]
 pub mod skill;
+
+fn http_builder() -> Result<reqwest::ClientBuilder> {
+    let builder = reqwest::Client::builder();
+    // Solor's Activity doesn't package the Java runtime used by reqwest's
+    // platform verifier. Use the Mozilla root store for all Android clients.
+    #[cfg(target_os = "android")]
+    let builder = {
+        let roots =
+            rustls::RootCertStore::from_iter(webpki_roots::TLS_SERVER_ROOTS.iter().cloned());
+        let tls = rustls::ClientConfig::builder_with_provider(
+            rustls::crypto::aws_lc_rs::default_provider().into(),
+        )
+        .with_safe_default_protocol_versions()?
+        .with_root_certificates(roots)
+        .with_no_client_auth();
+        builder.tls_backend_preconfigured(tls)
+    };
+    Ok(builder)
+}
 
 fn now() -> u64 {
     web_time::SystemTime::now()
@@ -199,12 +218,12 @@ impl Client {
         }
     }
     pub fn new(url: &str) -> Result<Self> {
-        let url = reqwest::Url::parse(url.trim())?;
+        let url = reqwest::Url::parse(url.trim()).context(t("server-address-invalid"))?;
         ensure!(
             url.scheme() == "https"
                 || (url.scheme() == "http"
                     && matches!(url.host_str(), Some("localhost" | "127.0.0.1" | "[::1]"))),
-            "Use HTTPS, or HTTP on localhost"
+            t("server-address-https")
         );
         ensure!(
             url.username().is_empty()
@@ -212,7 +231,7 @@ impl Client {
                 && url.query().is_none()
                 && url.fragment().is_none()
                 && url.path() == "/",
-            "Enter the server origin, without a path or credentials"
+            t("server-address-origin")
         );
         Ok(Self {
             url: url.as_str().trim_end_matches('/').into(),
@@ -244,7 +263,7 @@ impl Client {
         Ok(serde_json::from_slice(&bytes)?)
     }
     fn request(&self, method: &str, path: &str) -> Result<reqwest::RequestBuilder> {
-        let builder = reqwest::Client::builder();
+        let builder = http_builder()?;
         #[cfg(not(target_family = "wasm"))]
         let builder = builder
             .timeout(std::time::Duration::from_secs(120))

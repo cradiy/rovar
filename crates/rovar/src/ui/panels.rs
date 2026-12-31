@@ -28,6 +28,8 @@ pub struct Cache {
 pub struct State {
     widths: Panels,
     left_collapsed: bool,
+    drawer: Option<Side>,
+    compact: bool,
     assets: bool,
     pub pages_collapsed: bool,
     pub scope: Scope,
@@ -36,6 +38,59 @@ pub struct State {
 }
 
 impl State {
+    // Only the derived view changes with orientation. The tab keeps separate
+    // preferences for its two persistent panels and its single compact drawer.
+    fn layout(mut self, width: f32, mobile: bool) -> Self {
+        self.widths.window_width = width;
+        self.compact = mobile && width < 1040.;
+        if self.compact {
+            self.left_collapsed = self.drawer != Some(Side::Left);
+            self.widths.right_collapsed = self.drawer != Some(Side::Right);
+        }
+        self
+    }
+
+    #[cfg(any(target_os = "android", test))]
+    pub(crate) fn open_drawer(&self) -> Option<Side> {
+        self.drawer.filter(|_| self.compact)
+    }
+
+    fn toggle(&mut self, side: Side, compact: bool) {
+        if compact {
+            self.drawer = (self.drawer != Some(side)).then_some(side);
+        } else {
+            match side {
+                Side::Left => self.left_collapsed = !self.left_collapsed,
+                Side::Right => self.widths.right_collapsed = !self.widths.right_collapsed,
+            }
+        }
+    }
+
+    fn width(&self, side: Side) -> f32 {
+        if self.compact {
+            self.widths
+                .preferred(side)
+                .min((self.widths.window_width - 96.).max(side.minimum()))
+        } else {
+            self.widths.width(side)
+        }
+    }
+
+    fn insets(&self) -> (f32, f32) {
+        if self.compact {
+            let inset = |side| {
+                if self.collapsed(side) {
+                    74.
+                } else {
+                    self.width(side) + 28.
+                }
+            };
+            (inset(Side::Left), inset(Side::Right))
+        } else {
+            self.widths.canvas_insets(self.left_collapsed, false)
+        }
+    }
+
     pub fn collapsed(&self, side: Side) -> bool {
         match side {
             Side::Left => self.left_collapsed,
@@ -57,6 +112,8 @@ struct Resize {
 
 #[derive(Clone, Copy)]
 pub struct Controls {
+    pub viewport_width: Signal<f32>,
+    pub viewport_height: Signal<f32>,
     pub view: Signal<State>,
     resize: Signal<Option<Resize>>,
     pub resizing: Signal<bool>,
@@ -65,33 +122,36 @@ pub struct Controls {
 }
 
 impl Controls {
-    pub fn new(cx: &mut Context<'_>, state: Signal<Studio>) -> (Self, ScrollHandle) {
+    pub fn new(cx: &mut Context<'_>, state: Signal<Studio>, mobile: bool) -> (Self, ScrollHandle) {
         let (viewport, metrics) = ScrollHandle::with_metrics_signal(cx);
+        let viewport_width = metrics
+            .derived(cx, |m| m.map_or(1200., |v| v.viewport.width.get()))
+            .expect("window width");
+        let viewport_height = metrics
+            .derived(cx, |m| m.map_or(800., |v| v.viewport.height.get()))
+            .expect("window height");
         let resize = cx.signal(None::<Resize>);
         let view = cx
             .derived(move |r| {
                 let Some(tab) = r.read(state)?.tab() else {
                     return Ok(State::default());
                 };
-                let mut view = tab.panels.clone();
-                if let Some(metrics) = r.read(metrics)? {
-                    view.widths.window_width = metrics.viewport.width.get();
-                }
+                let mut view = tab.panels.clone().layout(*r.read(viewport_width)?, mobile);
                 if let Some(drag) = r.read(resize)?.filter(|d| d.tab == tab.token) {
                     view.widths.set(drag.side, drag.width);
                 }
                 Ok(view)
             })
             .expect("panel layout");
-        let insets = view
-            .derived(cx, |s| s.widths.canvas_insets(s.left_collapsed, false))
-            .expect("canvas insets");
+        let insets = view.derived(cx, State::insets).expect("canvas insets");
         let assets = view
             .derived(cx, |s| !s.left_collapsed && s.assets)
             .expect("asset panel visibility");
         let resizing = resize.derived(cx, Option::is_some).expect("panel resize");
         (
             Self {
+                viewport_width,
+                viewport_height,
                 view,
                 resize,
                 resizing,
@@ -124,26 +184,32 @@ impl App {
         })
     }
 
-    pub fn show_assets(self, cx: &mut Context<'_>, visible: bool) -> Result<()> {
+    fn show_left(self, cx: &mut Context<'_>, visible: bool, scope: Option<Scope>) -> Result<()> {
+        let compact = cx.read(self.panels.view)?.compact;
         self.update_panels(cx, |panels| {
-            panels.left_collapsed = false;
+            if compact {
+                panels.drawer = Some(Side::Left);
+            } else {
+                panels.left_collapsed = false;
+            }
             panels.assets = visible;
+            if let Some(scope) = scope {
+                panels.scope = scope;
+            }
         })
+    }
+
+    pub fn show_assets(self, cx: &mut Context<'_>, visible: bool) -> Result<()> {
+        self.show_left(cx, visible, None)
     }
 
     pub fn show_scope(self, cx: &mut Context<'_>, scope: Scope) -> Result<()> {
-        self.update_panels(cx, |s| {
-            s.left_collapsed = false;
-            s.assets = true;
-            s.scope = scope;
-        })
+        self.show_left(cx, true, Some(scope))
     }
 
     pub fn toggle_panel(self, side: Side, cx: &mut Context<'_>) -> Result<()> {
-        self.update_panels(cx, |s| match side {
-            Side::Left => s.left_collapsed = !s.left_collapsed,
-            Side::Right => s.widths.right_collapsed = !s.widths.right_collapsed,
-        })
+        let compact = cx.read(self.panels.view)?.compact;
+        self.update_panels(cx, |s| s.toggle(side, compact))
     }
 }
 
@@ -155,6 +221,7 @@ fn handle(app: App, cx: &mut Context<'_>, side: Side) -> Div {
         .expect("panel handle");
     div()
         .absolute()
+        .display(app.panels.view.map(|s| show(!s.compact)))
         .top(px(16.))
         .bottom(px(16.))
         .w(px(6.))
@@ -248,24 +315,79 @@ fn surface(app: App, side: Side) -> Div {
 
 pub fn sidebar(app: App, cx: &mut Context<'_>, side: Side) -> Div {
     let layout = app.panels.view;
-    surface(app, side)
-        .bottom(px(18.))
+    let mut panel = surface(app, side).bottom(px(18.));
+    if app.home.mobile() {
+        let bottom = cx
+            .derived(move |r| {
+                let s = r.read(layout)?;
+                let room = s.widths.window_width / 2. - s.width(side) - 14.;
+                Ok(if !s.compact && room >= 226. {
+                    18.
+                } else if r.read(app.nodes)?.is_some() {
+                    166.
+                } else {
+                    94.
+                })
+            })
+            .expect("toolbar clearance");
+        panel = panel.bottom(bottom.map(|v| px(*v)));
+    }
+    panel
         .display(layout.map(move |s| show(!s.collapsed(side))))
-        .w(layout.map(move |s| px(s.widths.width(side))))
+        .w(layout.map(move |s| px(s.width(side))))
         .child(handle(app, cx, side))
 }
 
 pub fn expand(app: App, cx: &mut Context<'_>, side: Side) -> Div {
+    let touch = app.home.mobile();
     let (icon, label) = match side {
-        Side::Left => ("chevrons-right", "expand-sidebar"),
-        Side::Right => ("chevrons-left", "expand-properties"),
+        Side::Left => (
+            if touch { "layers" } else { "chevrons-right" },
+            "expand-sidebar",
+        ),
+        Side::Right => (
+            if touch {
+                "sliders-horizontal"
+            } else {
+                "chevrons-left"
+            },
+            "expand-properties",
+        ),
     };
-    let target = button(cx, app.colors, icon, 17.)
-        .size(px(28.))
+    let target = button(cx, app.colors, icon, if touch { 21. } else { 17. })
+        .size(px(if touch { 44. } else { 28. }))
+        .label(t(label))
         .rounded(px(8.))
         .on_click(move |cx| app.toggle_panel(side, cx));
     surface(app, side)
         .size(px(46.))
+        .when(touch, |d| d.p(px(0.)).rounded(px(14.)))
         .display(app.panels.view.map(move |s| show(s.collapsed(side))))
         .child(hint(t(label), target))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn narrow_tablet_drawers_preserve_each_tabs_wide_panel_choices() {
+        let mut tab = State::default();
+        let narrow = tab.clone().layout(800., true);
+        assert!(narrow.collapsed(Side::Left) && narrow.collapsed(Side::Right));
+        tab.toggle(Side::Left, false);
+        tab.toggle(Side::Left, true);
+        let layers = tab.clone().layout(800., true);
+        assert!(!layers.collapsed(Side::Left) && layers.collapsed(Side::Right));
+        assert_eq!(layers.insets(), (308., 74.));
+        tab.toggle(Side::Right, true);
+        let inspector = tab.clone().layout(800., true);
+        assert!(inspector.collapsed(Side::Left) && !inspector.collapsed(Side::Right));
+        tab.toggle(Side::Right, true);
+        assert!(tab.clone().layout(800., true).open_drawer().is_none());
+        let wide = tab.layout(1280., true);
+        assert!(wide.collapsed(Side::Left) && !wide.collapsed(Side::Right));
+        let desktop = State::default().layout(840., false);
+        assert!(!desktop.collapsed(Side::Left) && !desktop.collapsed(Side::Right));
+    }
 }

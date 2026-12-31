@@ -1,11 +1,14 @@
 mod icons;
 mod menu;
 pub mod panels;
+mod touch;
 use crate::app::App;
 pub use icons::Icons;
 pub(crate) use menu::Choices;
 #[cfg(any(target_os = "linux", target_os = "macos", windows))]
 pub use menu::NativeMenu;
+#[cfg(any(target_os = "android", target_family = "wasm"))]
+pub(crate) use menu::server_action;
 pub use menu::{ContextKind, Menu, menu_button, shortcut_label};
 use rovar_i18n::t;
 use solor::{
@@ -13,6 +16,7 @@ use solor::{
     px, rgb, rgba, style::BoxShadow, svg, text, text::TextInputState,
 };
 use std::{cell::Cell, rc::Rc, time::Duration};
+pub(crate) use touch::{long_press_menu, on_long_press, schedule_long_press};
 
 #[derive(Default)]
 pub struct DoubleClick<T>(Cell<Option<(solor::Instant, T, rovar_core::geometry::Point)>>);
@@ -52,6 +56,7 @@ pub struct Palette {
     pub text: Rgba,
     pub accent: Rgba,
     pub selected: Rgba,
+    pub on_selected: Rgba,
     pub on_accent: Rgba,
     pub hover: Rgba,
     pub grid: Rgba,
@@ -79,6 +84,7 @@ impl Palette {
             text: color(0xdde0e8, 0x252734),
             accent: color(0xb4a2ee, 0x7250bd),
             selected: color(0x353044, 0xe6dff5),
+            on_selected: color(0xdad1f5, 0x5c3e9e),
             on_accent: color(0x171321, 0xffffff),
             hover: color(0x30333d, 0xe1e3ec),
             grid: color(0x2b2e36, 0xc3c6d0),
@@ -392,19 +398,27 @@ pub fn dialog_choices(
 ) -> Div {
     let c = app.colors;
     let cancel_hover = cx.signal(false);
+    let button = |label| {
+        dialog_button(label).when(app.home.mobile(), |button| {
+            button
+                .h(px(44.))
+                .text_size(px(14.))
+                .when(app.home.is_phone(), |b| b.rounded(px(22.)))
+        })
+    };
     row()
         .flex_shrink(0.)
         .justify_end()
         .gap(px(8.))
         .child(
-            dialog_button(secondary)
+            button(secondary)
                 .text_color(c.text)
                 .bg(cancel_hover.map(move |hover| if *hover { c.hover } else { c.input }))
                 .on_hover(move |hover, cx| cx.set(cancel_hover, hover))
                 .on_click(cancel),
         )
         .child(
-            dialog_button(label)
+            button(label)
                 .bg(if delete { c.danger_surface } else { c.accent })
                 .text_color(if delete { c.text } else { c.on_accent })
                 .on_click(confirm),
@@ -627,12 +641,11 @@ pub fn framed_input(app: App, input: solor_widgets::TextInput) -> Div {
     }))
 }
 
-pub fn search_input(
-    app: App,
-    draft: Signal<TextInputState>,
-    hint: &'static str,
-    change: impl Fn(&mut Context<'_>) -> anyhow::Result<()> + 'static,
-) -> Div {
+pub fn search_input(app: App, input: solor_widgets::TextInput) -> Div {
+    #[cfg(target_os = "android")]
+    let input = input
+        .submit_action(solor::text::TextInputAction::Search)
+        .on_submit(move |_, cx| cx.focus(app.focus));
     row()
         .gap(px(8.))
         .px(px(10.))
@@ -640,11 +653,5 @@ pub fn search_input(
         .rounded(px(8.))
         .text_color(app.colors.muted)
         .child(icon("search", 13.))
-        .child(
-            div().flex_1().min_w(px(0.)).child(
-                text_input(app, draft)
-                    .placeholder(hint)
-                    .on_change(move |_, cx| change(cx)),
-            ),
-        )
+        .child(div().flex_1().min_w(px(0.)).child(input))
 }

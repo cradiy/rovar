@@ -9,10 +9,11 @@ use rovar_core::{
 };
 use rovar_i18n::{message, t};
 use solor::{
-    Context, Div, IntoElement, Signal, Styled, component, div,
+    Context, Div, IntoElement, Styled, component, div,
     keyboard::{
         Key,
         Modifier::{Secondary, Shift},
+        Shortcut,
     },
     layout::Origin,
     pointer::Modifiers,
@@ -241,7 +242,7 @@ fn toggle(app: App, studio: &Studio, visibility: bool) -> MenuItem {
 #[derive(Clone, Copy)]
 pub enum MenuTarget {
     Canvas,
-    Layers(Signal<Option<usize>>),
+    Layers(layers::LayerMenu),
 }
 
 fn items(
@@ -260,29 +261,18 @@ fn items(
             .disabled(app.state.map(move |s| !command.enabled(s)))
             .icon(icon)
     };
-    let order = vec![
-        item("bring-front", "arrow-up-from-line", Front)
-            .shortcut(Key::BracketRight.with(Secondary).with(Shift)),
-        item("bring-forward", "arrow-up", Raise).shortcut(Key::BracketRight.with(Secondary)),
-        item("send-backward", "arrow-down", Lower).shortcut(Key::BracketLeft.with(Secondary)),
-        item("send-back", "arrow-down-to-line", Back)
-            .shortcut(Key::BracketLeft.with(Secondary).with(Shift)),
-    ];
-    let layout = LayoutAction::ALL
-        .into_iter()
-        .zip(inspector::ALIGNMENTS)
-        .map(|(action, (label, icon))| item(label, icon, Align(action)))
-        .collect();
-    let flips = vec![
-        item("flip-horizontal", "flip-horizontal-2", FlipHorizontal).shortcut(Key::H.with(Shift)),
-        item("flip-vertical", "flip-vertical-2", FlipVertical).shortcut(Key::V.with(Shift)),
-    ];
+    let touch = app.home.mobile();
+    let shortcut = |id, icon, command, key: Shortcut| {
+        let item = item(id, icon, command);
+        if touch { item } else { item.shortcut(key) }
+    };
     let mut items = Vec::new();
     let mut separators = 0;
     let mut separator = || {
         separators += 1;
         MenuItem::separator()
     };
+    let selected = Copy.enabled(studio);
     if matches!(source, MenuTarget::Canvas) {
         if let Some(command) = picker {
             items.push(command);
@@ -290,7 +280,60 @@ fn items(
         }
         items.push(super::create::menu(app));
         items.push(separator());
+        if touch && !selected && studio.gesture.inactive_layer.is_none() {
+            items.extend([
+                item("paste", "clipboard", Paste),
+                item("paste-in-place", "clipboard-paste", PasteInPlace),
+                item("menu-select-all", "layers", SelectAll),
+            ]);
+            return (ui::ContextKind::editor(items.len(), separators), items);
+        }
     }
+    let order = vec![
+        shortcut(
+            "bring-front",
+            "arrow-up-from-line",
+            Front,
+            Key::BracketRight.with(Secondary).with(Shift),
+        ),
+        shortcut(
+            "bring-forward",
+            "arrow-up",
+            Raise,
+            Key::BracketRight.with(Secondary),
+        ),
+        shortcut(
+            "send-backward",
+            "arrow-down",
+            Lower,
+            Key::BracketLeft.with(Secondary),
+        ),
+        shortcut(
+            "send-back",
+            "arrow-down-to-line",
+            Back,
+            Key::BracketLeft.with(Secondary).with(Shift),
+        ),
+    ];
+    let layout = LayoutAction::ALL
+        .into_iter()
+        .zip(inspector::ALIGNMENTS)
+        .map(|(action, (label, icon))| item(label, icon, Align(action)))
+        .collect();
+    let flips = vec![
+        shortcut(
+            "flip-horizontal",
+            "flip-horizontal-2",
+            FlipHorizontal,
+            Key::H.with(Shift),
+        ),
+        shortcut(
+            "flip-vertical",
+            "flip-vertical-2",
+            FlipVertical,
+            Key::V.with(Shift),
+        ),
+    ];
     if e.can_boolean() {
         let operations = Operation::ALL
             .into_iter()
@@ -313,17 +356,25 @@ fn items(
         };
         items.push(item(label, "scan", Mask));
     }
+    if !touch {
+        items.extend([
+            shortcut("undo", "undo-2", Undo, Key::Z.with(Secondary)),
+            shortcut("redo", "redo-2", Redo, Key::Z.with(Secondary).with(Shift)),
+            separator(),
+        ]);
+    }
     items.extend([
-        item("undo", "undo-2", Undo).shortcut(Key::Z.with(Secondary)),
-        item("redo", "redo-2", Redo).shortcut(Key::Z.with(Secondary).with(Shift)),
-        separator(),
-        item("cut", "scissors", Cut).shortcut(Key::X.with(Secondary)),
-        item("copy", "copy", Copy).shortcut(Key::C.with(Secondary)),
-        item("paste", "clipboard", Paste).shortcut(Key::V.with(Secondary)),
-        item("paste-in-place", "clipboard-paste", PasteInPlace)
-            .shortcut(Key::V.with(Secondary).with(Shift)),
-        item("duplicate", "copy-plus", Duplicate).shortcut(Key::D.with(Secondary)),
-        item("rename", "pencil", Rename).shortcut(Key::F2),
+        shortcut("cut", "scissors", Cut, Key::X.with(Secondary)),
+        shortcut("copy", "copy", Copy, Key::C.with(Secondary)),
+        shortcut("paste", "clipboard", Paste, Key::V.with(Secondary)),
+        shortcut(
+            "paste-in-place",
+            "clipboard-paste",
+            PasteInPlace,
+            Key::V.with(Secondary).with(Shift),
+        ),
+        shortcut("duplicate", "copy-plus", Duplicate, Key::D.with(Secondary)),
+        shortcut("rename", "pencil", Rename, Key::F2.into()),
         MenuItem::action(t("component-save-local"), move |cx| {
             crate::assets::save_selection(app, cx)
         })
@@ -338,11 +389,16 @@ fn items(
         } else {
             "layout-enable"
         };
-        items.push(item(label, "columns-3", AutoLayout).shortcut(Key::A.with(Shift)));
+        items.push(shortcut(label, "columns-3", AutoLayout, Key::A.with(Shift)));
     }
     items.extend([
-        item("group", "group", Group).shortcut(Key::G.with(Secondary)),
-        item("ungroup", "ungroup", Ungroup).shortcut(Key::G.with(Secondary).with(Shift)),
+        shortcut("group", "group", Group, Key::G.with(Secondary)),
+        shortcut(
+            "ungroup",
+            "ungroup",
+            Ungroup,
+            Key::G.with(Secondary).with(Shift),
+        ),
         MenuItem::submenu(t("arrange"), order),
         MenuItem::submenu(t("align-distribute"), layout),
         MenuItem::submenu(t("flip"), flips),
@@ -351,15 +407,12 @@ fn items(
     if e.vector_edit.is_some() {
         items.push(super::vector::menu(app));
     }
-    let selected = Copy.enabled(studio);
     if studio.gesture.inactive_layer.is_some() || selected {
         items.extend([
             separator(),
             toggle(app, studio, false),
             toggle(app, studio, true),
-            item("delete", "trash-2", Delete)
-                .shortcut(Key::Delete)
-                .destructive(true),
+            shortcut("delete", "trash-2", Delete, Key::Delete.into()).destructive(true),
         ]);
     }
     if selected && e.pages.entries.len() > 1 {
@@ -373,58 +426,96 @@ pub fn menu(app: App, cx: &mut Context<'_>, target: impl IntoElement, source: Me
         MenuTarget::Canvas => (app.picker.context, app.picker.position),
         MenuTarget::Layers(_) => (cx.signal(false), cx.signal(Origin::default())),
     };
-    div()
-        .relative()
-        .items_stretch()
-        .child(target)
-        .on_context_menu(move |&event, cx| {
-            if !cx.read(app.state)?.gesture.idle() {
-                return Ok(());
+    let open_layers = move |cx: &mut Context<'_>, id, at| {
+        cx.update_in_place(app.state, |s| context_target(s, id))?;
+        clipboard::refresh(app, cx)?;
+        cx.set(point, at)?;
+        cx.set(open, true)
+    };
+    let mut root = div().relative().items_stretch().child(target);
+    if app.home.mobile()
+        && let MenuTarget::Layers(menu) = source
+    {
+        // Touch points are view-local, while the menu is anchored inside the list.
+        let origin = std::rc::Rc::new(Cell::new(Origin::default()));
+        let bounds = origin.clone();
+        root = root
+            .paint(move |cx| {
+                bounds.set(cx.view_bounds().origin);
+                Ok(())
+            })
+            .on_frame_when(menu.held.map(Option::is_some), move |_, cx| {
+                let Some((id, at)) = cx.update_in_place(menu.held, Option::take)? else {
+                    return Ok(());
+                };
+                if !cx.read(app.state)?.gesture.idle() {
+                    return Ok(());
+                }
+                let start = origin.get();
+                let local = Origin {
+                    x: at.x - start.x,
+                    y: at.y - start.y,
+                };
+                app.after_input(cx, move |cx| open_layers(cx, Some(id), local))
+            });
+    }
+    root.on_context_menu(move |&event, cx| {
+        if !cx.read(app.state)?.gesture.idle() {
+            return Ok(());
+        }
+        app.after_input(cx, move |cx| match source {
+            MenuTarget::Canvas => super::interaction::open_menu(app, Some(&event), cx),
+            MenuTarget::Layers(menu) => {
+                let row = *cx.read(menu.hovered)?;
+                let id = cx
+                    .read(app.state)?
+                    .editor()
+                    .and_then(|e| e.layer_rows(&e.scene_index()).get(row?).map(|row| row.id));
+                open_layers(cx, id, event.local_position())
             }
-            app.after_input(cx, move |cx| match source {
-                MenuTarget::Canvas => super::interaction::open_menu(app, Some(&event), cx),
-                MenuTarget::Layers(hovered) => {
-                    let row = *cx.read(hovered)?;
-                    cx.update_in_place(app.state, |s| {
-                        let id = s.editor().and_then(|e| {
-                            e.layer_rows(&e.scene_index()).get(row?).map(|row| row.id)
-                        });
-                        context_target(s, id);
-                    })?;
-                    clipboard::refresh(app, cx)?;
-                    cx.set(point, event.local_position())?;
-                    cx.set(open, true)
-                }
-            })
         })
-        .child_when(open, move || {
-            component(move |cx| {
-                let pos = *cx.read(point).expect("menu position");
-                let (picker, trigger) = match source {
-                    MenuTarget::Canvas => app.picker.command(cx),
-                    MenuTarget::Layers(_) => None,
+    })
+    .child_when(open, move || {
+        component(move |cx| {
+            let mut pos = *cx.read(point).expect("menu position");
+            let (picker, trigger) = match source {
+                MenuTarget::Canvas => app.picker.command(cx),
+                MenuTarget::Layers(_) => None,
+            }
+            .unzip();
+            let (kind, entries) = items(app, cx, source, picker);
+            let root = Cell::new(trigger);
+            let mut menu = kind.at_pointer(app, entries, open);
+            if app.home.mobile() && matches!(source, MenuTarget::Canvas) {
+                // Keep the scrollable menu and its submenus above the system gesture bar.
+                let size = cx.read(app.state).expect("workspace").gesture.size.get();
+                let height = size.height.get();
+                let limit = (height - 24.).clamp(64., 464.);
+                if pos.y.get() > height / 2. {
+                    pos.y = pos.y.max(px(limit + 12.));
+                    menu = menu.placement(solor::OverlayPlacement::Above);
+                } else {
+                    pos.y = pos.y.min(px((height - limit - 12.).max(0.)));
                 }
-                .unzip();
-                let (kind, entries) = items(app, cx, source, picker);
-                let root = Cell::new(trigger);
-                let menu = kind
-                    .at_pointer(app, entries, open)
-                    .on_open_change(move |visible, cx| {
-                        if !visible && matches!(source, MenuTarget::Canvas) {
-                            app.picker.finish(cx)?;
-                        }
-                        Ok(())
-                    })
-                    .decorate(move |panel, _| {
-                        // Only the root menu owns the layer picker.
-                        let panel = if let Some(trigger) = root.take() {
-                            trigger.attach(app, panel, kind)
-                        } else {
-                            panel
-                        };
-                        kind.panel(panel, open)
-                    });
-                div().absolute().left(pos.x + px(4.)).top(pos.y).child(menu)
-            })
+                menu = menu.max_height(px(limit));
+            }
+            let menu = menu
+                .on_open_change(move |visible, cx| {
+                    if !visible && matches!(source, MenuTarget::Canvas) {
+                        app.picker.finish(cx)?;
+                    }
+                    Ok(())
+                })
+                .decorate(move |panel, _| {
+                    // Only the root menu owns the layer picker.
+                    let panel = if let Some(trigger) = root.take() {
+                        trigger.attach(app, panel, kind)
+                    } else {
+                        panel
+                    };
+                    kind.panel(panel, open)
+                });
+            div().absolute().left(pos.x + px(4.)).top(pos.y).child(menu)
         })
+    })
 }

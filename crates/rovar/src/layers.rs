@@ -20,7 +20,9 @@ use solor::{
 use solor_widgets::Tooltip;
 use std::rc::Rc;
 
-const ROW: f32 = 36.;
+fn row_height(app: App) -> f32 {
+    if app.home.mobile() { 44. } else { 36. }
+}
 
 fn moved(start: Origin, event: &PointerEvent) -> bool {
     let at = event.sample.position;
@@ -200,7 +202,7 @@ fn control(app: App, cx: &mut Context<'_>, model: Signal<Layer>, visibility: boo
     ui::hint(
         state.map(|s| SharedString::from(t(s.label))),
         center()
-            .size(px(22.))
+            .size(px(if app.home.mobile() { 36. } else { 22. }))
             .rounded(px(7.))
             .flex_shrink(0.)
             .cursor(state.map(|s| {
@@ -220,7 +222,10 @@ fn control(app: App, cx: &mut Context<'_>, model: Signal<Layer>, visibility: boo
             .opacity(opacity)
             .bg(hover.map(move |over| if *over { alpha(c.text, 24) } else { rgba(0) }))
             .on_hover(move |over, cx| cx.set(hover, over && !cx.read(state)?.inherited))
-            .child(ui::icon(icon_name, 14.))
+            .child(ui::icon(
+                icon_name,
+                if app.home.mobile() { 16. } else { 14. },
+            ))
             .on_pointer_down(|_, _| Ok(()))
             .on_click(move |cx| {
                 if cx.read(state)?.inherited {
@@ -236,15 +241,24 @@ fn control(app: App, cx: &mut Context<'_>, model: Signal<Layer>, visibility: boo
     )
 }
 
+#[derive(Clone, Copy)]
+pub struct LayerMenu {
+    pub hovered: Signal<Option<usize>>,
+    pub held: Signal<Option<(usize, Origin)>>,
+}
+
 fn layer(
     app: App,
     cx: &mut Context<'_>,
     scene: Signal<Option<Scene>>,
     index: usize,
-    hovered: Signal<Option<usize>>,
+    menu: LayerMenu,
+    multiple: Signal<bool>,
     scroll: ListScrollHandle,
 ) -> Div {
     let c = app.colors;
+    let touch = app.home.mobile();
+    let hovered = menu.hovered;
     let model = cx
         .derived(move |r| {
             let Some(editor) = r.read(app.state)?.editor() else {
@@ -337,105 +351,149 @@ fn layer(
             }
         })
         .expect("layer toggle");
-    let item =
-        row()
-            .h(px(ROW))
-            .pl(model.map(|m| px(6. + m.depth as f32 * 16.)))
-            .pr(px(6.))
-            .gap(px(7.))
-            .rounded(px(10.))
-            .bg(bg)
-            .border(px(1.))
-            .border_color(model.map(move |m| {
-                if m.selected {
-                    alpha(c.accent, 55)
-                } else {
-                    rgba(0)
-                }
-            }))
-            .on_hover(move |over, cx| {
-                if over || *cx.read(hovered)? == Some(index) {
-                    cx.set(hovered, over.then_some(index))?;
-                }
-                Ok(())
-            })
-            .child(
-                center()
-                    .size(px(16.))
-                    .flex_shrink(0.)
-                    .cursor_pointer()
-                    .text_color(c.muted)
-                    .opacity(model.map(|m| if m.parent { 1. } else { 0. }))
-                    .child(ui::icon(fold, 13.))
-                    .on_pointer_down(|_, _| Ok(()))
-                    .on_click(move |cx| {
-                        let id = cx.read(model)?.id;
-                        if !cx.read(model)?.parent {
-                            return Ok(());
+    let picture = ui::icon(picture, 16.)
+        .text_color(model.map(move |m| if m.selected { c.accent } else { c.muted }));
+    let item = row()
+        .h(px(row_height(app)))
+        .pl(model.map(move |m| {
+            if touch {
+                px(2. + m.depth.min(5) as f32 * 10.)
+            } else {
+                px(6. + m.depth as f32 * 16.)
+            }
+        }))
+        .pr(px(if touch { 2. } else { 6. }))
+        .gap(px(if touch { 3. } else { 7. }))
+        .rounded(px(10.))
+        .bg(bg)
+        .border(px(1.))
+        .border_color(model.map(move |m| {
+            if m.selected {
+                alpha(c.accent, 55)
+            } else {
+                rgba(0)
+            }
+        }))
+        .on_hover(move |over, cx| {
+            if over || *cx.read(hovered)? == Some(index) {
+                cx.set(hovered, over.then_some(index))?;
+            }
+            Ok(())
+        })
+        .child(
+            center()
+                .size(px(if touch { 30. } else { 16. }))
+                .flex_shrink(0.)
+                .cursor_pointer()
+                .text_color(c.muted)
+                .opacity(model.map(|m| if m.parent { 1. } else { 0. }))
+                .child(ui::icon(fold, 13.))
+                .on_pointer_down(|_, _| Ok(()))
+                .on_click(move |cx| {
+                    let id = cx.read(model)?.id;
+                    if !cx.read(model)?.parent {
+                        return Ok(());
+                    }
+                    cx.update_in_place(app.state, |s| {
+                        if let Some(e) = s.editor_mut()
+                            && !e.layer_tree.folded.remove(&id)
+                        {
+                            e.layer_tree.folded.insert(id);
                         }
-                        cx.update_in_place(app.state, |s| {
-                            if let Some(e) = s.editor_mut()
-                                && !e.layer_tree.folded.remove(&id)
-                            {
-                                e.layer_tree.folded.insert(id);
-                            }
-                        })
-                    }),
-            )
-            .child(
-                row()
-                    .h_full()
-                    .flex_1()
-                    .min_w(px(0.))
-                    .gap(px(7.))
-                    .cursor(model.map(|m| {
-                        if m.hidden || m.locked {
-                            Cursor::Default
-                        } else {
-                            Cursor::Pointer
-                        }
-                    }))
-                    .font_weight(model.map(|m| if m.board { 500 } else { 400 }))
-                    .text_color(model.map(move |m| {
-                        if m.locked {
-                            c.muted
-                        } else if m.selected {
-                            c.accent
-                        } else {
-                            c.text
-                        }
-                    }))
-                    .child(ui::icon(picture, 16.).text_color(
-                        model.map(move |m| if m.selected { c.accent } else { c.muted }),
-                    ))
-                    .child(app.layers.label(app, cx, model))
-                    .child(
-                        center()
-                            .display(model.map(|m| ui::show(m.mask)))
-                            .bg(alpha(c.accent, 30))
-                            .text_color(c.accent)
-                            .text_size(px(10.))
-                            .flex_shrink(0.)
-                            .min_w(px(40.))
-                            .px(px(5.))
-                            .h(px(18.))
-                            .rounded(px(4.))
-                            .child(text(t("mask-title")).truncate()),
-                    ),
-            )
-            .child(
-                row()
-                    .gap(px(2.))
-                    .flex_shrink(0.)
-                    .child(control(app, cx, model, false))
-                    .child(control(app, cx, model, true)),
-            );
-    app.layers.row(app, cx, item, model, index, scroll)
+                    })
+                }),
+        )
+        .child(
+            row()
+                .h_full()
+                .flex_1()
+                .min_w(px(0.))
+                .gap(px(7.))
+                .cursor(model.map(|m| {
+                    if m.hidden || m.locked {
+                        Cursor::Default
+                    } else {
+                        Cursor::Pointer
+                    }
+                }))
+                .font_weight(model.map(|m| if m.board { 500 } else { 400 }))
+                .text_color(model.map(move |m| {
+                    if m.locked {
+                        c.muted
+                    } else if m.selected {
+                        c.accent
+                    } else {
+                        c.text
+                    }
+                }))
+                .when(touch, |row| {
+                    // Leave the label to the list's native touch scrolling.
+                    // Only a selected layer's grip captures a drag.
+                    let grip = center()
+                        .display(model.map(|m| ui::show(m.selected)))
+                        .h_full()
+                        .w(px(32.))
+                        .flex_shrink(0.)
+                        .child(icon("grip-vertical", 18.));
+                    let row = row
+                        .child(
+                            app.layers
+                                .drag_source(app, grip, model, index, scroll.clone()),
+                        )
+                        .on_click(move |cx| {
+                            app.layers.press(
+                                app,
+                                cx.read(model)?.id,
+                                None,
+                                *cx.read(multiple)?,
+                                cx,
+                            )?;
+                            Ok(())
+                        });
+                    ui::on_long_press(app, row, move |at, cx| {
+                        let id = cx.read(model, |m| m.id)?;
+                        cx.set(menu.held, Some((id, at)))
+                    })
+                })
+                .child(picture.display(model.map(move |m| ui::show(!touch || !m.selected))))
+                .child(app.layers.label(app, cx, model))
+                .child(
+                    center()
+                        .display(model.map(|m| ui::show(m.mask)))
+                        .bg(alpha(c.accent, 30))
+                        .text_color(c.accent)
+                        .text_size(px(10.))
+                        .flex_shrink(0.)
+                        .min_w(px(40.))
+                        .px(px(5.))
+                        .h(px(18.))
+                        .rounded(px(4.))
+                        .child(text(t("mask-title")).truncate()),
+                ),
+        )
+        .child(
+            row()
+                .gap(px(2.))
+                .flex_shrink(0.)
+                .child(control(app, cx, model, false))
+                .child(control(app, cx, model, true)),
+        );
+    let item = if touch {
+        item
+    } else {
+        app.layers.drag_source(app, item, model, index, scroll)
+    };
+    item.child(app.layers.insertion(app, cx, model))
 }
 
 fn list(app: App, cx: &mut Context<'_>, cache: Rc<ui::panels::Cache>) -> Div {
     let c = app.colors;
-    let hovered = cx.signal(None);
+    let menu = LayerMenu {
+        hovered: cx.signal(None),
+        held: cx.signal(None),
+    };
+    let touch = app.home.mobile();
+    let multiple = cx.signal(false);
     let scene = app
         .state
         .derived(cx, |s| s.editor().map(|e| Scene(e.scene_index())))
@@ -470,10 +528,10 @@ fn list(app: App, cx: &mut Context<'_>, cache: Rc<ui::panels::Cache>) -> Div {
     })
     .expect("selection reveal");
     let mut actions = row()
-        .h(px(36.))
+        .h(px(if touch { 48. } else { 36. }))
         .flex_shrink(0.)
         .mx(px(4.))
-        .gap(px(4.))
+        .gap(px(if touch { 0. } else { 4. }))
         .px(px(4.))
         .rounded(px(10.))
         .bg(alpha(c.text, 6));
@@ -484,22 +542,23 @@ fn list(app: App, cx: &mut Context<'_>, cache: Rc<ui::panels::Cache>) -> Div {
         ("arrow-down", "lower-hint", Edit::Lower),
         ("pencil", "rename-hint", Edit::Rename),
     ] {
-        actions = actions.child(ui::hint(
-            t(label),
-            button(cx, c, name, 15.)
-                .size(px(28.))
-                .rounded(px(8.))
-                .opacity(
-                    app.state
-                        .map(move |s| if command.enabled(s) { 1. } else { 0.3 }),
-                )
-                .on_click(move |cx| command.run(app, cx)),
-        ));
+        let action = button(cx, c, name, if touch { 17. } else { 15. })
+            .rounded(px(8.))
+            .opacity(
+                app.state
+                    .map(move |s| if command.enabled(s) { 1. } else { 0.3 }),
+            )
+            .on_click(move |cx| command.run(app, cx));
+        actions = if touch {
+            actions.child(ui::wide_hint(t(label), action.h(px(44.))))
+        } else {
+            actions.child(ui::hint(t(label), action.size(px(28.))))
+        };
     }
     let handle = scroll.clone();
-    let list = uniform_list(rows, px(ROW), move |r| {
+    let list = uniform_list(rows, px(row_height(app)), move |r| {
         let scroll = handle.clone();
-        component(move |cx| layer(app, cx, scene, r, hovered, scroll))
+        component(move |cx| layer(app, cx, scene, r, menu, multiple, scroll))
     })
     .scroll_handle(&scroll)
     .w_full()
@@ -514,7 +573,7 @@ fn list(app: App, cx: &mut Context<'_>, cache: Rc<ui::panels::Cache>) -> Div {
         .child(
             row()
                 .px(px(8.))
-                .h(px(26.))
+                .h(px(if touch { 40. } else { 26. }))
                 .text_size(px(11.))
                 .flex_shrink(0.)
                 .gap(px(6.))
@@ -529,6 +588,19 @@ fn list(app: App, cx: &mut Context<'_>, cache: Rc<ui::panels::Cache>) -> Div {
                     .text_color(c.muted)
                     .flex_1(),
                 )
+                .when(touch, |row| {
+                    row.child(ui::hint(
+                        t("layer-multi-select"),
+                        button(cx, c, "list-checks", 18.)
+                            .label(t("layer-multi-select"))
+                            .size(px(40.))
+                            .bg(multiple.map(move |on| if *on { c.selected } else { rgba(0) }))
+                            .text_color(
+                                multiple.map(move |on| if *on { c.accent } else { c.muted }),
+                            )
+                            .on_click(move |cx| cx.update(multiple, |v| *v = !*v)),
+                    ))
+                })
                 .child(ui::hint(
                     app.state.map(|s| {
                         solor::SharedString::from(t(
@@ -540,6 +612,7 @@ fn list(app: App, cx: &mut Context<'_>, cache: Rc<ui::panels::Cache>) -> Div {
                         ))
                     }),
                     button(cx, c, "list-collapse", 16.)
+                        .when(touch, |b| b.size(px(40.)))
                         .text_color(c.muted)
                         .on_click(move |cx| {
                             cx.update_in_place(app.state, |s| {
@@ -561,7 +634,7 @@ fn list(app: App, cx: &mut Context<'_>, cache: Rc<ui::panels::Cache>) -> Div {
         )
         .child(empty(c, "layers", t("layers-empty")).display(rows.map(|n| ui::show(*n == 0))))
         .child(
-            context_menu(app, cx, list, MenuTarget::Layers(hovered))
+            context_menu(app, cx, list, MenuTarget::Layers(menu))
                 .display(rows.map(|n| ui::show(*n > 0)))
                 .flex_1()
                 .min_h(px(0.))
@@ -605,16 +678,19 @@ pub fn sidebar(app: App, cx: &mut Context<'_>) -> Div {
                         .rounded(px(12.))
                         .child(
                             segment(cx, c, layers, "layers", t("layers"))
+                                .when(app.home.mobile(), |b| b.h(px(40.)))
                                 .on_click(move |cx| app.show_assets(cx, false)),
                         )
                         .child(
                             segment(cx, c, assets, "box", t("assets"))
+                                .when(app.home.mobile(), |b| b.h(px(40.)))
                                 .on_click(move |cx| app.show_assets(cx, true)),
                         ),
                 )
                 .child(ui::hint(
                     t("collapse-sidebar"),
                     button(cx, c, "chevrons-left", 16.)
+                        .when(app.home.mobile(), |b| b.size(px(42.)))
                         .text_color(c.muted)
                         .on_click(move |cx| app.toggle_panel(Side::Left, cx)),
                 ));

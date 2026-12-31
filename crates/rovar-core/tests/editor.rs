@@ -16,6 +16,163 @@ fn measure(text: &Text, _: f32) -> [f32; 2] {
 }
 
 #[test]
+fn session_keeps_each_page_center_after_rotation_and_reopen() -> anyhow::Result<()> {
+    let mut document = Document::single(Page::<Asset>::empty("A".into()));
+    document.pages.push(Page::empty("B".into()));
+    let first = document.pages[0].id.clone();
+    let second = document.pages[1].id.clone();
+    let (_, mut editor) = Editor::open_document(document.clone());
+    editor.view.restore([15., -40., 0.5]);
+    let portrait = point(800., 1280.);
+    let landscape = point(1280., 800.);
+    assert!(editor.resize_page_views(portrait));
+    let a = editor.view.unproject(portrait * 0.5);
+    editor.switch_page(&second, measure)?;
+    editor.view.restore([-120., 60., 2.]);
+    let b = editor.view.unproject(portrait * 0.5);
+    let session = serde_json::to_vec(&editor.page_views())?;
+    let (_, mut editor) = Editor::open_with_views(document, serde_json::from_slice(&session)?);
+    assert!(editor.resize_page_views(landscape));
+    assert!(!editor.resize_page_views(landscape));
+    assert_eq!(editor.view.unproject(landscape * 0.5), b);
+    editor.switch_page(&first, measure)?;
+    assert_eq!(editor.view.unproject(landscape * 0.5), a);
+    editor.resize_page_views(portrait);
+    assert_eq!(editor.view.state(), [15., -40., 0.5]);
+    Ok(())
+}
+
+#[test]
+fn first_layout_frames_unsaved_pages_and_preserves_saved_ones() -> anyhow::Result<()> {
+    let mut doc = Document::single(Page::<Asset>::empty("Artwork".into()));
+    let art = Rect {
+        x: -2300.,
+        y: 600.,
+        width: 800.,
+        height: 400.,
+    };
+    doc.pages[0].shapes.push(Shape::named(
+        uuid::Uuid::new_v4(),
+        "Background".into(),
+        1,
+        None,
+        ShapeKind::Rectangle,
+        art,
+    ));
+    doc.pages[0].next_id = 2;
+    let (_, mut board) = Editor::open_document(Document::single(Page::empty("Frame".into())));
+    let id = board.add_artboard(art, "Frame".into());
+    board.add_shape(Shape::named(
+        uuid::Uuid::new_v4(),
+        "Child".into(),
+        0,
+        Some(id),
+        ShapeKind::Rectangle,
+        Rect {
+            x: 10.,
+            y: 30.,
+            width: 20.,
+            height: 20.,
+        },
+    ));
+    doc.pages.push(board.resolved_page(measure)?);
+    let second = doc.pages[1].id.clone();
+    let mut saved = rovar_core::pages::PageViews::default();
+    let size = point(1000., 760.);
+    let insets = (280., 120.);
+    let (_, mut editor) = Editor::open_document(doc.clone());
+    editor.frame_new_pages(size, insets);
+    editor.resize_page_views(size);
+    let initial = editor.view;
+    assert_eq!(initial.project(point(-1900., 800.)), point(580., 364.));
+    assert!(initial.project(point(art.x, art.y)).x >= insets.0);
+    editor.switch_page(&second, measure)?;
+    assert_eq!(editor.view, initial);
+    editor.view = Default::default();
+    editor.frame_new_pages(size, insets);
+    assert_eq!(editor.view.state(), [0., 0., 1.]);
+
+    let custom = [55., -25., 1.5];
+    saved.pages.insert(doc.pages[0].id.clone(), custom);
+    saved.pages.insert(second.clone(), [0., 0., 1.]);
+    let (_, mut editor) = Editor::open_with_views(doc, saved);
+    editor.frame_new_pages(size, insets);
+    assert_eq!(editor.view.state(), custom);
+    editor.switch_page(&second, measure)?;
+    assert_eq!(editor.view, initial);
+    Ok(())
+}
+
+#[test]
+fn nested_group_bounds_use_only_members_and_include_hidden_children() -> anyhow::Result<()> {
+    let page = Page::<Asset>::empty("Page".into());
+    let (_, mut editor) = Editor::open_document(Document::single(page));
+    let frame = Rect {
+        x: 100.,
+        y: 50.,
+        width: 500.,
+        height: 400.,
+    };
+    let board = editor.add_artboard(frame, "Frame".into());
+    let mut add = |x, y| {
+        editor.add_shape(Shape::named(
+            uuid::Uuid::new_v4(),
+            "Item".into(),
+            0,
+            None,
+            ShapeKind::Rectangle,
+            Rect {
+                x,
+                y,
+                width: 40.,
+                height: 20.,
+            },
+        ))
+    };
+    let first = add(120., 70.);
+    let second = add(180., 120.);
+    let third = add(300., 100.);
+    let _sibling = add(540., 380.);
+    editor.select_layers([first, second].into());
+    let inner = editor
+        .group_selection("Inner".into(), GroupKind::Group)
+        .unwrap();
+    editor.select_layers([inner, third].into());
+    let outer = editor
+        .group_selection("Outer".into(), GroupKind::Group)
+        .unwrap();
+    let mut page = editor.resolved_page(measure)?;
+    page.shapes
+        .iter_mut()
+        .find(|s| s.id == second)
+        .unwrap()
+        .layer
+        .hidden = true;
+    let bounds = |id| rovar_core::components::bounds(&page, id);
+    assert_eq!(bounds(board), Some(frame));
+    assert_eq!(
+        bounds(inner),
+        Some(Rect {
+            x: 120.,
+            y: 70.,
+            width: 100.,
+            height: 70.
+        })
+    );
+    assert_eq!(
+        bounds(outer),
+        Some(Rect {
+            x: 120.,
+            y: 70.,
+            width: 220.,
+            height: 70.
+        })
+    );
+    assert_eq!(bounds(usize::MAX), None);
+    Ok(())
+}
+
+#[test]
 fn edit_across_pages_and_reopen() -> anyhow::Result<()> {
     let page = Page::<Asset>::empty("Page 1".into());
     let first = page.id.clone();

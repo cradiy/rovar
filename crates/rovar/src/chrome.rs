@@ -3,6 +3,7 @@ use crate::{
     home,
     ui::{Menu, Palette, alpha, button, center, icon, menu_button, row},
 };
+use rovar_i18n::t;
 use solor::{
     Context, Div, Instant, ScrollHandle, SharedString, Signal, Styled, div,
     layout::{Origin, Size},
@@ -27,7 +28,7 @@ pub enum Mode {
 
 impl Mode {
     pub fn from_config(config: &serde_json::Value) -> Self {
-        if cfg!(target_family = "wasm") {
+        if cfg!(any(target_family = "wasm", target_os = "android")) {
             return Self::Hidden;
         }
         if !cfg!(target_os = "linux") {
@@ -120,7 +121,7 @@ pub fn language_button(app: App) -> Div {
         app,
         Menu::Language,
         row()
-            .h(px(30.))
+            .h(px(if app.home.mobile() { 42. } else { 30. }))
             .px(px(8.))
             .gap(px(8.))
             .child(icon("languages", 16.))
@@ -147,6 +148,10 @@ fn tab_marker(app: App, index: Signal<usize>, cx: &mut Context<'_>) -> solor::La
 
 pub fn titlebar(app: App, cx: &mut Context<'_>) -> Div {
     let c = app.colors;
+    let touch = app.home.mobile();
+    let tab_min = if touch { 152. } else { TAB_MIN };
+    let tab_height = if touch { 42. } else { 39. };
+    let add = if touch { 42. } else { ADD };
     let tabs = app.headers;
     let logo_hover = cx.signal(false);
     let home_hover = cx.signal(false);
@@ -166,7 +171,7 @@ pub fn titlebar(app: App, cx: &mut Context<'_>) -> Div {
         .expect("tabs");
     let last = Cell::new(None);
     let strip = TabStrip::new(tabs)
-        .min_w(count.map(|n| px(*n as f32 * (TAB_MIN + GAP) + ADD)))
+        .min_w(count.map(move |n| px(*n as f32 * (tab_min + GAP) + add)))
         .active(active)
         .on_select(move |id, cx| {
             let now = Instant::now();
@@ -202,8 +207,9 @@ pub fn titlebar(app: App, cx: &mut Context<'_>) -> Div {
             let close_path = path.clone();
             let body = row()
                 .w(state.width)
-                .h(px(39.))
-                .px(px(12.))
+                .h(px(tab_height))
+                .pl(px(12.))
+                .pr(px(if touch { 4. } else { 12. }))
                 .gap(px(8.))
                 .text_color(
                     state
@@ -214,14 +220,15 @@ pub fn titlebar(app: App, cx: &mut Context<'_>) -> Div {
                 .child(
                     div().flex_1().min_w(px(0.)).child(
                         text(header.map(|h| h.title.clone()))
-                            .text_size(px(12.))
+                            .text_size(px(if touch { 13. } else { 12. }))
                             .truncate(),
                     ),
                 )
                 .child(tab_marker(app, state.index, cx))
                 .child(
-                    button(cx, c, "x", 12.)
-                        .size(px(20.))
+                    button(cx, c, "x", if touch { 15. } else { 12. })
+                        .size(px(if touch { 36. } else { 20. }))
+                        .label(t("close"))
                         .rounded(px(4.))
                         .on_pointer_down(|_, _| Ok(()))
                         .on_click(move |cx| app.close(cx, &close_path)),
@@ -232,13 +239,13 @@ pub fn titlebar(app: App, cx: &mut Context<'_>) -> Div {
         .render_preview(move |tab, cx| home::tab_preview(app, cx, tab.id.as_str()))
         .middle_click_close(true)
         .reorderable(true)
-        .min_tab_width(px(TAB_MIN))
+        .min_tab_width(px(tab_min))
         .max_tab_width(px(224.))
         .chrome_wings(true)
         .style_with(move |s| {
             s.root_bg = rgba(0).into();
-            s.height = px(39.);
-            s.tab_height = px(39.);
+            s.height = px(tab_height);
+            s.tab_height = px(tab_height);
             s.root_gap = px(GAP);
             s.track_gap = px(GAP);
             s.track_padding_x = px(0.);
@@ -250,7 +257,7 @@ pub fn titlebar(app: App, cx: &mut Context<'_>) -> Div {
             s.tab_selected.fg = c.text;
             s.tab_hover.bg = c.panel.into();
             s.tab_hover.fg = c.muted;
-            s.add_size = px(ADD);
+            s.add_size = px(add);
             s.add_radius = px(6.);
             s.add_rest.fg = c.text;
             s.add_rest.bg = rgba(0).into();
@@ -284,14 +291,14 @@ pub fn titlebar(app: App, cx: &mut Context<'_>) -> Div {
         if let Some(index) = index.filter(|&i| i < count)
             && let Err(error) = scroll.scroll_to_reveal(
                 Origin {
-                    x: px(index as f32 * (TAB_MIN + GAP)),
+                    x: px(index as f32 * (tab_min + GAP)),
                     y: px(0.),
                 },
                 Size {
                     width: px(if index + 1 == count {
-                        TAB_MIN + GAP + ADD
+                        tab_min + GAP + add
                     } else {
-                        TAB_MIN
+                        tab_min
                     }),
                     height: px(1.),
                 },
@@ -316,6 +323,8 @@ pub fn titlebar(app: App, cx: &mut Context<'_>) -> Div {
         .rounded(px(8.))
         .h(px(32.))
         .w(px(36.))
+        .when(touch, |b| b.size(px(42.)))
+        .label(t("home-title"))
         .flex_shrink(0.)
         .cursor_pointer()
         .bg(home_background)
@@ -331,7 +340,7 @@ pub fn titlebar(app: App, cx: &mut Context<'_>) -> Div {
             app,
             Menu::Application,
             center()
-                .size(px(32.))
+                .size(px(if touch { 42. } else { 32. }))
                 .flex_shrink(0.)
                 .rounded(px(8.))
                 .bg(logo_hover.map(move |over| if *over { alpha(c.text, 8) } else { rgba(0) }))
@@ -344,7 +353,7 @@ pub fn titlebar(app: App, cx: &mut Context<'_>) -> Div {
                 .min_w(px(0.))
                 .flex_1()
                 .ml(px(2.))
-                .mt(px(8.))
+                .mt(px(if touch { 4. } else { 8. }))
                 .overflow_x_auto()
                 .scrollbar_width(px(0.))
                 .track_scroll(&track)
@@ -367,16 +376,23 @@ pub fn titlebar(app: App, cx: &mut Context<'_>) -> Div {
         )
         .child({
             let action = |cx: &mut Context<'_>, redo| {
-                button(cx, c, if redo { "redo-2" } else { "undo-2" }, 14.)
-                    .text_color(app.state.map(move |s| {
-                        let cmd = if redo {
-                            crate::canvas::Edit::Redo
-                        } else {
-                            crate::canvas::Edit::Undo
-                        };
-                        if cmd.enabled(s) { c.text } else { c.muted }
-                    }))
-                    .on_click(move |cx| app.history(cx, redo))
+                button(
+                    cx,
+                    c,
+                    if redo { "redo-2" } else { "undo-2" },
+                    if touch { 18. } else { 14. },
+                )
+                .label(t(if redo { "redo" } else { "undo" }))
+                .when(touch, |b| b.size(px(42.)))
+                .text_color(app.state.map(move |s| {
+                    let cmd = if redo {
+                        crate::canvas::Edit::Redo
+                    } else {
+                        crate::canvas::Edit::Undo
+                    };
+                    if cmd.enabled(s) { c.text } else { c.muted }
+                }))
+                .on_click(move |cx| app.history(cx, redo))
             };
             // Keep the tab track the same width when the editor actions appear.
             row()

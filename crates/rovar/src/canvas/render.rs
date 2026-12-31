@@ -5,9 +5,10 @@ mod effects;
 mod guides;
 mod path;
 mod preview;
+pub(crate) use preview::COVER_PADDING;
 mod vector;
 pub(super) use preview::rasterize;
-pub use preview::render as preview;
+pub use preview::{board_previews, render as preview};
 
 use super::{
     Gesture,
@@ -664,14 +665,20 @@ pub fn paint(app: App, cx: &mut PaintContext<'_>) -> Result<()> {
 pub fn present(
     cx: &mut PaintContext<'_>,
     editor: &Canvas,
-    root: usize,
+    root: Option<usize>,
     view: Viewport,
     scroll: &State,
     paragraphs: &typography::Cache,
     media: Surface<'_>,
 ) -> Result<()> {
-    let Some(rect) = editor.world_rect(root) else {
-        return Ok(());
+    let rect = if let Some(id) = root {
+        let Some(rect) = editor.world_rect(id) else {
+            return Ok(());
+        };
+        rect
+    } else {
+        // A boardless page can still contain artwork on the free canvas.
+        view.visible_rect(cx.size.width.get(), cx.size.height.get())
     };
     let index = editor.scene_index();
     let bounds = project(view, rect);
@@ -690,7 +697,7 @@ pub fn present(
     };
     let scene = Scene {
         index: &index,
-        root: Some(root),
+        root,
         viewport: rect,
         scroll,
     };
@@ -700,7 +707,7 @@ pub fn present(
         size(bounds.width, bounds.height),
         |cx| {
             frame.draw_all(cx, items)?;
-            for bar in scroll.bars(root, view.zoom) {
+            for bar in root.into_iter().flat_map(|id| scroll.bars(id, view.zoom)) {
                 let r = project(view, bar.bounds);
                 cx.fill_rounded_rect(
                     origin(r.origin()),

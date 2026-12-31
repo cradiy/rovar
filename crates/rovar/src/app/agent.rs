@@ -3,19 +3,24 @@ mod service;
 pub(super) use service::{Call, Service, service};
 
 use super::{App, Documents, Studio};
-use crate::{canvas, export::Host};
+use crate::{
+    canvas,
+    export::Host,
+    present::{Player, exit::Session},
+};
 use rovar_agent::{
     Command, Operation,
-    protocol::{Error, Reply, Result},
+    protocol::{self, Error, Reply, Request, Result},
     transport,
 };
 use serde_json::{Value, json};
-use solor::{AsyncContext, Context, Signal};
+use solor::{AsyncContext, Context, Instant, Signal};
 
 #[derive(Clone, Copy, PartialEq)]
 struct Ui {
     busy: bool,
     insets: (f32, f32),
+    player: Option<Signal<Option<Player>>>,
 }
 
 /// The workspace stays mounted behind settings and reports busy while covered.
@@ -29,6 +34,7 @@ impl Endpoint {
                 Ok(Ui {
                     busy: app.workspace_busy(r)? || *r.read(app.typing)?,
                     insets: *r.read(app.panels.insets)?,
+                    player: Some(app.player),
                 })
             })
             .expect("workspace controls");
@@ -41,6 +47,7 @@ impl Endpoint {
             None => Ok(Ui {
                 busy: true,
                 insets: (0., 0.),
+                player: None,
             }),
         }
     }
@@ -50,14 +57,19 @@ pub(super) fn start(
     cx: &mut Context<'_>,
     documents: Documents,
     handle: solor_platform::WindowHandle,
-) -> (Endpoint, async_channel::Sender<Call>) {
+) -> (Option<Endpoint>, async_channel::Sender<Call>) {
+    let (send, receive) = async_channel::bounded::<Call>(1);
+    if documents.home.is_phone() {
+        // A phone has no editor. Leave the shared service unpolled so it
+        // never opens an editing endpoint for the reader.
+        return (None, send);
+    }
     let endpoint = Endpoint(cx.signal(None));
     let service = documents.window.desktop.agent.clone();
     cx.spawn(move |_| async move {
         service.await;
         Ok(())
     });
-    let (send, receive) = async_channel::bounded::<Call>(1);
     cx.spawn(move |cx| async move {
         let mut client = Client {
             window: documents.window.id.to_string(),
@@ -72,7 +84,7 @@ pub(super) fn start(
         }
         Ok(())
     });
-    (endpoint, send)
+    (Some(endpoint), send)
 }
 
 struct Client {
@@ -89,6 +101,16 @@ fn closed(error: anyhow::Error) -> Error {
 
 fn editing(s: &Studio, index: usize) -> bool {
     s.tabs[index].editor().is_none() || s.tabs[index].pending_reload() || s.editing(index)
+}
+
+fn presentation(session: &Session) -> Value {
+    let (status, agent, remaining) = session.status(Instant::now());
+    json!({
+        "presentation_id":session.id,
+        "agent_name":agent,
+        "exit_status":status,
+        "remaining_seconds":remaining
+    })
 }
 
 fn tab_info(s: &Studio, index: usize, busy: bool) -> Value {
@@ -117,7 +139,7 @@ impl Client {
         })
     }
 
-    fn describe(&self, s: &Studio, ui: Ui) -> Value {
+    fn describe(&self, s: &Studio, ui: Ui, presenting: Option<Session>) -> Value {
         let mut sessions = Vec::new();
         for (i, tab) in s.tabs.iter().enumerate() {
             let Some(e) = tab.editor() else { continue };
@@ -128,9 +150,51 @@ impl Client {
             session["window_id"] = json!(self.window);
             session["tab_id"] = json!(tab.token);
             session["active"] = json!(s.active == Some(i));
+            if let Some(p) = presenting
+                .as_ref()
+                .filter(|p| p.tab == tab.token && s.active == Some(i))
+            {
+                session["presentation"] = presentation(p);
+            }
             sessions.push(session);
         }
         sessions.into()
+    }
+
+    fn request_exit(&self, cx: &AsyncContext, ui: Ui, request: &Request) -> Result<Value> {
+        let params: protocol::RequestPresentationExit = protocol::parse(request.params.clone())?;
+        let name = params.agent_name.trim();
+        if name.is_empty() || name.chars().count() > 32 || name.chars().any(char::is_control) {
+            return Err(Error::invalid(
+                "agent_name must be a single line of 1 to 32 characters",
+            ));
+        }
+        let token = cx
+            .read(self.documents.state, |s| {
+                let index = editor::session_index(s, request)?;
+                let tab = &s.tabs[index];
+                if s.active != Some(index) || tab.deleted {
+                    return Err(Error::new("SESSION_CLOSED", "No matching active session"));
+                }
+                Ok(tab.token)
+            })
+            .map_err(closed)??;
+        let ended = || {
+            Error::new(
+                "PRESENTATION_CLOSED",
+                "Call session.describe for the current presentation",
+            )
+        };
+        let player = ui.player.ok_or_else(ended)?;
+        cx.update_in_place(player, |player| {
+            let session = &mut player.as_mut().ok_or_else(ended)?.session;
+            if session.tab != token || session.id.to_string() != params.presentation_id {
+                return Err(ended());
+            }
+            session.request(name, Instant::now());
+            Ok(presentation(session))
+        })
+        .map_err(closed)?
     }
 
     async fn dispatch(
@@ -146,8 +210,20 @@ impl Client {
         ui.busy |= self.documents.window.transferring();
         let result = match command {
             Command::List { .. } => cx.read(state, |s| self.list(s, ui)).map_err(closed)?,
-            Command::Describe => cx.read(state, |s| self.describe(s, ui)).map_err(closed)?,
+            Command::Describe => {
+                let presenting = match ui.player {
+                    Some(player) => cx
+                        .read(player, |p| p.as_ref().map(|p| p.session.clone()))
+                        .map_err(closed)?,
+                    None => None,
+                };
+                cx.read(state, |s| self.describe(s, ui, presenting))
+                    .map_err(closed)?
+            }
             Command::Tab { operation, .. } => self.tab(cx, pending, operation, ui).await?,
+            Command::Edit(_) if request.method == "presentation.request_exit" => {
+                self.request_exit(cx, ui, request)?
+            }
             Command::Edit(imports) => {
                 if let Some(reply) = cx
                     .read(state, |s| editor::query(s, ui, request))
@@ -215,7 +291,7 @@ impl Client {
             Operation::Create(title) => {
                 let (index, item) = cx
                     .update_in_place(state, |s| {
-                        let item = s.create(title);
+                        let item = s.create(title, None);
                         (s.tabs.len() - 1, item)
                     })
                     .map_err(closed)?;
@@ -241,7 +317,7 @@ impl Client {
                 }
                 let index = self
                     .documents
-                    .open(cx, &path, imported)
+                    .open(cx, &path, imported, None)
                     .map_err(|e| Error::new("OPEN_FAILED", e.to_string()))?;
                 cx.read(state, |s| s.request(super::Request::Change))
                     .map_err(closed)?;

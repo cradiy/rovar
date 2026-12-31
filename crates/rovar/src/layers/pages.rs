@@ -16,7 +16,9 @@ use solor::{
 };
 use solor_widgets::MenuItem;
 
-const ROW: f32 = 34.;
+fn row_height(app: App) -> f32 {
+    if app.home.mobile() { 46. } else { 34. }
+}
 
 pub(crate) fn edit(
     app: App,
@@ -99,12 +101,12 @@ pub(super) struct Drag {
 }
 
 impl Drag {
-    fn update(&mut self, event: &PointerEvent, scroll: &ListScrollHandle) {
+    fn update(&mut self, app: App, event: &PointerEvent, scroll: &ListScrollHandle) {
         if self.position.is_none() && !super::moved(self.start, event) {
             return;
         }
         self.position = Some(ui::drag_origin(event, self.start));
-        self.slot = super::drop_row(event, self.from, ROW, scroll)
+        self.slot = super::drop_row(event, self.from, row_height(app), scroll)
             .map(|(row, above)| row + usize::from(!above));
     }
 }
@@ -159,6 +161,17 @@ impl Panel {
             .map(|p| p.page.id.clone()))
     }
 
+    fn rename(self, id: String, cx: &mut Context<'_>) -> Result<()> {
+        if self.app.home.mobile() {
+            return self.app.records.rename_item(
+                self.app,
+                crate::app::records::Rename::Page(id),
+                cx,
+            );
+        }
+        cx.set(self.renaming, Some(id))
+    }
+
     fn release(
         self,
         event: &PointerEvent,
@@ -172,7 +185,7 @@ impl Panel {
             return Ok(());
         };
         cx.set(self.drag, None)?;
-        drag.update(event, scroll);
+        drag.update(self.app, event, scroll);
         let index = drag.from;
         let Some(id) = self.page(cx, index)? else {
             return Ok(());
@@ -191,8 +204,15 @@ impl Panel {
                 Ok(true)
             });
         }
-        if cx.read(self.clicks)?.press_at(id.clone(), drag.start) {
-            return cx.set(self.renaming, Some(id));
+        if self.app.home.mobile() {
+            return Ok(());
+        }
+        self.activate(id, drag.start, cx)
+    }
+
+    fn activate(self, id: String, at: Origin, cx: &mut Context<'_>) -> Result<()> {
+        if cx.read(self.clicks)?.press_at(id.clone(), at) {
+            return self.rename(id, cx);
         }
         edit(self.app, cx, |e, shaper| {
             e.switch_page(&id, measure(shaper))
@@ -215,6 +235,8 @@ impl Panel {
 
     fn entry(self, index: usize, scroll: ListScrollHandle, cx: &mut Context<'_>) -> Div {
         let app = self.app;
+        let touch = app.home.mobile();
+        let height = row_height(app);
         let view = scroll.clone();
         let c = app.colors;
         let hover = cx.signal(false);
@@ -254,11 +276,12 @@ impl Panel {
         });
         let item = row()
             .w_full()
-            .h(px(ROW - 2.))
+            .h(px(height - 2.))
             .flex_shrink(0.)
             .rounded(px(8.))
             .px(px(8.))
             .gap(px(8.))
+            .when(touch, |row| row.pr(px(0.)).gap(px(4.)))
             .cursor_pointer()
             .bg(bg)
             .text_color(selected.map(move |v| if *v { c.accent } else { c.text }))
@@ -279,74 +302,98 @@ impl Panel {
             )
             .child_when_some(editing, move |id| {
                 let id = id.clone();
-                component(move |cx| self.input(cx, id))
-            })
-            .on_pointer_down(move |event, cx| {
-                if event.is_primary_action()
-                    && cx.read(editing)?.is_none()
-                    && !app.sidebar_dragging(cx)?
-                {
-                    cx.focus(app.focus)?;
-                    cx.capture_pointer();
-                    cx.set(
-                        self.drag,
-                        Some(Drag {
-                            pointer: event.pointer_id(),
-                            from: index,
-                            start: event.sample.position,
-                            position: None,
-                            slot: None,
-                        }),
-                    )?;
-                }
-                Ok(())
-            })
-            .on_pointer_move(move |event, cx| {
-                let Some(mut drag) = cx
-                    .read(self.drag)?
-                    .filter(|d| d.pointer == event.pointer_id() && d.from == index)
-                else {
-                    return Ok(());
-                };
-                drag.update(event, &view);
-                cx.set(self.drag, Some(drag))
-            })
-            .on_pointer_up(move |event, cx| {
-                if event.is_primary_action() {
-                    self.release(event, &scroll, cx)?;
-                }
-                Ok(())
-            })
-            .on_pointer_cancel(move |pointer, cx| {
-                if cx.read(self.drag)?.is_some_and(|d| d.pointer == pointer) {
-                    cx.set(self.drag, None)?;
-                }
-                Ok(())
+                component(move |cx| self.input(cx, id).touch_pan_exclude(true))
             });
-        let menu = ui::ContextKind::Page.wrap(
-            app,
-            item,
-            vec![
-                MenuItem::action(t("rename"), move |cx| {
-                    let id = self.page(cx, index)?;
-                    cx.set(self.renaming, id)
-                })
-                .icon("pencil"),
-                MenuItem::action(t("page-duplicate"), move |cx| {
-                    add_page(app, cx, Some(index))
-                })
-                .icon("copy"),
-                MenuItem::action(t("page-delete"), move |cx| {
-                    if let Some(id) = self.page(cx, index)? {
-                        app.records.delete_page(app, id, cx)?;
+        let drag_source = move |target: Div| {
+            target
+                .on_pointer_down(move |event, cx| {
+                    if event.is_primary_action()
+                        && cx.read(editing)?.is_none()
+                        && !app.sidebar_dragging(cx)?
+                    {
+                        cx.focus(app.focus)?;
+                        cx.capture_pointer();
+                        cx.set(
+                            self.drag,
+                            Some(Drag {
+                                pointer: event.pointer_id(),
+                                from: index,
+                                start: event.sample.position,
+                                position: None,
+                                slot: None,
+                            }),
+                        )?;
                     }
                     Ok(())
                 })
-                .icon("trash-2")
-                .destructive(true)
-                .disabled(self.count.map(|n| *n <= 1)),
-            ],
-        );
+                .on_pointer_move(move |event, cx| {
+                    let Some(mut drag) = cx
+                        .read(self.drag)?
+                        .filter(|d| d.pointer == event.pointer_id() && d.from == index)
+                    else {
+                        return Ok(());
+                    };
+                    drag.update(app, event, &view);
+                    cx.set(self.drag, Some(drag))
+                })
+                .on_pointer_up(move |event, cx| {
+                    if event.is_primary_action() {
+                        self.release(event, &scroll, cx)?;
+                    }
+                    Ok(())
+                })
+                .on_pointer_cancel(move |pointer, cx| {
+                    if cx.read(self.drag)?.is_some_and(|d| d.pointer == pointer) {
+                        cx.set(self.drag, None)?;
+                    }
+                    Ok(())
+                })
+        };
+        let actions = vec![
+            MenuItem::action(t("rename"), move |cx| {
+                if let Some(id) = self.page(cx, index)? {
+                    self.rename(id, cx)?;
+                }
+                Ok(())
+            })
+            .icon("pencil"),
+            MenuItem::action(t("page-duplicate"), move |cx| {
+                add_page(app, cx, Some(index))
+            })
+            .icon("copy"),
+            MenuItem::action(t("page-delete"), move |cx| {
+                if let Some(id) = self.page(cx, index)? {
+                    app.records.delete_page(app, id, cx)?;
+                }
+                Ok(())
+            })
+            .icon("trash-2")
+            .destructive(true)
+            .disabled(self.count.map(|n| *n <= 1)),
+        ];
+        let kind = ui::ContextKind::Page;
+        let item = if touch {
+            let grip = ui::center()
+                .w(px(36.))
+                .h_full()
+                .display(self.count.map(|n| ui::show(*n > 1)))
+                .text_color(c.muted)
+                .child(icon("grip-vertical", 17.));
+            let open = cx.signal(false);
+            let item = item
+                .on_click(move |cx| {
+                    if let Some(id) = self.page(cx, index)? {
+                        self.activate(id, Origin::default(), cx)?;
+                    }
+                    Ok(())
+                })
+                .child(drag_source(grip))
+                .child(kind.more_with_open(app, cx, &actions, open));
+            ui::long_press_menu(app, item, open)
+        } else {
+            drag_source(item)
+        };
+        let menu = kind.wrap(app, item, actions);
         let marker = self.drag.map(move |drag| {
             let Some(Drag {
                 from,
@@ -362,7 +409,7 @@ impl Panel {
                 rgba(0)
             }
         });
-        div().items_stretch().h(px(ROW)).child(menu).child(
+        div().items_stretch().h(px(height)).child(menu).child(
             div()
                 .absolute()
                 .left(px(0.))
@@ -373,7 +420,7 @@ impl Panel {
                     px(if drag.and_then(|d| d.slot) == Some(index) {
                         0.
                     } else {
-                        ROW - 2.
+                        height - 2.
                     })
                 }))
                 .bg(marker),
@@ -383,6 +430,8 @@ impl Panel {
 
 pub(super) fn panel(app: App, cx: &mut Context<'_>) -> Div {
     let c = app.colors;
+    let touch = app.home.mobile();
+    let height = row_height(app);
     let open = app
         .panels
         .view
@@ -430,7 +479,7 @@ pub(super) fn panel(app: App, cx: &mut Context<'_>) -> Div {
         .pb(open.map(|v| px(if *v { 6. } else { 0. })))
         .child(
             row()
-                .h(px(40.))
+                .h(px(if touch { 44. } else { 40. }))
                 .px(px(2.))
                 .gap(px(6.))
                 .text_color(c.muted)
@@ -449,7 +498,7 @@ pub(super) fn panel(app: App, cx: &mut Context<'_>) -> Div {
                 .child(ui::hint(
                     t("page-new"),
                     button(cx, c, "plus", 16.)
-                        .size(px(26.))
+                        .size(px(if touch { 42. } else { 26. }))
                         .rounded(px(6.))
                         .text_color(c.muted)
                         .on_click(move |cx| {
@@ -459,13 +508,13 @@ pub(super) fn panel(app: App, cx: &mut Context<'_>) -> Div {
                 )),
         )
         .child(
-            uniform_list(panel.count, px(ROW), move |index| {
+            uniform_list(panel.count, px(height), move |index| {
                 let scroll = handle.clone();
                 component(move |cx| panel.entry(index, scroll, cx))
             })
             .scroll_handle(&scroll)
             .display(open.map(|v| ui::show(*v)))
-            .h(panel.count.map(|n| px((ROW * *n as f32).min(154.))))
+            .h(panel.count.map(move |n| px((height * *n as f32).min(154.))))
             .flex_shrink(0.),
         )
 }

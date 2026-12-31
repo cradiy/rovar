@@ -1,19 +1,27 @@
+#[cfg(target_os = "android")]
+mod android;
+#[cfg(any(unix, windows))]
+pub(crate) mod exit;
 mod transition;
+#[cfg(target_os = "android")]
+pub(crate) use android::Back;
 
 use crate::{
     app::App,
     canvas::{self, render},
-    document::{Asset, Canvas},
+    document::{Asset, Canvas, Tab},
+    home::frames::Board,
     ui::{button, center, icon, row},
 };
 use anyhow::Result;
 use rovar_core::{
     document::Document,
-    geometry::{Point, point},
+    geometry::{Point, Rect, point},
     presentation::{
         Action, HoverExit, OverlaySettings, SceneChanges, Transition, Trigger,
         scroll::{HoverRegion, Press, State},
     },
+    session::Recent,
     viewport::{self, Viewport},
 };
 use rovar_i18n::t;
@@ -53,12 +61,16 @@ struct Snapshot {
 }
 
 pub struct Player {
+    #[cfg(any(unix, windows))]
+    pub(crate) session: exit::Session,
+    launch: Option<Launch>,
     shaper: solor::TextShaper,
     editor: Canvas,
     frame: usize,
     history: Vec<usize>,
     overlay: Option<Overlay>,
     size: Cell<Size>,
+    pub(crate) fullscreen: bool,
     scroll: State,
     press: Option<(PointerId, Press<Asset>)>,
     hover: Option<Hover>,
@@ -66,71 +78,265 @@ pub struct Player {
     playback: crate::media::Playback,
 }
 
+#[derive(Clone)]
+pub(crate) struct Launch {
+    file: Recent,
+    board: Option<Board>,
+}
+
+impl PartialEq for Launch {
+    fn eq(&self, other: &Self) -> bool {
+        self.file.path == other.file.path && self.board == other.board
+    }
+}
+
+impl App {
+    pub(crate) fn play_from_home(
+        self,
+        cx: &mut Context<'_>,
+        file: Recent,
+        board: Option<Board>,
+    ) -> Result<()> {
+        cx.focus(self.focus)?;
+        cx.set(self.menu, None)?;
+        cx.set(self.home.launch, Some(Launch { file, board }))
+    }
+}
+
+impl Launch {
+    // Play without opening an editor tab. If a project is already open, use
+    // its live canvas so a preview includes changes still waiting to save.
+    pub(crate) fn load(self, app: App, cx: &mut Context<'_>) -> Div {
+        let shaper = cx.text_shaper();
+        cx.spawn(move |cx| async move {
+            let result = async {
+                let (directory, local, playback, loaded) = cx.read(app.state, |s| {
+                    (
+                        s.library.directory.clone(),
+                        s.library.servers.is_local(&self.file.path),
+                        s.playback.separate(),
+                        s.tabs
+                            .iter()
+                            .any(|tab| tab.file.path == self.file.path && tab.editor().is_some()),
+                    )
+                })?;
+                let opened = if loaded {
+                    None
+                } else {
+                    Some(Tab::open(self.file.clone(), &directory, local).await?)
+                };
+                let player = cx.read(app.state, |s| {
+                    let tab = opened
+                        .as_ref()
+                        .or_else(|| s.tabs.iter().find(|t| t.file.path == self.file.path))
+                        .ok_or_else(|| anyhow::anyhow!("{}", t("folder-missing")))?;
+                    Player::prepare(tab, shaper, playback, Some(self.clone()), None)
+                })??;
+                player.ok_or_else(|| anyhow::anyhow!("{}", t("home-no-frames")))
+            }
+            .await;
+            if !cx.read(app.home.launch, |pending| pending.as_ref() == Some(&self))? {
+                return Ok(());
+            }
+            match result {
+                Ok(player) => cx.update_in_place(app.player, |p| {
+                    #[cfg(any(unix, windows))]
+                    let player = {
+                        let mut player = player;
+                        if let Some(current) = p.as_ref().filter(|p| p.launch == player.launch) {
+                            player.session = current.session.clone();
+                        }
+                        player
+                    };
+                    *p = Some(player);
+                })?,
+                Err(error) => cx.set(app.error, format!("{error:#}"))?,
+            }
+            cx.set(app.home.launch, None)
+        });
+        div()
+            .absolute()
+            .inset(px(0.))
+            .items_stretch()
+            .bg(app.colors.workspace)
+            .child(crate::ui::loading(app.colors, cx))
+            .child(
+                button(cx, app.colors, "x", 18.)
+                    .absolute()
+                    .top(px(14.))
+                    .right(px(14.))
+                    .on_click(move |cx| cx.set(app.home.launch, None)),
+            )
+    }
+}
+
 pub fn start(app: App, cx: &mut Context<'_>) -> Result<()> {
-    let Some(editor) = cx.read(app.state)?.editor() else {
+    if let Some(launch) = cx.read(app.player)?.as_ref().and_then(|p| p.launch.clone()) {
+        return app.play_from_home(cx, launch.file, launch.board);
+    }
+    let Some(tab) = cx.read(app.state)?.tab().filter(|tab| !tab.deleted) else {
         return Ok(());
     };
-    let visible = |id: &usize| editor.board_by_id(*id).is_some_and(|b| !b.layer.hidden);
-    let Some(frame) = editor
-        .hierarchy
-        .start
-        .filter(visible)
-        .or_else(|| editor.selected.filter(visible))
-        .or_else(|| editor.scene_index().order.iter().copied().find(visible))
+    let playback = cx.read(app.state)?.playback.separate();
+    let Some(player) = Player::prepare(
+        tab,
+        cx.text_shaper(),
+        playback,
+        None,
+        cx.read(app.player)?.as_ref(),
+    )?
     else {
         return Ok(());
     };
-    let shaper = cx.text_shaper();
-    let mut page = editor.resolved_page(canvas::measure(&shaper))?;
-    for binding in page.hierarchy.components.values_mut() {
-        binding.master = false;
-    }
-    let (_, mut clone) = Canvas::open_document(Document::single(page));
-    clone.pages.components = editor.pages.components.clone();
-    clone.pages.component_sets = editor.pages.component_sets.clone();
-    let playback = cx.update_in_place(app.state, |s| {
-        s.playback.clear();
-        s.playback.separate()
-    })?;
-    let mut player = Player {
-        playback,
-        shaper,
-        editor: clone,
-        frame,
-        overlay: None,
-        history: Vec::new(),
-        scroll: State::default(),
-        size: Cell::default(),
-        press: None,
-        hover: None,
-        paragraphs: Default::default(),
-    };
-    player.refresh();
+    cx.update_in_place(app.state, |s| s.playback.clear())?;
     cx.set(app.menu, None)?;
     cx.focus(app.focus)?;
     cx.update_in_place(app.player, |p| *p = Some(player))
 }
+
+impl Player {
+    fn prepare(
+        tab: &Tab,
+        shaper: solor::TextShaper,
+        playback: crate::media::Playback,
+        launch: Option<Launch>,
+        _current: Option<&Self>,
+    ) -> Result<Option<Self>> {
+        let Some(editor) = tab.editor() else {
+            return Ok(None);
+        };
+        #[cfg(any(unix, windows))]
+        let session = exit::Session::start(tab.token, _current.map(|p| &p.session));
+        let requested = launch.as_ref().and_then(|l| l.board.as_ref());
+        let visible = |id: &usize| editor.board_by_id(*id).is_some_and(|b| !b.layer.hidden);
+        let default_frame = || {
+            editor
+                .hierarchy
+                .start
+                .filter(visible)
+                .or_else(|| editor.selected.filter(visible))
+                .or_else(|| editor.scene_index().order.iter().copied().find(visible))
+        };
+        let (frame, parked) = if let Some(board) = requested {
+            let Some(index) = editor.pages.index(&board.page) else {
+                return Ok(None);
+            };
+            (
+                board.id,
+                (board.page != editor.pages.active).then_some(index),
+            )
+        } else if let Some(frame) = default_frame() {
+            (frame, None)
+        } else if launch.is_some() {
+            // A project can open on a blank page with playable frames on other pages.
+            let Some(target) =
+                editor
+                    .pages
+                    .entries
+                    .iter()
+                    .enumerate()
+                    .find_map(|(index, entry)| {
+                        let page = &entry.page;
+                        if page.id == editor.pages.active {
+                            return None;
+                        }
+                        let start = page.hierarchy.start.filter(|&id| {
+                            page.boards.iter().any(|b| b.id == id && !b.layer.hidden)
+                        });
+                        let id = start.or_else(|| {
+                            page.boards.iter().find(|b| !b.layer.hidden).map(|b| b.id)
+                        })?;
+                        Some((id, Some(index)))
+                    })
+            else {
+                return Ok(None);
+            };
+            target
+        } else {
+            return Ok(None);
+        };
+        let mut page = if let Some(index) = parked {
+            let mut page = editor.pages.entries[index].page.clone();
+            rovar_core::auto_layout::resolve_page(&mut page, canvas::measure(&shaper))?;
+            page
+        } else {
+            editor.resolved_page(canvas::measure(&shaper))?
+        };
+        if !page.boards.iter().any(|b| b.id == frame && !b.layer.hidden) {
+            return Ok(None);
+        }
+        for binding in page.hierarchy.components.values_mut() {
+            binding.master = false;
+        }
+        let (_, mut clone) = Canvas::open_document(Document::single(page));
+        clone.pages.components = editor.pages.components.clone();
+        clone.pages.component_sets = editor.pages.component_sets.clone();
+        let mut player = Player {
+            #[cfg(any(unix, windows))]
+            session,
+            launch,
+            playback,
+            shaper,
+            editor: clone,
+            frame,
+            overlay: None,
+            history: Vec::new(),
+            scroll: State::default(),
+            size: Cell::default(),
+            fullscreen: false,
+            press: None,
+            hover: None,
+            paragraphs: Default::default(),
+        };
+        player.refresh();
+        Ok(Some(player))
+    }
+}
 fn stop(app: App, cx: &mut Context<'_>, motion: &SnapshotTransition) -> Result<()> {
     motion.cancel(cx)?;
+    cx.set(app.home.launch, None)?;
     cx.update_in_place(app.player, |p| *p = None)?;
     cx.focus(app.focus)
 }
 
 pub fn escape(app: App, cx: &mut Context<'_>, motion: &SnapshotTransition) -> Result<()> {
     if let Some(overlay) = cx.read(app.player)?.as_ref().and_then(|p| p.overlay) {
-        animate(app, cx, motion, overlay.transition, |p| {
-            p.hover = None;
-            p.press = None;
-            p.overlay = None;
-            p.refresh();
-            Ok(())
-        })
+        animate(app, cx, motion, overlay.transition, Player::close_overlay)
     } else {
+        #[cfg(target_os = "android")]
+        if cx.read(app.player)?.as_ref().is_some_and(|p| p.fullscreen) {
+            return Back::Controls.commit(app, cx, motion);
+        }
         stop(app, cx, motion)
     }
 }
 
+fn fit(rect: Rect, size: Size, fullscreen: bool) -> Viewport {
+    let (w, h) = (size.width.get(), size.height.get());
+    let mut view = if fullscreen {
+        Viewport::fit_board(rect, w, h)
+    } else {
+        Viewport::presentation(rect, w, h)
+    };
+    view.pan += point(w - rect.width * view.zoom, h - rect.height * view.zoom) * 0.5;
+    view
+}
+
 impl Player {
+    fn close_overlay(&mut self) -> Result<()> {
+        self.hover = None;
+        self.press = None;
+        self.overlay = None;
+        self.refresh();
+        Ok(())
+    }
+
+    fn previous(&mut self) -> Result<()> {
+        self.hover = None;
+        self.press = None;
+        self.perform(self.frame, Action::Back, Transition::Instant)
+    }
+
     fn root(&self) -> usize {
         self.overlay.map_or(self.frame, |v| v.id)
     }
@@ -141,16 +347,16 @@ impl Player {
         self.playback
             .retain(&self.editor, |id| self.scroll.nodes.contains_key(&id));
     }
-    fn viewport(&self, root: usize) -> Viewport {
-        let size = self.size.get();
-        let (w, h) = (size.width.get(), size.height.get());
+    fn frame_view(&self, frame: usize) -> (Viewport, Rect) {
         let r = self
             .editor
-            .board_by_id(self.frame)
+            .board_by_id(frame)
             .expect("presentation frame")
             .rect;
-        let mut view = Viewport::presentation(r, w, h);
-        view.pan += point(w - r.width * view.zoom, h - r.height * view.zoom) * 0.5;
+        (fit(r, self.size.get(), self.fullscreen), r)
+    }
+    fn viewport(&self, root: usize) -> Viewport {
+        let (mut view, r) = self.frame_view(self.frame);
         if let Some(Overlay { id, settings, .. }) = self.overlay.filter(|o| o.id == root)
             && let Some(rect) = self.editor.world_rect(id)
         {
@@ -345,7 +551,14 @@ impl Player {
     }
     fn draw(&self, cx: &mut solor::PaintContext<'_>, app: App) -> Result<()> {
         self.size.set(cx.size);
-        let view = self.viewport(self.frame);
+        let current = (self.frame, self.overlay, &self.scroll);
+        #[cfg(target_os = "android")]
+        let current = match cx.read(app.preview)? {
+            Some(crate::app::Preview::Frame(id, scroll)) => (*id, None, scroll.as_ref()),
+            _ => current,
+        };
+        let (frame, overlay, scroll) = current;
+        let (view, _) = self.frame_view(frame);
         let images = cx.read(app.images)?;
         images.begin_frame(view);
         let media = crate::media::Surface {
@@ -356,15 +569,15 @@ impl Player {
         render::present(
             cx,
             &self.editor,
-            self.frame,
+            Some(frame),
             view,
-            &self.scroll,
+            scroll,
             &self.paragraphs,
             media,
         )?;
-        if let Some(Overlay { id, settings, .. }) = self.overlay {
+        if let Some(Overlay { id, settings, .. }) = overlay {
             if settings.backdrop
-                && let Some(rect) = self.editor.world_rect(self.frame)
+                && let Some(rect) = self.editor.world_rect(frame)
             {
                 let r = render::project(view, rect);
                 cx.fill_rect(
@@ -376,7 +589,7 @@ impl Player {
             render::present(
                 cx,
                 &self.editor,
-                id,
+                Some(id),
                 self.viewport(id),
                 &self.scroll,
                 &self.paragraphs,
@@ -416,46 +629,95 @@ fn animate(
 
 fn toolbar(app: App, cx: &mut Context<'_>, motion: &SnapshotTransition) -> Div {
     let c = app.colors;
+    let touch = app.home.mobile();
+    let control = |cx: &mut Context<'_>, glyph: &'static str, label: &'static str| {
+        button(cx, c, glyph, if touch { 19. } else { 16. })
+            .label(t(label))
+            .when(touch, |b| b.size(px(44.)))
+    };
     let back = motion.clone();
     let restart = motion.clone();
     let close = motion.clone();
-    let can_back = app
-        .player
-        .derived(cx, |p| p.as_ref().is_some_and(|p| !p.history.is_empty()))
-        .expect("playback history");
-    row()
-        .h(px(52.))
-        .px(px(12.))
+    let frame = cx
+        .derived(move |r| {
+            let Some(p) = r.read(app.player)? else {
+                return Ok((SharedString::default(), false));
+            };
+            let current = (p.frame, !p.history.is_empty());
+            #[cfg(target_os = "android")]
+            let current = match r.read(app.preview)? {
+                Some(crate::app::Preview::Frame(id, _)) if *id != p.frame => {
+                    (*id, p.history.len() > 1)
+                }
+                _ => current,
+            };
+            let (id, can_back) = current;
+            let name = p
+                .editor
+                .board_by_id(id)
+                .map(|b| b.name.clone())
+                .unwrap_or_default();
+            Ok((SharedString::from(name), can_back))
+        })
+        .expect("presentation title and history");
+    let previous = control(cx, "arrow-left", "prototype-back")
+        .disabled(frame.map(|f| !f.1))
+        .on_click(move |cx| animate(app, cx, &back, Transition::Instant, Player::previous));
+    let restart = control(cx, "rotate-ccw", "prototype-restart").on_click(move |cx| {
+        restart.cancel(cx)?;
+        start(app, cx)
+    });
+    let close = control(cx, "x", "close").on_click(move |cx| stop(app, cx, &close));
+    #[cfg(target_os = "android")]
+    let fullscreen = control(cx, "scan", "menu-fullscreen").on_click(move |cx| {
+        cx.update_in_place(app.player, |p| {
+            if let Some(p) = p {
+                p.fullscreen = true;
+                p.press = None;
+            }
+        })
+    });
+    let title = text(frame.map(|f| f.0.clone())).min_w(px(0.)).truncate();
+    let bar = row()
+        .h(px(if touch { 56. } else { 52. }))
+        .px(px(if touch { 6. } else { 12. }))
         .flex_shrink(0.)
         .bg(c.panel)
-        .gap(px(12.))
+        .gap(px(if touch { 4. } else { 12. }))
         .border_b(px(1.))
-        .border_color(c.border)
+        .border_color(c.border);
+    #[cfg(target_os = "android")]
+    let bar = bar.display(
+        app.player
+            .map(|p| crate::ui::show(!p.as_ref().is_some_and(|p| p.fullscreen))),
+    );
+    if app.home.is_phone() {
+        let bar = bar
+            .px(px(10.))
+            .child(close)
+            .child(
+                title
+                    .flex_1()
+                    .ml(px(4.))
+                    .text_size(px(16.))
+                    .font_weight(600),
+            )
+            .child(previous.display(frame.map(|f| crate::ui::show(f.1))))
+            .child(restart);
+        #[cfg(target_os = "android")]
+        let bar = bar.child(fullscreen);
+        return bar;
+    }
+    let bar = bar
         .child(
             row()
                 .p(px(3.))
                 .gap(px(2.))
                 .rounded(px(9.))
                 .bg(c.input)
-                .child(
-                    button(cx, c, "arrow-left", 16.)
-                        .opacity(can_back.map(|v| if *v { 1. } else { 0.35 }))
-                        .disabled(can_back.map(|v| !*v))
-                        .on_click(move |cx| {
-                            animate(app, cx, &back, Transition::Instant, |p| {
-                                p.hover = None;
-                                p.perform(p.frame, Action::Back, Transition::Instant)
-                            })
-                        }),
-                )
+                .child(previous.opacity(frame.map(|f| if f.1 { 1. } else { 0.35 })))
                 .child(div().w(px(1.)).h(px(14.)).bg(c.border))
-                .child(crate::ui::hint(
-                    t("prototype-restart"),
-                    button(cx, c, "rotate-ccw", 16.).on_click(move |cx| {
-                        restart.cancel(cx)?;
-                        start(app, cx)
-                    }),
-                )),
+                .child(crate::ui::hint(t("prototype-restart"), restart)),
         )
         .child(
             center()
@@ -469,24 +731,17 @@ fn toolbar(app: App, cx: &mut Context<'_>, motion: &SnapshotTransition) -> Div {
                         .bg(c.selected)
                         .child(icon("play", 12.).text_color(c.accent)),
                 )
-                .child(
-                    text(app.player.map(|p| {
-                        SharedString::from(
-                            p.as_ref()
-                                .and_then(|p| p.editor.board_by_id(p.frame))
-                                .map(|b| b.name.clone())
-                                .unwrap_or_default(),
-                        )
-                    }))
-                    .font_weight(500)
-                    .truncate(),
-                ),
-        )
-        .child(button(cx, c, "x", 16.).on_click(move |cx| stop(app, cx, &close)))
+                .child(title.font_weight(500)),
+        );
+    #[cfg(target_os = "android")]
+    let bar = bar.child(fullscreen);
+    bar.child(close)
 }
 
 pub fn view(app: App, cx: &mut Context<'_>, motion: SnapshotTransition) -> Div {
     let player = app.player;
+    #[cfg(any(unix, windows))]
+    let notice = exit::notice(app, motion.clone());
     let cursor = cx.signal(Cursor::Default);
     let on_down = motion.clone();
     let on_move = motion.clone();
@@ -501,7 +756,7 @@ pub fn view(app: App, cx: &mut Context<'_>, motion: SnapshotTransition) -> Div {
             Ok(())
         }
     });
-    div()
+    let view = div()
         .flex_1()
         .min_h(px(0.))
         .items_stretch()
@@ -654,5 +909,8 @@ pub fn view(app: App, cx: &mut Context<'_>, motion: SnapshotTransition) -> Div {
                         }
                     })
                 }),
-        )
+        );
+    #[cfg(any(unix, windows))]
+    let view = view.child(notice);
+    view
 }

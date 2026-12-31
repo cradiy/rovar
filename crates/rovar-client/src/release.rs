@@ -50,7 +50,7 @@ pub fn check() -> anyhow::Result<Option<Release>> {
         .enable_all()
         .build()?
         .block_on(async {
-            let client = reqwest::Client::builder()
+            let client = crate::http_builder()?
                 .user_agent(concat!("Rovar/", env!("CARGO_PKG_VERSION")))
                 .connect_timeout(Duration::from_secs(5))
                 .timeout(Duration::from_secs(15))

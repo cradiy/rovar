@@ -55,8 +55,8 @@ impl ContextKind {
     ) -> impl IntoElement {
         let menu = ContextMenu::new(target, items)
             .max_height(px(MENU_MAX_HEIGHT))
-            .style_with(self.style(app.colors))
-            .item_style_with(self.item_style(app.colors));
+            .style_with(self.style(app))
+            .item_style_with(self.item_style(app));
         component(move |cx| {
             let open = cx.signal(false);
             menu.open(open).decorate(move |panel, _| {
@@ -76,8 +76,36 @@ impl ContextKind {
             .gap(px(MENU_OFFSET - 1.))
             .open(open)
             .max_height(px(MENU_MAX_HEIGHT))
-            .style_with(self.style(app.colors))
-            .item_style_with(self.item_style(app.colors))
+            .style_with(self.style(app))
+            .item_style_with(self.item_style(app))
+    }
+
+    pub fn more(self, app: App, cx: &mut Context<'_>, items: &[MenuItem]) -> DropdownMenu {
+        let open = cx.signal(false);
+        self.more_with_open(app, cx, items, open)
+    }
+
+    pub fn more_with_open(
+        self,
+        app: App,
+        cx: &mut Context<'_>,
+        items: &[MenuItem],
+        open: Signal<bool>,
+    ) -> DropdownMenu {
+        let touch = app.home.mobile();
+        let trigger = super::button(cx, app.colors, "ellipsis", if touch { 19. } else { 16. })
+            .label(t("more-actions"))
+            .size(px(if touch { 44. } else { 32. }))
+            .when(touch, |b| b.text_color(app.colors.muted));
+        DropdownMenu::custom(items.to_vec(), move |menu| {
+            trigger.on_click(move |cx| menu.toggle(cx))
+        })
+        .open(open)
+        .alignment(OverlayAlignment::End)
+        .max_height(px(MENU_MAX_HEIGHT))
+        .style_with(self.style(app))
+        .item_style_with(self.item_style(app))
+        .decorate(move |panel, _| self.panel(panel, open))
     }
 
     fn radius(self) -> solor::Pixels {
@@ -102,7 +130,10 @@ impl ContextKind {
             .child(panel)
     }
 
-    pub fn height(self) -> solor::Pixels {
+    pub fn item_height(self, app: App) -> solor::Pixels {
+        if app.home.mobile() {
+            return px(if self == Self::Document { 48. } else { 44. });
+        }
         match self {
             Self::Editor { row, .. } => row,
             Self::Document => px(32.),
@@ -110,7 +141,9 @@ impl ContextKind {
         }
     }
 
-    fn style(self, c: Palette) -> impl Fn(&mut MenuStyle) {
+    fn style(self, app: App) -> impl Fn(&mut MenuStyle) {
+        let c = app.colors;
+        let height = self.item_height(app);
         let width = match self {
             Self::Editor { .. } => 238.,
             Self::Page => 210.,
@@ -131,7 +164,7 @@ impl ContextKind {
             s.gap = px(0.);
             s.radius = self.radius();
             s.border_width = px(1.);
-            s.item_min_height = self.height();
+            s.item_min_height = height;
             s.separator_height = px(1.);
             s.separator_py = match self {
                 Self::Editor { separator, .. } => px((separator.get() - 1.) / 2.),
@@ -142,16 +175,19 @@ impl ContextKind {
         }
     }
 
-    fn item_style(self, c: Palette) -> impl Fn(&mut MenuItemStyle, MenuItemState) {
+    fn item_style(self, app: App) -> impl Fn(&mut MenuItemStyle, MenuItemState) {
+        let c = app.colors;
+        let touch = app.home.mobile();
+        let height = self.item_height(app);
         move |s, state| {
-            s.min_height = self.height();
+            s.min_height = height;
             s.padding_y = px(0.);
             s.gap = px(10.);
             s.radius = px(6.);
-            s.font_size = px(12.);
+            s.font_size = px(if touch { 14. } else { 12. });
             s.shortcut_font_size = px(11.);
             s.font_weight = 400;
-            s.icon_size = px(15.);
+            s.icon_size = px(if touch { 18. } else { 15. });
             if state.disabled {
                 return;
             }
@@ -199,6 +235,7 @@ pub fn menu_button(app: App, menu: Menu, button: Div) -> Div {
     let options = match menu {
         Menu::Export(_) => options.placement(OverlayPlacement::Left).gap(px(12.)),
         Menu::Zoom => options.alignment(OverlayAlignment::End).gap(px(8.)),
+        Menu::Source if app.home.mobile() => options.alignment(OverlayAlignment::Start),
         Menu::Source
         | Menu::Sync
         | Menu::Language
@@ -249,13 +286,11 @@ fn popup(app: App, menu: Menu, cx: &mut Context<'_>) -> Div {
             .px(px(8.))
             .gap(px(8.))
             .cursor_pointer()
-            .child(center().w(px(16.)).when(selected, |d| {
-                d.child(icon("check", 14.).text_color(if menu == Menu::Sort {
-                    c.accent
-                } else {
-                    c.text
-                }))
-            }))
+            .child(
+                center()
+                    .w(px(16.))
+                    .when(selected, |d| d.child(icon("check", 14.).text_color(c.text))),
+            )
             .child(text(label).flex_1().min_w(px(0.)).truncate())
     };
 
@@ -339,30 +374,7 @@ fn popup(app: App, menu: Menu, cx: &mut Context<'_>) -> Div {
             choices.bind(popup, 5.)
         }
         Menu::Zoom => crate::inspector::zoom::menu(app, cx, popup),
-        Menu::Sort => {
-            use rovar_core::session::FileSort::*;
-
-            let current = *cx.read(app.home.sort).expect("file order");
-            let mut choices = Choices::new(app, cx, 32., None).highlight(alpha(c.accent, 40));
-            popup = popup
-                .w(px(232.))
-                .px(px(4.))
-                .rounded(px(9.))
-                .border_color(alpha(c.text, 22));
-            for (sort, label) in [
-                (CreatedNewest, "sort-created-newest"),
-                (CreatedOldest, "sort-created-oldest"),
-                (ModifiedNewest, "sort-modified-newest"),
-                (ModifiedOldest, "sort-modified-oldest"),
-            ] {
-                popup = popup.child(choices.item(
-                    item(t(label), sort == current),
-                    false,
-                    move |cx| app.home.sort(app, cx, sort),
-                ));
-            }
-            choices.bind(popup, 4.)
-        }
+        Menu::Sort => crate::home::sort::menu(app, cx, popup),
     }
 }
 
@@ -495,9 +507,18 @@ fn application(app: App, cx: &mut Context<'_>, popup: Div) -> Div {
                 .is_some_and(|tab| tab.editor().is_some() && !tab.exporting)
         })
         .expect("export available");
-    let mut popup = popup.w(px(264.)).px(px(5.)).border_color(alpha(c.text, 22));
-    let mut choices = Choices::new(app, cx, 34., None);
+    let touch = app.home.mobile();
+    let mut popup = popup
+        .w(px(264.))
+        .px(px(5.))
+        .border_color(alpha(c.text, 22))
+        .when(touch, |p| p.text_size(px(15.)));
+    let mut choices = Choices::new(app, cx, if touch { 48. } else { 34. }, None);
     for (id, glyph, shortcut) in file_items().into_iter().chain(app_items()) {
+        if app.home.is_phone() && matches!(id, "new-document" | "save-document" | "export-document")
+        {
+            continue;
+        }
         if crate::LOCAL_WEB && id == "server-sign-out" {
             continue;
         }
@@ -521,9 +542,9 @@ fn application(app: App, cx: &mut Context<'_>, popup: Div) -> Div {
                 }
             }))
             .text_color(enabled.map(move |enabled| if *enabled { c.text } else { c.muted }))
-            .child(icon(glyph, 15.))
+            .child(icon(glyph, if touch { 18. } else { 15. }))
             .child(div().flex_1().min_w(px(0.)).child(text(t(id)).truncate()))
-            .children(shortcut.map(|keys| {
+            .children(shortcut.filter(|_| !touch).map(|keys| {
                 text(shortcut_label(keys))
                     .text_size(px(10.))
                     .text_color(c.muted)
@@ -537,7 +558,7 @@ fn application(app: App, cx: &mut Context<'_>, popup: Div) -> Div {
     choices.bind(popup, 4.)
 }
 
-fn server_action() -> &'static str {
+pub(crate) fn server_action() -> &'static str {
     if cfg!(target_family = "wasm") {
         "server-sign-out"
     } else {

@@ -113,8 +113,9 @@ fn zoom_input(app: App, cx: &mut Context<'_>) -> Div {
 
 fn toolbar(app: App, cx: &mut Context<'_>) -> Div {
     let c = app.colors;
+    let size = px(if app.home.mobile() { 44. } else { 30. });
     let adjust = |cx: &mut Context<'_>, name: &'static str, factor: f32| {
-        ui::button(cx, c, name, 14.).on_click(move |cx| {
+        ui::button(cx, c, name, 14.).size(size).on_click(move |cx| {
             cx.focus(app.focus)?;
             update(app, cx, |crop| crop.zoom(factor, None))
         })
@@ -125,10 +126,12 @@ fn toolbar(app: App, cx: &mut Context<'_>) -> Div {
         .child(adjust(cx, "minus", 1. / 1.1))
         .child(zoom_input(app, cx))
         .child(adjust(cx, "plus", 1.1));
-    let reset = ui::button(cx, c, "rotate-ccw", 15.).on_click(move |cx| {
-        cx.focus(app.focus)?;
-        update(app, cx, |crop| crop.image.placement = Placement::default())
-    });
+    let reset = ui::button(cx, c, "rotate-ccw", 15.)
+        .size(size)
+        .on_click(move |cx| {
+            cx.focus(app.focus)?;
+            update(app, cx, |crop| crop.image.placement = Placement::default())
+        });
     let mut bar = row()
         .rounded(px(14.))
         .gap(px(8.))
@@ -152,7 +155,7 @@ fn toolbar(app: App, cx: &mut Context<'_>) -> Div {
         let hover = cx.signal(false);
         bar = bar.child(
             center()
-                .h(px(30.))
+                .h(size)
                 .px(px(10.))
                 .rounded(px(8.))
                 .gap(px(5.))
@@ -259,13 +262,19 @@ pub(crate) fn overlay(app: App, cx: &mut Context<'_>) -> Div {
             Ok(())
         });
     let surface = viewport_events(surface, move |pointer, delta, cx| {
-        let factor = match delta {
-            ViewDelta::Scroll(delta) => (delta.y * 0.004).exp(),
-            ViewDelta::Pinch(scale) => scale,
+        let (factor, shift) = match delta {
+            ViewDelta::Scroll(delta) => ((delta.y * 0.004).exp(), Point::default()),
+            ViewDelta::Pinch { scale, pan } => (scale, pan),
         };
-        if cx.read(pan)?.is_none() && factor != 1. {
+        if cx.read(pan)?.is_none() && (factor != 1. || shift != Point::default()) {
             let anchor = world(cx, pointer.content_position())?;
-            update(app, cx, |crop| crop.zoom(factor, Some(anchor)))?;
+            let shift = shift / cx.read(app.state)?.editor().map_or(1., |e| e.view.zoom);
+            update(app, cx, |crop| {
+                crop.zoom(factor, Some(anchor - shift));
+                if shift != Point::default() {
+                    crop.pan(crop.image.placement, shift);
+                }
+            })?;
         }
         Ok(())
     });

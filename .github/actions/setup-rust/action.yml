@@ -7,6 +7,9 @@ inputs:
   web:
     description: Install the WASM target and Web build tools
     default: 'false'
+  android:
+    description: Configure the Android ARM64 toolchain and Solor CLI
+    default: 'false'
   cache-key:
     description: Separate caches by build purpose and target
     required: true
@@ -22,6 +25,22 @@ runs:
       if: inputs.web == 'true'
       shell: bash
       run: rustup target add wasm32-unknown-unknown
+    - name: Set up Android ARM64
+      if: inputs.android == 'true'
+      shell: bash
+      run: |
+        rustup target add aarch64-linux-android
+        ndk="$ANDROID_HOME/ndk/30.0.16248370"
+        if [[ ! -d "$ndk" || ! -d "$ANDROID_HOME/platforms/android-36" || ! -d "$ANDROID_HOME/build-tools/36.0.0" ]]; then
+          sdkmanager 'platforms;android-36' 'build-tools;36.0.0' 'ndk;30.0.16248370'
+        fi
+        clang="$ndk/toolchains/llvm/prebuilt/linux-x86_64/bin/aarch64-linux-android26-clang"
+        {
+          echo "ANDROID_NDK_HOME=$ndk"
+          echo "CC_aarch64_linux_android=$clang"
+          echo "CARGO_TARGET_AARCH64_LINUX_ANDROID_LINKER=$clang"
+        } >> "$GITHUB_ENV"
+        echo "$ANDROID_HOME/build-tools/36.0.0" >> "$GITHUB_PATH"
     - name: Install Linux dependencies
       if: inputs.native == 'true' && runner.os == 'Linux'
       shell: bash
@@ -45,12 +64,20 @@ runs:
       with:
         key: ${{ inputs.cache-key }}
         save-if: ${{ github.event_name != 'pull_request' }}
-    - name: Install Solor and wasm-bindgen for the locked Web dependencies
-      if: inputs.web == 'true'
+    - name: Install the pinned Solor CLI
+      if: inputs.web == 'true' || inputs.android == 'true'
       shell: bash
       run: |
         revision=$(awk -F '"' '/^solor = / {print $4; exit}' Cargo.toml)
-        bindgen=$(awk -F '"' '/^name = "wasm-bindgen"$/ {getline; print $2; exit}' Cargo.lock)
         cargo install --locked --git https://github.com/cradiy/solor.git --rev "$revision" cargo-solor --bin solor
+    - name: Check the Android toolchain
+      if: inputs.android == 'true'
+      shell: bash
+      run: solor doctor android -p rovar --bin rovar --locked --abi arm64-v8a
+    - name: Install wasm-bindgen and check the Web toolchain
+      if: inputs.web == 'true'
+      shell: bash
+      run: |
+        bindgen=$(awk -F '"' '/^name = "wasm-bindgen"$/ {getline; print $2; exit}' Cargo.lock)
         cargo install --locked wasm-bindgen-cli --version "=$bindgen" --bin wasm-bindgen
         solor doctor web -p rovar --locked

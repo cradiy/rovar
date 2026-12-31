@@ -360,6 +360,25 @@ impl Surface<'_> {
 }
 
 impl Images {
+    // A one-shot cover cannot repaint when a browser decoder finishes. Resolve
+    // just its video layers before rendering, using the same posters as the canvas.
+    #[cfg(target_family = "wasm")]
+    pub(crate) async fn prepare_posters(
+        page: &rovar_core::document::Page<Asset>,
+        boards: Option<&std::collections::BTreeSet<usize>>,
+    ) {
+        for shape in &page.shapes {
+            if shape.kind == ShapeKind::Video
+                && !shape.layer.hidden
+                && boards.is_none_or(|ids| shape.board.is_some_and(|id| ids.contains(&id)))
+                && let Some(asset) = &shape.asset
+                && let Err(error) = Self::decode(Arc::downgrade(asset)).await
+            {
+                log::warn!("Could not prepare video cover: {error:#}");
+            }
+        }
+    }
+
     async fn decode(asset: Weak<File>) -> std::io::Result<Weak<File>> {
         #[cfg(target_family = "wasm")]
         if let Some(file) = asset.upgrade()

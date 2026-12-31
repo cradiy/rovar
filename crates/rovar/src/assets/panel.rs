@@ -12,7 +12,12 @@ use rovar_core::{document::METADATA_LIMIT, geometry::point};
 use rovar_i18n::t;
 use solor::{
     Context, Div, ImageAsset, Instant, SharedString, Signal, Styled, component, div,
-    layout::Origin, pointer::PointerId, px, style::ObjectFit, text, text::TextInputState,
+    layout::Origin,
+    pointer::{PointerId, PointerKind},
+    px,
+    style::ObjectFit,
+    text,
+    text::TextInputState,
     uniform_list,
 };
 use solor_widgets::MenuItem;
@@ -78,6 +83,7 @@ impl Card {
 #[derive(Clone, PartialEq)]
 pub(super) struct Drag {
     pointer: PointerId,
+    started: Instant,
     card: Card,
     preview: Option<ImageAsset>,
     start: Origin,
@@ -124,6 +130,7 @@ fn draggable(
     card: Card,
     image: Signal<Option<ImageAsset>>,
     target: Div,
+    hold: Option<Signal<Option<Origin>>>,
 ) -> Div {
     let last = cx.signal(None::<Instant>);
     let drag = app.assets.drag;
@@ -133,17 +140,38 @@ fn draggable(
             if event.is_primary_action() && !app.sidebar_dragging(cx)? {
                 cx.focus(app.focus)?;
                 cx.capture_pointer();
+                let started = Instant::now();
                 let preview = cx.read(image)?.clone();
                 cx.set(
                     drag,
                     Some(Drag {
                         pointer: event.pointer_id(),
+                        started,
                         card: card.clone(),
                         preview,
                         start: event.sample.position,
                         position: None,
                     }),
                 )?;
+                if let Some(hold) = hold
+                    && event.sample.kind == PointerKind::Touch
+                {
+                    let at = event.local_position();
+                    ui::schedule_long_press(app, cx, move |cx| {
+                        // Consume only this stationary contact. Lifting afterwards
+                        // must not count as another tap or finish a drag.
+                        if !cx.read(drag, |slot| {
+                            slot.as_ref()
+                                .is_some_and(|d| d.started == started && d.position.is_none())
+                        })? {
+                            return Ok(false);
+                        }
+                        cx.set(drag, None)?;
+                        cx.set(last, None)?;
+                        cx.set(hold, Some(at))?;
+                        Ok(true)
+                    });
+                }
             }
             Ok(())
         })
@@ -382,12 +410,32 @@ fn tile(app: App, cx: &mut Context<'_>, card: Card) -> Div {
     } else {
         ui::ContextKind::Component
     };
+    let hold = app.home.mobile().then(|| cx.signal(None::<Origin>));
+    let body = draggable(app, cx, card, image, body, hold).when_some(hold, |body, hold| {
+        let items = menu.clone();
+        body.relative().child_when_some(hold, move |&at| {
+            let items = items.clone();
+            component(move |cx| {
+                let open = cx.signal(true);
+                div().absolute().left(at.x).top(at.y).child(
+                    kind.at_pointer(app, items, open)
+                        .on_open_change(move |visible, cx| {
+                            if !visible {
+                                cx.set(hold, None)?;
+                            }
+                            Ok(())
+                        })
+                        .decorate(move |panel, _| kind.panel(panel, open)),
+                )
+            })
+        })
+    });
     div()
         .w_full()
         .min_w(px(0.))
         .items_stretch()
         .inert(app.state.map(move |s| local && s.catalog.busy))
-        .child(kind.wrap(app, draggable(app, cx, card, image, body), menu))
+        .child(kind.wrap(app, body, menu))
 }
 
 fn names<'a>(s: &'a Studio, query: &'a str) -> impl Iterator<Item = (&'a String, String)> + 'a {
