@@ -185,6 +185,8 @@ impl Tab {
             .into_owned();
         let (snapshot, _) = load(path.clone(), None).await?;
         let mut document = crate::storage::work(move || snapshot.into_document()).await??;
+        #[cfg(target_family = "wasm")]
+        crate::media::Images::prepare_posters(document.first_page(), None).await;
         document.id = Uuid::new_v4().to_string();
         let file = recent(directory, &document.id, title);
         let mut tab = Self::from_document(file, document, None);

@@ -186,9 +186,19 @@ pub(super) fn probe(app: App, cx: &mut Context<'_>, job: Probe) -> Div {
             } => {
                 let source = path.clone();
                 let page_id = page.clone();
+                #[cfg(target_family = "wasm")]
+                let preview = {
+                    let result = document::preview_page(&source, &page_id);
+                    if let Ok(page) = &result {
+                        crate::media::Images::prepare_posters(page, Some(&ids)).await;
+                    }
+                    result
+                };
                 let (ids, images) = storage::work(move || {
-                    let images = document::preview_page(&source, &page_id)
-                        .and_then(|page| crate::canvas::render::board_previews(page, &ids));
+                    #[cfg(not(target_family = "wasm"))]
+                    let preview = document::preview_page(&source, &page_id);
+                    let images =
+                        preview.and_then(|page| crate::canvas::render::board_previews(page, &ids));
                     (ids, images)
                 })
                 .await?;
