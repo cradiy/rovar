@@ -50,6 +50,9 @@ jobs:
           cache-key: ci-${{ matrix.os }}
       - name: Clippy
         run: cargo clippy --workspace --all-targets --locked -- -D warnings
+      - name: Link macOS editor
+        if: runner.os == 'macOS'
+        run: cargo build --locked -p rovar --bin rovar
       - name: Workspace tests
         if: runner.os == 'Linux'
         run: cargo test --workspace --all-targets --locked

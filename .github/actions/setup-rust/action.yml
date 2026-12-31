@@ -62,6 +62,8 @@ runs:
       run: |
         brew install pkg-config gstreamer
         xcrun --find metal
+        # Build native dependencies for the same macOS minimum as the Rust binary.
+        rustc --print deployment-target >> "$GITHUB_ENV"
     - uses: Swatinem/rust-cache@49a0bdc70d2e1b713ca9e2869b211fcce03d3c1c # v2
       with:
         key: ${{ inputs.cache-key }}
