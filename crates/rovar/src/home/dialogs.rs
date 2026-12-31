@@ -150,32 +150,26 @@ impl Prompts {
             }
             let folders = &mut session.folders;
             let destination = match &mode {
-                Mode::Rename(id) => {
-                    folders.rename(source, *id, name)?;
-                    return Ok(None);
-                }
-                Mode::Remove(id) => {
-                    folders.remove_empty(source, *id)?;
-                    return Ok(None);
-                }
+                Mode::Rename(id) => return folders.rename(source, *id, name),
+                Mode::Remove(id) => return folders.remove_empty(source, *id),
                 Mode::Create(parent, _) => Some(folders.create(source, *parent, name)?),
                 Mode::Move(_, parent) => *parent,
                 _ => return Err(FolderError::Missing),
             };
             match target {
-                Some(Target::Project(path)) => folders.move_file(source, path, destination)?,
-                Some(Target::Folder(id)) => folders.move_folder(source, *id, destination)?,
-                None => {}
+                Some(Target::Project(path)) => folders.move_file(source, path, destination),
+                Some(Target::Folder(id)) => folders.move_folder(source, *id, destination),
+                None => Ok(()),
             }
-            Ok(Some(Section::Files(destination)))
         })();
         drop(session);
         match result {
-            Ok(section) => {
+            Ok(()) => {
                 s.folders_changed();
                 self.close(app, cx)?;
-                if let Some(section) = section {
-                    app.home.navigate_to(app, cx, section, target)
+                if let Mode::Move(item, folder) = &mode {
+                    app.home
+                        .navigate_to(app, cx, Section::Files(*folder), Some(item))
                 } else {
                     app.home.refresh_current(app, cx)
                 }
