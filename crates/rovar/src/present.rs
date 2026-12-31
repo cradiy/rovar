@@ -660,6 +660,24 @@ fn toolbar(app: App, cx: &mut Context<'_>, motion: &SnapshotTransition) -> Div {
             Ok((SharedString::from(name), can_back))
         })
         .expect("presentation title and history");
+    let previous = control(cx, "arrow-left", "prototype-back")
+        .disabled(frame.map(|f| !f.1))
+        .on_click(move |cx| animate(app, cx, &back, Transition::Instant, Player::previous));
+    let restart = control(cx, "rotate-ccw", "prototype-restart").on_click(move |cx| {
+        restart.cancel(cx)?;
+        start(app, cx)
+    });
+    let close = control(cx, "x", "close").on_click(move |cx| stop(app, cx, &close));
+    #[cfg(target_os = "android")]
+    let fullscreen = control(cx, "scan", "menu-fullscreen").on_click(move |cx| {
+        cx.update_in_place(app.player, |p| {
+            if let Some(p) = p {
+                p.fullscreen = true;
+                p.press = None;
+            }
+        })
+    });
+    let title = text(frame.map(|f| f.0.clone())).min_w(px(0.)).truncate();
     let bar = row()
         .h(px(if touch { 56. } else { 52. }))
         .px(px(if touch { 6. } else { 12. }))
@@ -667,66 +685,57 @@ fn toolbar(app: App, cx: &mut Context<'_>, motion: &SnapshotTransition) -> Div {
         .bg(c.panel)
         .gap(px(if touch { 4. } else { 12. }))
         .border_b(px(1.))
-        .border_color(c.border)
+        .border_color(c.border);
+    #[cfg(target_os = "android")]
+    let bar = bar.display(
+        app.player
+            .map(|p| crate::ui::show(!p.as_ref().is_some_and(|p| p.fullscreen))),
+    );
+    if app.home.is_phone() {
+        let bar = bar
+            .px(px(10.))
+            .child(close)
+            .child(
+                title
+                    .flex_1()
+                    .ml(px(4.))
+                    .text_size(px(16.))
+                    .font_weight(600),
+            )
+            .child(previous.display(frame.map(|f| crate::ui::show(f.1))))
+            .child(restart);
+        #[cfg(target_os = "android")]
+        let bar = bar.child(fullscreen);
+        return bar;
+    }
+    let bar = bar
         .child(
             row()
                 .p(px(3.))
                 .gap(px(2.))
                 .rounded(px(9.))
                 .bg(c.input)
-                .child(
-                    control(cx, "arrow-left", "prototype-back")
-                        .opacity(frame.map(|f| if f.1 { 1. } else { 0.35 }))
-                        .disabled(frame.map(|f| !f.1))
-                        .on_click(move |cx| {
-                            animate(app, cx, &back, Transition::Instant, Player::previous)
-                        }),
-                )
+                .child(previous.opacity(frame.map(|f| if f.1 { 1. } else { 0.35 })))
                 .child(div().w(px(1.)).h(px(14.)).bg(c.border))
-                .child(crate::ui::hint(
-                    t("prototype-restart"),
-                    control(cx, "rotate-ccw", "prototype-restart").on_click(move |cx| {
-                        restart.cancel(cx)?;
-                        start(app, cx)
-                    }),
-                )),
+                .child(crate::ui::hint(t("prototype-restart"), restart)),
         )
         .child(
             center()
                 .flex_1()
                 .min_w(px(0.))
                 .gap(px(8.))
-                .when(!app.home.is_phone(), |title| {
-                    title.child(
-                        center()
-                            .size(px(24.))
-                            .rounded(px(6.))
-                            .bg(c.selected)
-                            .child(icon("play", 12.).text_color(c.accent)),
-                    )
-                })
                 .child(
-                    text(frame.map(|f| f.0.clone()))
-                        .min_w(px(0.))
-                        .font_weight(500)
-                        .truncate(),
-                ),
+                    center()
+                        .size(px(24.))
+                        .rounded(px(6.))
+                        .bg(c.selected)
+                        .child(icon("play", 12.).text_color(c.accent)),
+                )
+                .child(title.font_weight(500)),
         );
     #[cfg(target_os = "android")]
-    let bar = bar
-        .display(
-            app.player
-                .map(|p| crate::ui::show(!p.as_ref().is_some_and(|p| p.fullscreen))),
-        )
-        .child(control(cx, "scan", "menu-fullscreen").on_click(move |cx| {
-            cx.update_in_place(app.player, |p| {
-                if let Some(p) = p {
-                    p.fullscreen = true;
-                    p.press = None;
-                }
-            })
-        }));
-    bar.child(control(cx, "x", "close").on_click(move |cx| stop(app, cx, &close)))
+    let bar = bar.child(fullscreen);
+    bar.child(close)
 }
 
 pub fn view(app: App, cx: &mut Context<'_>, motion: SnapshotTransition) -> Div {

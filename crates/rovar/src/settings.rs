@@ -341,19 +341,29 @@ fn appearance(app: App, cx: &mut Context<'_>, window_mode: Mode) -> Div {
 
 fn about(app: App) -> Div {
     let c = app.colors;
-    let info = div()
-        .gap(px(5.))
-        .child(text(format!("Rovar {}", env!("CARGO_PKG_VERSION"))))
-        .child(
+    let version = env!("CARGO_PKG_VERSION");
+    let phone = app.home.is_phone();
+    let (name, detail) = if phone {
+        (
+            text("Rovar").text_size(px(16.)).font_weight(600),
+            text(version),
+        )
+    } else {
+        (
+            text(format!("Rovar {version}")),
             text(format!(
                 "{} ({})",
                 std::env::consts::OS,
                 std::env::consts::ARCH
-            ))
-            .text_size(px(11.))
+            )),
+        )
+    };
+    let info = div().gap(px(5.)).child(name).child(
+        detail
+            .text_size(px(if phone { 13. } else { 11. }))
             .text_color(c.muted),
-        );
-    let info = if app.home.is_phone() {
+    );
+    let info = if phone {
         card(c).p(px(17.)).child(
             row()
                 .gap(px(13.))
