@@ -56,8 +56,17 @@ pub(super) fn safe_area(
     })
     .detach();
     let phone = app.home.is_phone();
-    let page = insets
-        .derived(cx, move |i| super::insets::page(*i, phone))
+    let page = cx
+        .derived(move |r| {
+            let i = *r.read(insets)?;
+            // The library handles search and dialogs locally. In the tablet
+            // editor the smaller viewport still reveals the active text caret.
+            let local_ime = phone
+                || (i.ime.bottom > px(0.)
+                    && r.read(app.state)?.tab().is_none()
+                    && !app.settings_open(r)?);
+            Ok(super::insets::page(i, local_ime))
+        })
         .expect("page insets");
     solor_widgets::provide_window_insets(
         insets,

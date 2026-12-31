@@ -1,9 +1,8 @@
 use solor::{Edges, Pixels, platform::WindowInsets};
 
-// Phone sheets and inline search avoid the keyboard locally. Keep the page
-// behind them at its normal size throughout the keyboard animation.
-pub(super) fn page(mut insets: WindowInsets, phone: bool) -> Edges {
-    if phone {
+// Keep the page behind a keyboard-aware surface at its normal size.
+pub(super) fn page(mut insets: WindowInsets, local_ime: bool) -> Edges {
+    if local_ime {
         insets.ime = Edges::default();
     }
     insets.effective()
@@ -22,7 +21,7 @@ mod tests {
     use solor::px;
 
     #[test]
-    fn phone_page_stays_fixed_while_only_the_input_surface_avoids_the_keyboard() {
+    fn library_stays_fixed_while_only_the_input_surface_avoids_the_keyboard() {
         let mut insets = WindowInsets::default();
         insets.safe_area.top = px(32.);
         insets.safe_area.bottom = px(24.);

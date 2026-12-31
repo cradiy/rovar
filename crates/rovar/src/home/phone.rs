@@ -1,9 +1,9 @@
 mod library;
 mod reader;
 mod spaces;
-pub(crate) use library::navigation;
 #[cfg(target_os = "android")]
-pub(super) use library::search_overlap;
+pub(super) use library::BOTTOM_BAR_HEIGHT;
+pub(crate) use library::navigation;
 pub(super) use library::{header, heading_height, list_heading};
 pub(crate) use reader::view;
 

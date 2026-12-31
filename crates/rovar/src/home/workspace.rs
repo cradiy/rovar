@@ -170,11 +170,31 @@ fn content(app: App, cx: &mut Context<'_>, mode: Layout) -> Div {
         })
         .expect("file card size");
     let scroll = files.scroll(cx);
-    // Extend scroll travel instead of resizing the viewport used to size cards.
+    let header = center().flex_shrink(0.);
     #[cfg(target_os = "android")]
-    let keyboard = files
-        .is_phone()
-        .then(|| super::phone::search_overlap(app, cx, mode == Layout::WidePhone));
+    let (header, keyboard) = {
+        let focused = cx.signal(false);
+        let insets = solor_widgets::resolve_window_insets(cx, None);
+        let below = px(if portrait {
+            super::phone::BOTTOM_BAR_HEIGHT
+        } else {
+            0.
+        });
+        // Only the search field needs the results and pager above the IME.
+        // Dialogs position themselves and leave the underlying library alone.
+        let overlap = cx
+            .derived(move |r| {
+                if !*r.read(focused)? {
+                    return Ok(px(0.));
+                }
+                Ok(crate::app::insets::keyboard_overlap(r.read(insets)?).saturating_sub(below))
+            })
+            .expect("search keyboard overlap");
+        (
+            header.on_focus_within(move |active, cx| cx.set(focused, active)),
+            overlap,
+        )
+    };
     let list = div()
         .flex_1()
         .min_h(px(0.))
@@ -211,17 +231,16 @@ fn content(app: App, cx: &mut Context<'_>, mode: Layout) -> Div {
                 )
             }),
     );
+    // Extend scroll travel instead of resizing the viewport used to size cards.
     #[cfg(target_os = "android")]
-    let list = list.when_some(keyboard, |list, overlap| {
-        list.child(div().h(overlap).flex_shrink(0.))
-    });
+    let list = list.child(div().h(keyboard).flex_shrink(0.));
     let body = div()
         .flex_1()
         .min_w(px(0.))
         .min_h(px(0.))
         .items_stretch()
         .child(
-            center().flex_shrink(0.).child(
+            header.child(
                 div()
                     .w(width.map(|w| px(*w)))
                     .items_stretch()
@@ -253,9 +272,7 @@ fn content(app: App, cx: &mut Context<'_>, mode: Layout) -> Div {
         .when(mode != Layout::WidePhone, |body| {
             let pager = pagination(app, cx, width, compact);
             #[cfg(target_os = "android")]
-            let pager = pager.when_some(keyboard, |pager, overlap| {
-                pager.relative().bottom(overlap).bg(c.panel)
-            });
+            let pager = pager.relative().bottom(keyboard).bg(c.panel);
             body.child(pager)
         });
     let root = div().flex_1().min_h(px(0.)).items_stretch();

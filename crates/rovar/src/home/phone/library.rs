@@ -33,21 +33,7 @@ const SHORTCUT_HEIGHT: f32 = 54.;
 const SHORTCUT_GAP: f32 = 12.;
 
 #[cfg(target_os = "android")]
-pub(in crate::home) fn search_overlap(
-    app: App,
-    cx: &mut Context<'_>,
-    wide: bool,
-) -> solor::Signal<solor::Pixels> {
-    let insets = solor_widgets::resolve_window_insets(cx, None);
-    let below = px(if wide { 0. } else { BAR_HEIGHT + BORDER });
-    cx.derived(move |r| {
-        if !*r.read(app.home.searching)? {
-            return Ok(px(0.));
-        }
-        Ok(crate::app::insets::keyboard_overlap(r.read(insets)?).saturating_sub(below))
-    })
-    .expect("search keyboard overlap")
-}
+pub(in crate::home) const BOTTOM_BAR_HEIGHT: f32 = BAR_HEIGHT + BORDER;
 
 pub(crate) fn navigation(app: App, cx: &mut Context<'_>, body: Div, wide: bool) -> Div {
     let c = app.colors;
