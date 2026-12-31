@@ -105,7 +105,7 @@ pub struct App {
 #[derive(Clone, Copy)]
 enum Page {
     Workspace(FocusHandle),
-    Settings,
+    Settings(settings::Section),
 }
 
 type FocusAction = Box<dyn FnOnce(&mut Context<'_>) -> Result<()>>;
@@ -761,19 +761,24 @@ impl App {
     pub fn settings(self, cx: &mut Context<'_>, section: settings::Section) -> Result<()> {
         cx.set(self.menu, None)?;
         #[cfg(any(target_os = "android", target_family = "wasm"))]
-        if self.home.is_phone() && cx.read(self.state)?.tab().is_none() {
-            cx.focus(self.focus)?;
-            return self.home.show_settings(cx);
+        if self.home.is_phone() {
+            if section == settings::Section::About {
+                return self.pages.push(Page::Settings(section), cx);
+            }
+            if cx.read(self.state)?.tab().is_none() {
+                cx.focus(self.focus)?;
+                return self.home.show_settings(cx);
+            }
         }
         cx.set(self.settings_section, section)?;
-        if matches!(self.pages.current(cx)?, Page::Settings) {
+        if matches!(self.pages.current(cx)?, Page::Settings(_)) {
             return Ok(());
         }
         cx.update_in_place(self.state, |studio| {
             studio.cancel_gesture();
             studio.playback.clear();
         })?;
-        self.pages.push(Page::Settings, cx)
+        self.pages.push(Page::Settings(section), cx)
     }
 
     #[cfg(any(target_os = "android", target_family = "wasm"))]
@@ -1513,7 +1518,7 @@ fn workspace(
                     player: cx.signal(None),
                     focus: match page {
                         Page::Workspace(focus) => focus,
-                        Page::Settings => FocusHandle::new(),
+                        Page::Settings(_) => FocusHandle::new(),
                     },
                     layers: layers::Tree::new(cx),
                     picker: canvas::LayerPicker::new(cx),
@@ -1543,7 +1548,7 @@ fn workspace(
                         .items_stretch()
                         .child(app.page(match page {
                             Page::Workspace(_) => workspace_page(app, frame.clone()),
-                            Page::Settings => settings_page(app, frame.clone()),
+                            Page::Settings(section) => settings_page(app, frame.clone(), section),
                         }))
                         .child(app.open_error_dialog())
                 };
@@ -1557,8 +1562,13 @@ fn workspace(
                 #[cfg(not(target_family = "wasm"))]
                 let view = document_view();
                 #[cfg(any(target_os = "linux", target_os = "macos", windows))]
-                let view =
-                    native_menu.bind(app, cx, &frame.window, view, matches!(page, Page::Settings));
+                let view = native_menu.bind(
+                    app,
+                    cx,
+                    &frame.window,
+                    view,
+                    matches!(page, Page::Settings(_)),
+                );
                 #[cfg(any(unix, windows))]
                 let view = view.child(updates.dialog(app));
                 let view = {
@@ -1589,14 +1599,14 @@ fn workspace(
 }
 
 #[solor::lazy_page(settings)]
-fn settings_page(app: App, frame: chrome::Frame) -> impl Render {
-    component(move |cx| settings::view(app, cx, &frame))
+fn settings_page(app: App, frame: chrome::Frame, section: settings::Section) -> impl Render {
+    component(move |cx| settings::view(app, cx, &frame, section))
 }
 
 #[cfg(any(target_os = "android", target_family = "wasm"))]
 #[solor::lazy_page(phone_settings)]
 fn phone_settings_page(app: App, wide: bool) -> impl Render {
-    component(move |cx| settings::phone(app, cx, wide, false))
+    component(move |cx| settings::phone(app, cx, wide, None))
 }
 
 #[solor::lazy_page(workspace)]

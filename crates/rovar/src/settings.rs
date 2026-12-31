@@ -170,6 +170,32 @@ fn apply_choice(app: App, cx: &mut Context<'_>, key: &str, value: &str) -> anyho
 }
 
 #[cfg(any(target_os = "android", target_family = "wasm"))]
+fn phone_row(
+    c: Palette,
+    glyph: &'static str,
+    label: &'static str,
+    value: impl Into<solor::TextContent>,
+) -> Div {
+    row()
+        .h(px(66.))
+        .px(px(12.))
+        .gap(px(13.))
+        .rounded(px(14.))
+        .cursor_pointer()
+        .child(icon(glyph, 21.).text_color(c.accent))
+        .child(text(t(label)).text_size(px(16.)).font_weight(550))
+        .child(
+            div().flex_1().min_w(px(0.)).items_end().child(
+                text(value)
+                    .text_size(px(14.))
+                    .text_color(c.muted)
+                    .truncate(),
+            ),
+        )
+        .child(icon("chevron-right", 17.).text_color(c.muted))
+}
+
+#[cfg(any(target_os = "android", target_family = "wasm"))]
 fn phone_choice(
     app: App,
     cx: &mut Context<'_>,
@@ -190,23 +216,7 @@ fn phone_choice(
         .position(|o| o.value.as_str() == value)
         .unwrap_or(0);
     let open = cx.signal(false);
-    let trigger = row()
-        .h(px(66.))
-        .px(px(12.))
-        .gap(px(13.))
-        .rounded(px(14.))
-        .cursor_pointer()
-        .child(icon(glyph, 21.).text_color(c.accent))
-        .child(text(t(label)).text_size(px(16.)).font_weight(550))
-        .child(
-            div().flex_1().min_w(px(0.)).items_end().child(
-                text(options[selected].label.clone())
-                    .text_size(px(14.))
-                    .text_color(c.muted)
-                    .truncate(),
-            ),
-        )
-        .child(icon("chevron-right", 17.).text_color(c.muted))
+    let trigger = phone_row(c, glyph, label, options[selected].label.clone())
         .on_click(move |cx| cx.set(open, true));
     div()
         .items_stretch()
@@ -364,17 +374,20 @@ fn about(app: App) -> Div {
             .text_color(c.muted),
     );
     let info = if phone {
-        card(c).p(px(17.)).child(
-            row()
-                .gap(px(13.))
-                .child(
-                    solor::svg("rovar-mark")
-                        .w(px(36.))
-                        .h(px(36.))
-                        .preserve_colors(),
-                )
-                .child(info),
-        )
+        card(c)
+            .p(px(17.))
+            .child(
+                row()
+                    .gap(px(13.))
+                    .child(solor::svg("rovar-mark").size(px(36.)).preserve_colors())
+                    .child(info),
+            )
+            .child(
+                text(t("settings-about-description"))
+                    .mt(px(13.))
+                    .text_size(px(14.))
+                    .text_color(c.muted),
+            )
     } else {
         card(c).child(info)
     };
@@ -442,7 +455,7 @@ fn section_view(app: App, cx: &mut Context<'_>, section: Section, mode: Mode) ->
 }
 
 #[cfg(any(target_os = "android", target_family = "wasm"))]
-pub(crate) fn phone(app: App, cx: &mut Context<'_>, wide: bool, stacked: bool) -> Div {
+fn phone_preferences(app: App, cx: &Context<'_>) -> Div {
     let c = app.colors;
     let theme = theme(
         app,
@@ -452,13 +465,39 @@ pub(crate) fn phone(app: App, cx: &mut Context<'_>, wide: bool, stacked: bool) -
             .config
             .borrow(),
     );
-    let heading = |key| {
-        text(t(key))
-            .font_weight(600)
-            .text_size(px(15.))
-            .text_color(c.muted)
-    };
-    let mut bar = solor_widgets::AppBar::new(t("settings")).style_with(move |s, _| {
+    let separator = || div().ml(px(46.)).mr(px(12.)).h(px(1.)).bg(c.border);
+    div()
+        .items_stretch()
+        .gap(px(12.))
+        .child(
+            text(t("settings-general"))
+                .font_weight(600)
+                .text_size(px(15.))
+                .text_color(c.muted),
+        )
+        .child(
+            card(c)
+                .bg(c.input)
+                .p(px(6.))
+                .rounded(px(18.))
+                .border(px(0.))
+                .child(language(app))
+                .child(separator())
+                .child(theme)
+                .child(separator())
+                .child(
+                    phone_row(c, "info", "settings-about", env!("CARGO_PKG_VERSION"))
+                        .on_click(move |cx| app.settings(cx, Section::About)),
+                ),
+        )
+}
+
+#[cfg(any(target_os = "android", target_family = "wasm"))]
+pub(crate) fn phone(app: App, cx: &mut Context<'_>, wide: bool, page: Option<Section>) -> Div {
+    let c = app.colors;
+    let detail = page == Some(Section::About);
+    let title = t(if detail { "settings-about" } else { "settings" });
+    let mut bar = solor_widgets::AppBar::new(title).style_with(move |s, _| {
         s.bg = c.panel.into();
         s.padding_x = px(0.);
         s.title_color = c.text;
@@ -467,8 +506,7 @@ pub(crate) fn phone(app: App, cx: &mut Context<'_>, wide: bool, stacked: bool) -
         s.title_weight = 650;
         s.border_width = px(0.);
     });
-    // A keyboard shortcut from the reader opens a subpage, outside the tab bar.
-    if stacked {
+    if page.is_some() {
         bar = bar.leading(
             ui::button(cx, c, "arrow-left", 20.)
                 .size(px(44.))
@@ -494,20 +532,11 @@ pub(crate) fn phone(app: App, cx: &mut Context<'_>, wide: bool, stacked: bool) -
                 .flex_shrink(0.)
                 .text_size(px(15.))
                 .child(bar)
-                .child(heading("settings-general"))
-                .child(
-                    card(c)
-                        .bg(c.input)
-                        .p(px(6.))
-                        .gap(px(0.))
-                        .rounded(px(18.))
-                        .border(px(0.))
-                        .child(language(app))
-                        .child(div().ml(px(46.)).mr(px(12.)).h(px(1.)).bg(c.border))
-                        .child(theme),
-                )
-                .child(heading("settings-about").mt(px(12.)))
-                .child(about(app).bg(c.input).rounded(px(18.)).border(px(0.))),
+                .child(if detail {
+                    about(app).bg(c.input).rounded(px(18.)).border(px(0.))
+                } else {
+                    phone_preferences(app, cx)
+                }),
         )
 }
 
@@ -564,7 +593,7 @@ fn sections(app: App, cx: &mut Context<'_>, mode: Mode) -> Div {
         })
 }
 
-pub fn view(app: App, cx: &mut Context<'_>, frame: &Frame) -> Div {
+pub fn view(app: App, cx: &mut Context<'_>, frame: &Frame, _page: Section) -> Div {
     let c = app.colors;
     let root = div()
         .w_full()
@@ -597,7 +626,7 @@ pub fn view(app: App, cx: &mut Context<'_>, frame: &Frame) -> Div {
         return root
             .child(ui::error_banner(app))
             .child_match(crate::home::phone::landscape(app, cx), move |&wide| {
-                Some(component(move |cx| phone(app, cx, wide, true)))
+                Some(component(move |cx| phone(app, cx, wide, Some(_page))))
             })
             .child(ui::overlay(app));
     }
