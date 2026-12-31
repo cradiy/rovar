@@ -55,24 +55,39 @@ impl Field {
 
 pub(super) fn button(app: App, cx: &mut Context<'_>, size: f32) -> Div {
     let c = app.colors;
+    let trigger = ui::button(cx, c, "arrow-up-down", 18.)
+        .size(px(size))
+        .label(t("sort-by"))
+        .text_color(c.muted);
+    #[cfg(any(target_os = "android", target_family = "wasm"))]
+    if app.home.read_only() {
+        let open = cx.signal(false);
+        return row()
+            .child(trigger.on_click(move |cx| cx.set(open, true)))
+            .child(super::phone::sheet(app, open).content(move |cx| {
+                let panel = div().items_stretch().overflow_y_scroll().max_h(
+                    app.panels
+                        .viewport_height
+                        .map(|h| px((0.88 * h - 46.).max(88.))),
+                );
+                controls(app, cx, panel)
+            }));
+    }
     ui::menu_button(
         app,
         Menu::Sort,
-        ui::button(cx, c, "arrow-up-down", 18.)
-            .size(px(size))
-            .label(t("sort-by"))
-            .text_color(c.muted)
-            .bind_style(app.menu, false, move |menu, style| {
-                style.when(*menu == Some(Menu::Sort), |s| {
-                    s.bg(c.input).text_color(c.accent)
-                })
-            }),
+        trigger.bind_style(app.menu, false, move |menu, style| {
+            style.when(*menu == Some(Menu::Sort), |s| {
+                s.bg(c.input).text_color(c.accent)
+            })
+        }),
     )
 }
 
-pub(crate) fn menu(app: App, cx: &mut Context<'_>, popup: Div) -> Div {
+fn controls(app: App, cx: &mut Context<'_>, panel: Div) -> Div {
     let c = app.colors;
     let mobile = app.home.mobile();
+    let phone = app.home.read_only();
     let sort = app.home.sort;
     let field = sort
         .derived(cx, |s| {
@@ -90,7 +105,13 @@ pub(crate) fn menu(app: App, cx: &mut Context<'_>, popup: Div) -> Div {
         app.home.sort(app, cx, next)
     };
     let focus = RovingFocus::new(field, choose).orientation(RovingOrientation::Vertical);
-    let height = if mobile { 44. } else { 36. };
+    let height = if phone {
+        50.
+    } else if mobile {
+        44.
+    } else {
+        36.
+    };
     let viewport = app.panels.viewport_height;
     let heading = |key| {
         row()
@@ -106,7 +127,7 @@ pub(crate) fn menu(app: App, cx: &mut Context<'_>, popup: Div) -> Div {
                 })
             })
             .text_color(c.muted)
-            .text_size(px(12.))
+            .text_size(px(if phone { 14. } else { 12. }))
             .font_weight(500)
             .child(text(t(key)))
     };
@@ -137,7 +158,7 @@ pub(crate) fn menu(app: App, cx: &mut Context<'_>, popup: Div) -> Div {
                 .h(px(height))
                 .gap(px(9.))
                 .px(px(9.))
-                .rounded(px(8.))
+                .rounded(px(if phone { 14. } else { 8. }))
                 .cursor_pointer()
                 .bg(bg)
                 .text_size(px(if mobile { 15. } else { 14. }))
@@ -148,9 +169,10 @@ pub(crate) fn menu(app: App, cx: &mut Context<'_>, popup: Div) -> Div {
                 .selected(selected)
                 .pressable(Pressable::new(move |cx| choose(index, cx)))
                 .roving_item(&focus, index)
-                .when(*cx.read(selected).expect("initial sort field"), |d| {
-                    d.auto_focus()
-                })
+                .when(
+                    !phone && *cx.read(selected).expect("initial sort field"),
+                    |d| d.auto_focus(),
+                )
                 .on_hover(move |over, cx| cx.set(hover, over))
                 .child(
                     icon(option.icon, if mobile { 17. } else { 16. })
@@ -202,6 +224,25 @@ pub(crate) fn menu(app: App, cx: &mut Context<'_>, popup: Div) -> Div {
         let next = FIELDS[*cx.read(field)?].order(value.as_str() == "asc");
         app.home.sort(app, cx, next)
     });
+    panel
+        .child(heading("sort-by"))
+        .child(fields)
+        .child(
+            div()
+                .h(px(1.))
+                .flex_shrink(0.)
+                .mt(px(11.))
+                .mb(px(6.))
+                .bg(alpha(c.text, 28)),
+        )
+        .child(heading("sort-order"))
+        .child(order)
+}
+
+pub(crate) fn menu(app: App, cx: &mut Context<'_>, popup: Div) -> Div {
+    let c = app.colors;
+    let mobile = app.home.mobile();
+    let viewport = app.panels.viewport_height;
     let panel = popup
         .w(px(if mobile { 352. } else { 296. }))
         .max_w(app.panels.viewport_width.map(|w| px((w - 32.).max(1.))))
@@ -217,19 +258,8 @@ pub(crate) fn menu(app: App, cx: &mut Context<'_>, popup: Div) -> Div {
                 cx.set(app.menu, None)?;
             }
             Ok(())
-        })
-        .child(heading("sort-by"))
-        .child(fields)
-        .child(
-            div()
-                .h(px(1.))
-                .flex_shrink(0.)
-                .mt(px(11.))
-                .mb(px(6.))
-                .bg(alpha(c.text, 28)),
-        )
-        .child(heading("sort-order"))
-        .child(order);
+        });
+    let panel = controls(app, cx, panel);
     if !mobile {
         return panel;
     }

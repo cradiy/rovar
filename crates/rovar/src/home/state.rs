@@ -273,19 +273,17 @@ impl Files {
     // composing text. It doesn't go through the widget's key-change callback.
     #[cfg(target_os = "android")]
     pub(super) fn observe_search(self, cx: &mut Context<'_>, state: Signal<Studio>) -> Result<()> {
-        let pending = cx.derived(move |r| {
-            Ok(search_text(r.read(self.query)?) != *r.read(self.applied_query)?)
-        })?;
+        // Consecutive IME edits can arrive before the last refresh has been
+        // observed. Wake on edits, not just the first transition to dirty.
         let (send, receive) = async_channel::bounded(1);
-        cx.subscribe(pending, move |&dirty| {
-            if dirty {
-                let _ = send.try_send(());
-            }
+        cx.subscribe(self.query, move |_| {
+            let _ = send.try_send(());
         })?;
         cx.spawn(move |cx| async move {
             while receive.recv().await.is_ok() {
                 // Navigation can already have restored a query, page and offset.
-                if cx.read(pending, |&dirty| dirty)? {
+                let query = cx.read(self.query, |q| search_text(q).into_owned())?;
+                if cx.read(self.applied_query, |applied| query != *applied)? {
                     cx.read(self.navigation, |n| n.scroll.scroll_to_percent(0.))??;
                     cx.set(self.entry_y, solor::px(0.))?;
                     cx.set(self.page, 0)?;

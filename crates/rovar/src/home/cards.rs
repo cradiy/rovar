@@ -136,6 +136,7 @@ pub(super) fn view(
             let items = records::menu_items(app, file.path.clone(), source);
             let more = ui::ContextKind::Document.more(app, cx, &items);
             let summary = match boards {
+                Some(n) if phone && matches!(section, Section::Files(_)) => count("home-boards", n),
                 Some(n) => format!("{} · {}", timestamp(file.modified), count("home-boards", n)),
                 None => timestamp(file.modified),
             };

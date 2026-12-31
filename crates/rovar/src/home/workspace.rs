@@ -7,7 +7,7 @@ use rovar_i18n::{message, t};
 use solor::{Context, Div, SharedString, Signal, Styled, component, div, px, text};
 use solor_widgets::{Pagination, PaginationItemKind};
 
-pub(super) const PHONE_RAIL: f32 = 114.;
+pub(super) const PHONE_RAIL: f32 = 124.;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(super) enum Layout {
@@ -24,11 +24,11 @@ pub(super) struct CardSize {
 }
 
 impl Layout {
-    fn at(width: f32, phone: bool) -> Self {
-        if width < 600. {
-            Self::Compact
-        } else if phone {
+    fn at(width: f32, height: f32, phone: bool) -> Self {
+        if phone && width >= 480. && width > height {
             Self::WidePhone
+        } else if phone || width < 600. {
+            Self::Compact
         } else if width < 880. {
             Self::Tablet
         } else {
@@ -67,6 +67,7 @@ impl Layout {
 
     fn card_size(self, available: f32, height: f32, section: Section, phone: bool) -> CardSize {
         let columns = match section {
+            _ if self == Self::WidePhone && available < 470. => 1,
             _ if self == Self::WidePhone => 2,
             Section::Recent if self == Self::Compact => 1,
             Section::Frames if self.compact() => 1,
@@ -105,15 +106,30 @@ impl Layout {
     }
 }
 
+pub(super) fn layout(app: App, cx: &mut Context<'_>) -> Signal<Layout> {
+    let insets = solor_widgets::resolve_window_insets(cx, None);
+    cx.derived(move |r| {
+        let width = *r.read(app.panels.viewport_width)?;
+        // The list already excludes the keyboard. Only restore its extra inset
+        // when determining orientation, or focusing search can unmount it.
+        let height = if app.home.read_only() {
+            let i = r.read(insets)?;
+            let keyboard = (i.ime.bottom.get() - i.safe_area.bottom.get()).max(0.);
+            *r.read(app.panels.viewport_height)? + keyboard
+        } else {
+            0.
+        };
+        Ok(Layout::at(width, height, app.home.read_only()))
+    })
+    .expect("library layout")
+}
+
 pub fn view(app: App, cx: &mut Context<'_>) -> Div {
     let files = app.home;
     files.refresh_current(app, cx).expect("workspace files");
     #[cfg(target_os = "android")]
     files.observe_search(cx, app.state).expect("library search");
-    let layout = app
-        .panels
-        .viewport_width
-        .map(move |width| Layout::at(*width, files.read_only()));
+    let layout = layout(app, cx);
     div()
         .flex_1()
         .items_stretch()
@@ -583,7 +599,7 @@ fn empty(app: App, cx: &mut Context<'_>) -> Div {
                 && search_text(r.read(files.query)?).is_empty())
         })
         .expect("empty folder");
-    div()
+    let empty = div()
         .display(files.total.map(|n| show(*n == 0)))
         .h(px(280.))
         .items_center()
@@ -604,6 +620,7 @@ fn empty(app: App, cx: &mut Context<'_>) -> Div {
         )
         .child(
             action(app, cx, "folder-plus", "folder-bring", false, true)
+                .when(files.read_only(), |d| d.rounded(px(22.)))
                 .display(can_add.map(|v| show(*v)))
                 .on_click(move |cx| {
                     if let Some(id) = cx.read(files.section)?.folder() {
@@ -611,6 +628,26 @@ fn empty(app: App, cx: &mut Context<'_>) -> Div {
                     }
                     Ok(())
                 }),
+        );
+    if !files.read_only() {
+        return empty;
+    }
+    let can_open = cx
+        .derived(move |r| {
+            Ok(
+                matches!(*r.read(files.section)?, Section::ROOT | Section::Frames)
+                    && r.read(files.probe)?.is_none()
+                    && search_text(r.read(files.query)?).is_empty(),
+            )
+        })
+        .expect("empty phone workspace");
+    empty
+        .h(files.list_height.map(|h| px((h - 16.).clamp(190., 460.))))
+        .child(
+            action(app, cx, "folder-open", "phone-open", false, true)
+                .display(can_open.map(|v| show(*v)))
+                .rounded(px(22.))
+                .on_click(move |cx| app.choose_file(cx)),
         )
 }
 
@@ -695,11 +732,12 @@ mod tests {
         for (width, recent, files) in [
             (320., 1, 2),
             (412., 1, 2),
+            (534., 1, 1),
             (640., 2, 2),
             (864., 2, 2),
             (960., 2, 2),
         ] {
-            let layout = Layout::at(width, true);
+            let layout = Layout::at(width, if width < 480. { 640. } else { 280. }, true);
             let available = layout.width(width);
             for (section, columns) in [
                 (Section::Recent, recent),
@@ -711,8 +749,11 @@ mod tests {
                 assert!(used <= available && available - used < columns as f32);
             }
         }
-        assert_eq!(Layout::at(800., false), Layout::Tablet);
-        assert_eq!(Layout::at(1280., false), Layout::Bar);
+        assert_eq!(Layout::at(534., 280., true), Layout::WidePhone);
+        assert_eq!(Layout::at(534., 790., true), Layout::Compact);
+        assert_eq!(Layout::at(534., 280., false), Layout::Compact);
+        assert_eq!(Layout::at(800., 600., false), Layout::Tablet);
+        assert_eq!(Layout::at(1280., 720., false), Layout::Bar);
     }
 
     #[test]
@@ -728,7 +769,7 @@ mod tests {
             (1280., 482., false, Section::ROOT, 2.),
             (1280., 482., false, Section::Frames, 4.),
         ] {
-            let layout = Layout::at(width, phone);
+            let layout = Layout::at(width, height, phone);
             let size = layout.card_size(layout.width(width), height, section, phone);
             assert!(size.height >= 60.);
             assert!(rows * size.height + (rows + 1.) * layout.gap() <= height);

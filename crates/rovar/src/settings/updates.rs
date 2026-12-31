@@ -100,6 +100,9 @@ impl Updates {
         let check = component(move |cx| {
             action(cx, c, false)
                 .when(app.home.mobile(), |b| b.h(px(46.)))
+                .when(app.home.read_only(), |b| {
+                    b.rounded(px(23.)).bg(c.selected).text_color(c.on_selected)
+                })
                 .disabled(self.status.map(|s| *s == Status::Checking))
                 .child(text(t("updates-check")))
                 .on_click(move |cx| {

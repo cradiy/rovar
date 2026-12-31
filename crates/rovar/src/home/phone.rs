@@ -43,6 +43,12 @@ pub(super) fn is_phone() -> bool {
     })
 }
 
+pub(crate) fn landscape(app: App, cx: &mut Context<'_>) -> Signal<bool> {
+    super::workspace::layout(app, cx)
+        .derived(cx, |mode| *mode == super::workspace::Layout::WidePhone)
+        .expect("phone orientation")
+}
+
 pub(crate) fn sheet(app: App, open: Signal<bool>) -> BottomSheet {
     let c = app.colors;
     BottomSheet::new(open)
@@ -172,7 +178,13 @@ pub(super) fn pagination(app: App, cx: &mut Context<'_>, footer: Option<Signal<f
         row()
             .label(label)
             .h(px(46.))
-            .when(inline, |r| r.w(px(44.)).justify_center())
+            .when(inline, |r| {
+                r.w(px(44.)).justify_center().display(
+                    app.panels
+                        .viewport_width
+                        .map(|w| crate::ui::show(*w >= 700.)),
+                )
+            })
             .gap(px(6.))
             .cursor_pointer()
             .disabled(disabled)
@@ -207,11 +219,11 @@ pub(super) fn pagination(app: App, cx: &mut Context<'_>, footer: Option<Signal<f
                 .child(step(false))
                 .child(
                     center()
-                        .h(px(41.))
+                        .h(px(44.))
                         .gap(px(if inline { 4. } else { 10. }))
                         .px(px(if inline { 8. } else { 15. }))
                         .label(t("home-page-jump"))
-                        .rounded(px(10.))
+                        .rounded(px(22.))
                         .bg(c.input)
                         .cursor_pointer()
                         .child(text(position).font_weight(550).text_size(px(14.)))

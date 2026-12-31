@@ -173,12 +173,15 @@ fn shortcuts(app: App, wide: bool) -> Div {
             .child(icon(glyph, 20.))
             .when(wide, |r| r.w(px(44.)))
             .when(!wide, |r| {
-                r.flex_1().min_w(px(0.)).child(
-                    text(t(label))
-                        .font_weight(600)
-                        .text_size(px(14.))
-                        .truncate(),
-                )
+                r.flex_1()
+                    .flex_grow(if primary { 0.9 } else { 1.1 })
+                    .min_w(px(0.))
+                    .child(
+                        text(t(label))
+                            .font_weight(600)
+                            .text_size(px(14.))
+                            .truncate(),
+                    )
             })
     };
     row()

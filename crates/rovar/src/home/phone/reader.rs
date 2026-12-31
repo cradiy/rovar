@@ -30,10 +30,10 @@ pub(crate) fn view(app: App, cx: &mut Context<'_>) -> Div {
         boards: cx.signal(false),
         index: cx.signal(0),
     };
+    let landscape = super::landscape(app, cx);
     let active = cx
         .derived(move |r| {
-            let wide = *r.read(app.panels.viewport_width)? >= 560.
-                && *r.read(app.panels.viewport_height)? < 500.;
+            let wide = *r.read(landscape)?;
             let index = *r.read(reader.index)?;
             let frame = r.read(app.state)?.editor().map(|e| Preview::new(e, index));
             Ok((frame, wide))

@@ -594,10 +594,9 @@ pub fn view(app: App, cx: &mut Context<'_>, frame: &Frame) -> Div {
     if app.home.read_only() {
         return root
             .child(ui::error_banner(app))
-            .child_match(
-                app.panels.viewport_width.map(|w| *w >= 600.),
-                move |&wide| Some(component(move |cx| phone(app, cx, wide))),
-            )
+            .child_match(crate::home::phone::landscape(app, cx), move |&wide| {
+                Some(component(move |cx| phone(app, cx, wide)))
+            })
             .child(ui::overlay(app));
     }
     let root = if app.home.mobile() {
