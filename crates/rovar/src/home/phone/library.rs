@@ -322,7 +322,7 @@ pub(in crate::home) fn header(app: App, cx: &mut Context<'_>, section: Section, 
                                 .label(t("cancel"))
                                 .on_click(move |cx| files.back(app, cx).map(|_| ())),
                         )
-                        .child(workspace::search(app, cx).flex_1())
+                        .child(workspace::search(app, cx, "home-search-library").flex_1())
                 })
             })
         })

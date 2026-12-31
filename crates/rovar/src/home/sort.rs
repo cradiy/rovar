@@ -76,7 +76,7 @@ pub(super) fn button(app: App, cx: &mut Context<'_>) -> Div {
     ui::menu_button(
         app,
         Menu::Sort,
-        trigger(app, cx, 37.).bind_style(app.menu, false, move |menu, style| {
+        trigger(app, cx, 44.).bind_style(app.menu, false, move |menu, style| {
             style.when(*menu == Some(Menu::Sort), |s| {
                 s.bg(c.input).text_color(c.accent)
             })

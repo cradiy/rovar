@@ -10,6 +10,7 @@ pub(crate) mod phone;
 mod reading;
 pub(crate) mod sort;
 mod state;
+mod tablet;
 mod workspace;
 
 pub(crate) use actions::FileAction;

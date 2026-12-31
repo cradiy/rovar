@@ -235,6 +235,7 @@ pub fn menu_button(app: App, menu: Menu, button: Div) -> Div {
     let options = match menu {
         Menu::Export(_) => options.placement(OverlayPlacement::Left).gap(px(12.)),
         Menu::Zoom => options.alignment(OverlayAlignment::End).gap(px(8.)),
+        Menu::Source if app.home.mobile() => options.alignment(OverlayAlignment::Start),
         Menu::Source
         | Menu::Sync
         | Menu::Language

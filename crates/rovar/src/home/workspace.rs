@@ -1,7 +1,7 @@
-use super::{Section, cards, frames, refresh_button, state::search_text};
+use super::{Section, cards, frames, state::search_text, tablet};
 use crate::{
     app::App,
-    ui::{self, Menu, alpha, center, icon, menu_button, row, show},
+    ui::{self, alpha, center, icon, row, show},
 };
 use rovar_i18n::{message, t};
 use solor::{Context, Div, SharedString, Signal, Styled, component, div, px, text};
@@ -139,7 +139,6 @@ pub fn view(app: App, cx: &mut Context<'_>) -> Div {
 }
 
 fn content(app: App, cx: &mut Context<'_>, mode: Layout) -> Div {
-    let c = app.colors;
     let files = app.home;
     let width = app
         .panels
@@ -234,193 +233,41 @@ fn content(app: App, cx: &mut Context<'_>, mode: Layout) -> Div {
     // Extend scroll travel instead of resizing the viewport used to size cards.
     #[cfg(target_os = "android")]
     let list = list.child(div().h(keyboard).flex_shrink(0.));
+    let controls = controls(app, cx, mode).w(width.map(|w| px(*w)));
     let body = div()
         .flex_1()
         .min_w(px(0.))
         .min_h(px(0.))
         .items_stretch()
-        .child(
-            header.child(
-                div()
-                    .w(width.map(|w| px(*w)))
-                    .items_stretch()
-                    .py(px(match mode {
-                        Layout::Bar => 23.,
-                        Layout::Compact => 8.,
-                        Layout::Tablet => 12.,
-                        Layout::WidePhone => 5.,
-                    }))
-                    .border_b(px(if files.is_phone() { 0. } else { 1. }))
-                    .border_color(c.border)
-                    .child_match(files.section, move |&section| {
-                        Some(component(move |cx| {
-                            #[cfg(any(target_os = "android", target_family = "wasm"))]
-                            if files.is_phone() {
-                                return super::phone::header(
-                                    app,
-                                    cx,
-                                    section,
-                                    mode == Layout::WidePhone,
-                                );
-                            }
-                            toolbar(app, cx, mode, section)
-                        }))
-                    }),
-            ),
-        )
+        .child(header.child(controls))
         .child(list)
         .when(mode != Layout::WidePhone, |body| {
             let pager = pagination(app, cx, width, compact);
             #[cfg(target_os = "android")]
-            let pager = pager.relative().bottom(keyboard).bg(c.panel);
+            let pager = pager.relative().bottom(keyboard).bg(app.colors.panel);
             body.child(pager)
         });
-    let root = div().flex_1().min_h(px(0.)).items_stretch();
     #[cfg(any(target_os = "android", target_family = "wasm"))]
     if files.is_phone() {
         return super::phone::navigation(app, cx, body, mode == Layout::WidePhone);
     }
-    root.child(navigation(app, cx, mode)).child(body)
+    body
 }
 
-fn navigation(app: App, cx: &mut Context<'_>, mode: Layout) -> Div {
-    let c = app.colors;
-    let compact = mode.compact();
-    // A hidden trigger would still register a second application menu overlay.
-    let library_menu = move |&tabs_visible: &bool| {
-        (!tabs_visible).then(|| menu_button(app, Menu::Application, brand(compact)))
-    };
-    let mut tabs = row().gap(px(if compact { 4. } else { 10. }));
-    for (section, glyph, label) in [
-        (Section::Recent, "clock", "home-recent"),
-        (Section::ROOT, "folder", "my-files"),
-        (Section::Frames, "play", "home-from-frames"),
-    ] {
-        let hover = cx.signal(false);
-        let selected = app
-            .home
-            .section
-            .derived(cx, move |active| {
-                *active == section || (section == Section::ROOT && active.folder().is_some())
-            })
-            .expect("workspace tab");
-        let bg = cx
-            .derived(move |r| {
-                Ok(if *r.read(selected)? {
-                    c.selected
-                } else if *r.read(hover)? {
-                    c.hover
-                } else {
-                    alpha(c.panel, 0)
-                })
-            })
-            .expect("workspace tab color");
-        let tab = row()
-            .h(px(if compact { 39. } else { 43. }))
-            .rounded(px(9.))
-            .px(px(if compact { 4. } else { 14. }))
-            .gap(px(if compact { 5. } else { 9. }))
-            .justify_center()
-            .when(compact, |d| d.flex_1().min_w(px(0.)))
-            .cursor_pointer()
-            .bg(bg)
-            .text_color(selected.map(move |on| if *on { c.accent } else { c.text }))
-            .on_hover(move |over, cx| cx.set(hover, over))
-            .on_click(move |cx| app.home.navigate(app, cx, section))
-            .child(icon(glyph, if compact { 14. } else { 17. }))
-            .child(
-                text(t(if compact && section == Section::Frames {
-                    "home-frames-short"
-                } else {
-                    label
-                }))
-                .font_weight(550)
-                .text_size(px(if compact { 12. } else { 14. }))
-                .truncate(),
-            );
-        tabs = tabs.child(tab);
-    }
-    let source = source(app, cx);
-    match mode {
-        Layout::Bar | Layout::Tablet => row()
-            .flex_shrink(0.)
-            .h(px(if compact { 60. } else { 68. }))
-            .px(px(if compact { 16. } else { 28. }))
-            .gap(px(12.))
-            .justify_between()
-            .bg(c.panel)
-            .border_b(px(1.))
-            .border_color(c.border)
-            .child_match(app.show_tab_bar, library_menu)
-            .child(tabs.when(compact, |r| r.flex_1().min_w(px(0.))))
-            .child(source),
-        Layout::Compact | Layout::WidePhone => div()
+fn controls(app: App, cx: &mut Context<'_>, mode: Layout) -> Div {
+    #[cfg(any(target_os = "android", target_family = "wasm"))]
+    if app.home.is_phone() {
+        let wide = mode == Layout::WidePhone;
+        return div()
             .items_stretch()
-            .flex_shrink(0.)
-            .px(px(16.))
-            .py(px(9.))
-            .gap(px(10.))
-            .child(
-                row()
-                    .justify_between()
-                    .child_match(app.show_tab_bar, library_menu)
-                    .child(source),
-            )
-            .child(tabs),
+            .py(px(if wide { 5. } else { 8. }))
+            .child_match(app.home.section, move |&section| {
+                Some(component(move |cx| {
+                    super::phone::header(app, cx, section, wide)
+                }))
+            });
     }
-}
-
-pub(super) fn brand(compact: bool) -> Div {
-    let size = px(if compact { 23. } else { 29. });
-    row()
-        .gap(px(10.))
-        .flex_shrink(0.)
-        .child(solor::svg("rovar-mark").w(size).h(size).preserve_colors())
-        .child(
-            text("Rovar")
-                .text_size(px(if compact { 17. } else { 21. }))
-                .font_weight(650),
-        )
-}
-
-pub(super) fn source(app: App, cx: &mut Context<'_>) -> Div {
-    let c = app.colors;
-    if crate::LOCAL_WEB {
-        return row()
-            .gap(px(8.))
-            .child(icon("cloud", 16.))
-            .child(text(t("home-web")));
-    }
-    let hovered = cx.signal(false);
-    let button = menu_button(
-        app,
-        Menu::Source,
-        row()
-            .min_w(px(0.))
-            .max_w(px(150.))
-            .px(px(10.))
-            .h(px(39.))
-            .gap(px(8.))
-            .rounded(px(9.))
-            .on_hover(move |v, cx| cx.set(hovered, v))
-            .bg(hovered.map(move |v| if *v { c.hover } else { c.panel }))
-            .child_match(
-                app.state.map(|s| s.source.as_ref().is_some_and(|w| w.team)),
-                move |&team| {
-                    Some(icon(if team { "users" } else { "monitor" }, 16.).text_color(c.muted))
-                },
-            )
-            .child(
-                text(app.state.map(|s| SharedString::from(s.source_label())))
-                    .text_size(px(13.))
-                    .truncate(),
-            )
-            .child(icon("chevron-down", 12.).text_color(c.muted)),
-    );
-    row()
-        .min_w(px(0.))
-        .child(button)
-        .child(refresh_button(app, cx))
+    tablet::header(app, cx, mode)
 }
 
 pub(super) fn action(
@@ -456,76 +303,7 @@ pub(super) fn action(
         })
 }
 
-fn toolbar(app: App, cx: &mut Context<'_>, mode: Layout, section: Section) -> Div {
-    let compact = mode.compact();
-    let files = app.home;
-    let inside = section.folder().is_some();
-    let title = if inside {
-        breadcrumbs(app, cx, compact)
-    } else {
-        let label = match section {
-            Section::Recent => "home-recent",
-            Section::Frames => "home-from-frames",
-            Section::Files(_) => "my-files",
-        };
-        row().gap(px(10.)).flex_1().min_w(px(0.)).child(
-            text(t(label))
-                .font_weight(700)
-                .text_size(px(if compact { 19. } else { 26. }))
-                .truncate(),
-        )
-    };
-    let search = search(app, cx);
-    let mut actions = row()
-        .gap(px(if compact { 6. } else { 10. }))
-        .flex_shrink(0.);
-    if matches!(section, Section::Files(_)) {
-        actions = actions
-            .child(ui::hint(
-                t("folder-new"),
-                action(
-                    app,
-                    cx,
-                    "folder-plus",
-                    "folder-new",
-                    compact || inside,
-                    false,
-                )
-                .on_click(move |cx| files.prompts.create(app, cx)),
-            ))
-            .child(super::sort::button(app, cx));
-    }
-    if section != Section::Frames {
-        let small = compact || section != Section::Recent;
-        actions = actions.child(ui::hint(
-            t("open-document"),
-            action(app, cx, "folder-open", "open-document", small, false)
-                .on_click(move |cx| app.choose_file(cx)),
-        ));
-        if !app.home.is_phone() {
-            actions = actions.child(ui::hint(
-                t("new-document"),
-                action(app, cx, "plus", "new-document", small, true)
-                    .on_click(move |cx| app.new_tab(cx)),
-            ));
-        }
-    }
-    if compact {
-        div()
-            .items_stretch()
-            .gap(px(10.))
-            .child(row().gap(px(6.)).child(title).child(actions))
-            .child(search)
-    } else {
-        row()
-            .gap(px(14.))
-            .child(title)
-            .child(actions)
-            .child(search.w(px(254.)))
-    }
-}
-
-pub(super) fn search(app: App, cx: &mut Context<'_>) -> Div {
+pub(super) fn search(app: App, cx: &mut Context<'_>, placeholder: &'static str) -> Div {
     let c = app.colors;
     let files = app.home;
     let focus = *cx.read(files.searching).expect("search opened")
@@ -534,7 +312,7 @@ pub(super) fn search(app: App, cx: &mut Context<'_>) -> Div {
         app,
         ui::text_input(app, files.query)
             .auto_focus(focus)
-            .placeholder(t("home-search-library"))
+            .placeholder(t(placeholder))
             .on_change(move |_, cx| files.refresh(app, cx, 0)),
     )
     .h(px(44.))
@@ -565,7 +343,7 @@ pub(super) fn breadcrumbs(app: App, cx: &mut Context<'_>, compact: bool) -> Div 
         .gap(px(6.))
         .child(
             ui::button(cx, c, "arrow-left", 17.)
-                .size(px(if home.is_phone() { 44. } else { 32. }))
+                .size(px(if home.mobile() { 44. } else { 32. }))
                 .label(t("folder-up"))
                 .on_click(move |cx| home.back(app, cx).map(|_| ())),
         )

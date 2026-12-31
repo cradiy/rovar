@@ -482,6 +482,7 @@ home-from-frames = Play from frame
 home-frames-short = Play
 home-web = This browser
 home-search-library = Search projects or frames
+home-search-short = Search
 home-clear-search = Clear search
 home-indexing = Finding frames…
 home-no-frames = No playable frames
