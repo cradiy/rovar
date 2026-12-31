@@ -180,9 +180,15 @@ impl Prompts {
                     FolderError::NotEmpty => "folder-not-empty",
                     FolderError::Cycle => "folder-cycle",
                 };
-                if app.home.is_phone() && *cx.read(app.panels.viewport_height)? < 180. {
-                    // A landscape IME leaves only enough space for the name field.
-                    cx.focus(app.focus)?;
+                #[cfg(any(target_os = "android", target_family = "wasm"))]
+                if app.home.is_phone() {
+                    let insets = solor_widgets::resolve_window_insets(cx, None);
+                    let height = *cx.read(app.panels.viewport_height)?;
+                    let overlap = crate::app::insets::keyboard_overlap(cx.read(insets)?);
+                    if height - overlap.get() < 180. {
+                        // Reveal the error when the keyboard leaves room for only the field.
+                        cx.focus(app.focus)?;
+                    }
                 }
                 cx.set(self.error, t(message).to_owned())
             }
@@ -192,7 +198,7 @@ impl Prompts {
     pub(crate) fn dialog(self, app: App) -> solor::AnyElement {
         #[cfg(any(target_os = "android", target_family = "wasm"))]
         if app.home.is_phone() {
-            return super::phone::sheet(app, self.open)
+            return super::phone::form_sheet(app, self.open)
                 .content(move |_| self.content(app))
                 .into_element();
         }
@@ -207,6 +213,7 @@ impl Prompts {
             .items_stretch()
             .min_w(px(0.))
             .min_h(px(0.))
+            .when(app.home.is_phone(), |form| form.flex_shrink(0.))
             .gap(px(10.))
             .child_match(self.mode, move |mode| {
                 let mode = mode.clone();
@@ -284,15 +291,11 @@ impl Prompts {
                     Mode::Create(parent, Some(target)) => Some(Mode::Move(target.clone(), *parent)),
                     _ => None,
                 };
-                let field = ui::input_frame(app, cx).h(px(44.)).px(px(12.)).child(
-                    div().min_w(px(0.)).flex_1().child(
-                        ui::text_input(app, self.name)
-                            .placeholder(t("folder-name"))
-                            .auto_focus(true)
-                            .on_change(move |_, cx| cx.set(self.error, String::new()))
-                            .on_submit(move |_, cx| self.confirm(app, cx)),
-                    ),
-                );
+                let input = ui::text_input(app, self.name)
+                    .placeholder(t("folder-name"))
+                    .auto_focus(true)
+                    .on_change(move |_, cx| cx.set(self.error, String::new()))
+                    .on_submit(move |_, cx| self.confirm(app, cx));
                 let actions = ui::dialog_choices(
                     app,
                     cx,
@@ -305,8 +308,12 @@ impl Prompts {
                 );
                 #[cfg(any(target_os = "android", target_family = "wasm"))]
                 if app.home.is_phone() {
-                    return super::phone::name_form(app, title, field, actions);
+                    return super::phone::name_form(app, title, input, actions);
                 }
+                let field = ui::input_frame(app, cx)
+                    .h(px(44.))
+                    .px(px(12.))
+                    .child(div().min_w(px(0.)).flex_1().child(input));
                 panel.child(field).child(actions)
             }
             Mode::Remove(id) => {

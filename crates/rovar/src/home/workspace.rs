@@ -107,15 +107,10 @@ impl Layout {
 }
 
 pub(super) fn layout(app: App, cx: &mut Context<'_>) -> Signal<Layout> {
-    let insets = solor_widgets::resolve_window_insets(cx, None);
     cx.derived(move |r| {
         let width = *r.read(app.panels.viewport_width)?;
-        // The list already excludes the keyboard. Only restore its extra inset
-        // when determining orientation, or focusing search can unmount it.
         let height = if app.home.is_phone() {
-            let i = r.read(insets)?;
-            let keyboard = (i.ime.bottom.get() - i.safe_area.bottom.get()).max(0.);
-            *r.read(app.panels.viewport_height)? + keyboard
+            *r.read(app.panels.viewport_height)?
         } else {
             0.
         };

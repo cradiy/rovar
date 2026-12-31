@@ -5,6 +5,8 @@ mod android;
 #[cfg(target_os = "android")]
 pub(crate) use android::Preview;
 mod comparison;
+#[cfg(any(test, target_os = "android", target_family = "wasm"))]
+pub(crate) mod insets;
 mod library;
 mod open_error;
 pub mod records;

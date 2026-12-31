@@ -28,6 +28,9 @@ use solor::{
 };
 use solor_widgets::{TextInput, TextInputMode};
 
+// Reserve space for typing based on the phone's size before the IME appears.
+const PHONE_HINTS_HEIGHT: f32 = 700.;
+
 #[derive(Clone, PartialEq)]
 pub struct Server {
     name: String,
@@ -76,6 +79,16 @@ impl Workspace {
 }
 
 fn server_input(app: App, input: TextInput) -> Div {
+    #[cfg(any(target_os = "android", target_family = "wasm"))]
+    if app.home.is_phone() {
+        // In landscape only a single row may fit above the keyboard. Solor
+        // scrolls the caret line into view, so give it the field's inner height.
+        let line = app
+            .panels
+            .viewport_height
+            .map(|h| px(if *h < 480. { 42. } else { 22. }));
+        return crate::home::phone::sheet_input(app, input.line_height(line));
+    }
     let c = app.colors;
     div().items_stretch().child(component(move |cx| {
         ui::input_frame(app, cx)
@@ -191,9 +204,18 @@ fn form_dialog<E: IntoElement>(
 ) -> AnyElement {
     #[cfg(any(target_os = "android", target_family = "wasm"))]
     if app.home.is_phone() {
-        return crate::home::phone::sheet(app, open)
-            .show_drag_handle(false)
-            .content(move |_| div().label(t(label)).items_stretch().child(body()))
+        return crate::home::phone::form_sheet(app, open)
+            .py(app
+                .panels
+                .viewport_height
+                .map(|h| px(if *h < PHONE_HINTS_HEIGHT { 10. } else { 17. })))
+            .content(move |_| {
+                div()
+                    .label(t(label))
+                    .items_stretch()
+                    .flex_shrink(0.)
+                    .child(body())
+            })
             .on_close(close)
             .into_element();
     }
@@ -381,7 +403,9 @@ impl Panel {
                     )
                     .child(
                         text(subtitle)
-                            .when(phone, |el| el.display(height.map(|h| show(*h >= 440.))))
+                            .when(phone, |el| {
+                                el.display(height.map(|h| show(*h >= PHONE_HINTS_HEIGHT)))
+                            })
                             .text_size(px(12.))
                             .text_color(c.muted)
                             .truncate(),
@@ -467,23 +491,28 @@ impl Panel {
         };
         div()
             .items_stretch()
-            .gap(px(if phone { 14. } else { 20. }))
+            .gap(px(20.))
+            .when(phone, |el| {
+                el.gap(height.map(|h| px(if *h < PHONE_HINTS_HEIGHT { 8. } else { 14. })))
+            })
             .child(header)
             .child(content.inert(self.busy))
     }
 
     fn field(self, label: &'static str, input: TextInput) -> Div {
+        let height = self.app.panels.viewport_height;
         div()
             .items_stretch()
             .gap(px(8.))
+            .when(self.app.home.is_phone(), |el| {
+                el.gap(height.map(|h| px(if *h < PHONE_HINTS_HEIGHT { 4. } else { 8. })))
+            })
             .child(
                 text(t(label))
                     .font_weight(500)
                     .text_color(self.app.colors.text)
                     .when(self.app.home.is_phone(), |label| {
-                        // On short landscape keyboards only one control fits.
-                        // Keep the input's placeholder and accessibility name.
-                        label.display(self.app.panels.viewport_height.map(|h| show(*h >= 110.)))
+                        label.display(height.map(|h| show(*h >= 340.)))
                     })
                     .text_size(px(12.)),
             )
@@ -586,7 +615,11 @@ impl Panel {
                     .text_size(px(12.))
                     .text_color(c.muted)
                     .when(app.home.is_phone(), |el| {
-                        el.display(app.panels.viewport_height.map(|h| show(*h >= 440.)))
+                        el.display(
+                            app.panels
+                                .viewport_height
+                                .map(|h| show(*h >= PHONE_HINTS_HEIGHT)),
+                        )
                     })
                     .child(icon("laptop", 15.))
                     .child(text(t("server-local-available"))),
@@ -664,7 +697,7 @@ impl Panel {
             style::{Align, FlexDirection},
             text::{TextInputAction, TextInputPurpose},
         };
-        const INLINE: f32 = 560.;
+        const INLINE: f32 = 480.;
         let app = self.app;
         let c = app.colors;
         let name = cx.signal(TextInputState::new(""));

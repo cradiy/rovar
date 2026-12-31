@@ -55,22 +55,24 @@ pub(super) fn safe_area(
         Ok(())
     })
     .detach();
-    // Overlays are positioned against the whole window. They need the same
-    // safe area as the page, even when the keyboard covers most of the screen.
+    let phone = app.home.is_phone();
+    let page = insets
+        .derived(cx, move |i| super::insets::page(*i, phone))
+        .expect("page insets");
     solor_widgets::provide_window_insets(
         insets,
         div()
             .w_full()
             .h_full()
-            .bg(if app.home.is_phone() {
+            .bg(if phone {
                 app.colors.panel
             } else {
                 app.colors.workspace
             })
-            .pt(insets.map(|i| i.effective().top))
-            .pr(insets.map(|i| i.effective().right))
-            .pb(insets.map(|i| i.effective().bottom))
-            .pl(insets.map(|i| i.effective().left))
+            .pt(page.map(|i| i.top))
+            .pr(page.map(|i| i.right))
+            .pb(page.map(|i| i.bottom))
+            .pl(page.map(|i| i.left))
             .child(content),
     )
 }
@@ -307,11 +309,11 @@ pub(super) fn editor_surface(app: App, cx: &mut Context<'_>, surface: Div) -> Di
     let insets = solor_widgets::resolve_window_insets(cx, None);
     let cover = cx
         .derived(move |r| {
-            let i = r.read(insets)?;
-            if i.ime.bottom > i.safe_area.bottom {
+            let overlap = super::insets::keyboard_overlap(r.read(insets)?);
+            if overlap > px(0.) {
                 let g = &r.read(app.state)?.gesture;
                 if g.text.is_some() || g.inline.is_some() {
-                    return Ok(i.ime.bottom - i.safe_area.bottom);
+                    return Ok(overlap);
                 }
             }
             Ok(px(0.))

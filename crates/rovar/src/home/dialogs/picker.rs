@@ -348,13 +348,13 @@ fn entries(
         list,
         height * rows as f32,
         move |h| {
-            // Sheet handle/padding, actions, and one or two header rows.
+            // Form padding, actions, and one or two header rows.
             if !sheet {
                 204.
             } else if matches!(contents, Contents::Folders(_)) && !short_sheet(h) {
-                252.
+                216.
             } else {
-                196.
+                160.
             }
         },
     ))

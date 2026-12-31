@@ -243,30 +243,22 @@ impl Prompts {
         Ok(())
     }
 
-    fn rename_field(self, app: App, cx: &mut Context<'_>) -> Div {
-        ui::input_frame(app, cx)
-            .h(px(if app.home.mobile() { 44. } else { 36. }))
-            .px(px(10.))
-            .bg(app.colors.workspace)
-            .child(
-                div().min_w(px(0.)).flex_1().child(
-                    ui::text_input(app, self.name)
-                        .auto_focus(true)
-                        .on_submit(move |_, cx| self.finish_rename(app, cx)),
-                ),
-            )
+    fn rename_input(self, app: App) -> solor_widgets::TextInput {
+        ui::text_input(app, self.name)
+            .auto_focus(true)
+            .on_submit(move |_, cx| self.finish_rename(app, cx))
     }
 
     pub(super) fn rename_dialog(self, app: App) -> solor::AnyElement {
         #[cfg(any(target_os = "android", target_family = "wasm"))]
         if app.home.is_phone() {
             use crate::home::phone;
-            return phone::sheet(app, self.rename)
+            return phone::form_sheet(app, self.rename)
                 .content(move |cx| {
                     phone::name_form(
                         app,
                         t("rename").to_owned(),
-                        self.rename_field(app, cx),
+                        self.rename_input(app),
                         actions(app, self.rename, false, cx),
                     )
                 })
@@ -275,7 +267,15 @@ impl Prompts {
         dialog(app, self.rename, 340.)
             .title(t("rename"))
             .auto_focus_surface(false)
-            .body(move || component(move |cx| self.rename_field(app, cx)))
+            .body(move || {
+                component(move |cx| {
+                    ui::input_frame(app, cx)
+                        .h(px(if app.home.mobile() { 44. } else { 36. }))
+                        .px(px(10.))
+                        .bg(app.colors.workspace)
+                        .child(div().min_w(px(0.)).flex_1().child(self.rename_input(app)))
+                })
+            })
             .footer(move || component(move |cx| actions(app, self.rename, false, cx)))
             .into_element()
     }

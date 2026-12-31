@@ -53,6 +53,20 @@ pub(crate) fn navigation(app: App, cx: &mut Context<'_>, body: Div, wide: bool) 
             _ => files.resume_library(cx),
         }
     };
+    // Only inline search needs to keep its results and pager above the IME.
+    #[cfg(target_os = "android")]
+    let body = {
+        let insets = solor_widgets::resolve_window_insets(cx, None);
+        let overlap = cx
+            .derived(move |r| {
+                if !*r.read(files.searching)? {
+                    return Ok(px(0.));
+                }
+                Ok(crate::app::insets::keyboard_overlap(r.read(insets)?))
+            })
+            .expect("search keyboard overlap");
+        body.pb(overlap)
+    };
     let body = div()
         .flex_1()
         .min_w(px(0.))

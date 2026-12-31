@@ -13,7 +13,7 @@ use crate::{
 use anyhow::Result;
 use rovar_i18n::t;
 use solor::{Context, Div, Signal, Styled, div, px, text};
-use solor_widgets::BottomSheet;
+use solor_widgets::{BottomSheet, TextInput, sheet_gesture_exclusion};
 
 #[cfg(target_os = "android")]
 pub(super) fn is_phone() -> bool {
@@ -71,6 +71,11 @@ pub(crate) fn sheet(app: App, open: Signal<bool>) -> BottomSheet {
             Ok(())
         })
         .on_close(move |cx| cx.focus(app.focus))
+}
+
+pub(crate) fn form_sheet(app: App, open: Signal<bool>) -> BottomSheet {
+    // A landscape keyboard may leave room for just one row of controls.
+    sheet(app, open).show_drag_handle(false).gap(px(0.))
 }
 
 // BottomSheet owns the scrolling viewport. Keep the full intrinsic height so
@@ -185,15 +190,36 @@ pub(super) fn action_sheet(
     })
 }
 
+pub(crate) fn sheet_input(app: App, input: TextInput) -> Div {
+    let c = app.colors;
+    // Let the editor own touches across the entire field, including padding.
+    // A small vertical motion while placing the caret must not pull the sheet.
+    sheet_gesture_exclusion(input.style_with(move |style, state| {
+        crate::ui::input_style(style, c);
+        style.height = px(44.).into();
+        style.padding.left = px(13.);
+        style.padding.right = px(13.);
+        style.font_size = px(14.);
+        style.bg = c.surface.into();
+        style.radius = solor::style::Corners::all(px(9.));
+        style.border_width = px(1.);
+        style.border_fill = if state.focused { c.accent } else { c.border }.into();
+    }))
+    .min_w(px(0.))
+    .flex_shrink(0.)
+    .items_stretch()
+}
+
 // Landscape IMEs can leave as little as one row above the keyboard. Change
 // the flex direction in place so rotation preserves focus and composition.
-pub(crate) fn name_form(app: App, title: String, field: Div, actions: Div) -> Div {
-    use solor::style::FlexDirection;
+pub(crate) fn name_form(app: App, title: String, input: TextInput, actions: Div) -> Div {
+    use solor::{Length, style::FlexDirection};
 
     let width = app.panels.viewport_width;
     const INLINE: f32 = 520.;
     div()
         .items_stretch()
+        .flex_shrink(0.)
         .gap(px(12.))
         .child(
             text(title)
@@ -214,8 +240,14 @@ pub(crate) fn name_form(app: App, title: String, field: Div, actions: Div) -> Di
                 }))
                 .gap(px(10.))
                 .child(
-                    field
-                        .h(px(44.))
+                    sheet_input(app, input)
+                        .flex_basis(width.map(|w| {
+                            if *w >= INLINE {
+                                px(0.).into()
+                            } else {
+                                Length::Auto
+                            }
+                        }))
                         .flex_grow(width.map(|w| if *w >= INLINE { 1. } else { 0. })),
                 )
                 .child(actions),
