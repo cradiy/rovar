@@ -52,6 +52,32 @@ pub fn location(path: PathBuf) -> LocationHandle {
 #[cfg(target_os = "android")]
 static ANDROID_CACHE: std::sync::OnceLock<PathBuf> = std::sync::OnceLock::new();
 
+// Android can kill a background process without dropping its clips. Only sweep
+// on a cold start, never when the Activity is recreated with live decoders.
+#[cfg(any(target_os = "android", all(test, not(target_family = "wasm"))))]
+async fn discard_stale_clips(root: &Path) {
+    let Ok(entries) = location(root.into()).read_dir("media").await else {
+        return;
+    };
+    let directory = root.join("media");
+    for entry in entries {
+        let path = directory.join(entry.name);
+        if entry.kind == DirectoryEntryKind::File
+            && rovar_core::asset::kind(&path).is_playable()
+            && path
+                .file_stem()
+                .and_then(|s| s.to_str())
+                .is_some_and(|s| Uuid::parse_str(s).is_ok())
+            && let Err(error) = delete_file(&path).await
+        {
+            log::warn!(
+                "Could not discard cached clip {}: {error:#}",
+                path.display()
+            );
+        }
+    }
+}
+
 /// Media imports and archive decodes already run on the bounded I/O pool.
 /// Keep both directory access and chunk writes on the calling worker.
 #[cfg(not(target_family = "wasm"))]
@@ -234,6 +260,7 @@ impl Library {
         if ANDROID_CACHE.get().is_none() {
             match path(&system, SystemLocation::Cache).await {
                 Ok(root) => {
+                    discard_stale_clips(&root).await;
                     let _ = ANDROID_CACHE.set(root);
                 }
                 Err(error) => log::warn!("Could not locate Android media cache: {error:#}"),
@@ -379,5 +406,37 @@ impl Library {
             location(root.into()).create_dir(name).await?;
         }
         replace(settings, &serde_json::to_vec_pretty(&config)?).await
+    }
+}
+
+#[cfg(all(test, not(target_family = "wasm")))]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn cold_start_only_removes_temporary_media() -> Result<()> {
+        pollster::block_on(async {
+            let temp = rovar_storage::tempfile::tempdir()?;
+            let root = temp.path();
+            location(root.into()).create_dir("media").await?;
+            let media = root.join("media");
+            let id = Uuid::new_v4();
+            let video = media.join(format!("{id}.mp4"));
+            let audio = media.join(format!("{id}.MP3"));
+            let unrelated = media.join("original.mp4");
+            let image = media.join(format!("{id}.png"));
+            let outside = root.join(format!("{id}.mp4"));
+            for path in [&video, &audio, &unrelated, &image, &outside] {
+                replace(path.clone(), b"clip").await?;
+            }
+            discard_stale_clips(root).await;
+            for path in [video, audio] {
+                assert!(optional(file(path)).await?.is_none());
+            }
+            for path in [unrelated, image, outside] {
+                assert_eq!(file(path).read().await?, b"clip");
+            }
+            Ok(())
+        })
     }
 }
