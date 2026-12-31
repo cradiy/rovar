@@ -183,7 +183,6 @@ impl Desktop {
 }
 
 impl Window {
-    #[cfg(target_os = "android")]
     pub(crate) fn long_press_feedback(&self) {
         if let Some(window) = self.desktop.windows.borrow().get(&self.id) {
             window

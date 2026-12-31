@@ -1,12 +1,12 @@
 mod icons;
 mod menu;
 pub mod panels;
+mod touch;
 use crate::app::App;
 pub use icons::Icons;
 pub(crate) use menu::Choices;
 #[cfg(any(target_os = "linux", target_os = "macos", windows))]
 pub use menu::NativeMenu;
-pub(crate) use menu::long_press_menu;
 #[cfg(any(target_os = "android", target_family = "wasm"))]
 pub(crate) use menu::server_action;
 pub use menu::{ContextKind, Menu, menu_button, shortcut_label};
@@ -16,6 +16,7 @@ use solor::{
     px, rgb, rgba, style::BoxShadow, svg, text, text::TextInputState,
 };
 use std::{cell::Cell, rc::Rc, time::Duration};
+pub(crate) use touch::{long_press_menu, on_long_press, schedule_long_press};
 
 #[derive(Default)]
 pub struct DoubleClick<T>(Cell<Option<(solor::Instant, T, rovar_core::geometry::Point)>>);

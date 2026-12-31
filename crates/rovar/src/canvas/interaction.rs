@@ -1168,14 +1168,14 @@ pub fn bind(app: App, cx: &mut Context<'_>, canvas: Div) -> Div {
                         && studio.editor().is_some_and(|e| studio.gesture.can_hold(e))
                     {
                         // Pointer IDs are reused. Only wake the canvas for this same contact.
-                        cx.spawn(move |cx| async move {
-                            solor::sleep(std::time::Duration::from_millis(450)).await?;
-                            if cx.read(s, |s| {
+                        crate::ui::schedule_long_press(app, cx, move |cx| {
+                            let active = cx.read(s, |s| {
                                 s.gesture.touch.get().is_some_and(|t| t.started == started)
-                            })? {
+                            })?;
+                            if active {
                                 cx.set(held, Some(started))?;
                             }
-                            Ok(())
+                            Ok(active)
                         });
                     }
                 } else {

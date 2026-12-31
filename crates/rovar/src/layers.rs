@@ -241,17 +241,24 @@ fn control(app: App, cx: &mut Context<'_>, model: Signal<Layer>, visibility: boo
     )
 }
 
+#[derive(Clone, Copy)]
+pub struct LayerMenu {
+    pub hovered: Signal<Option<usize>>,
+    pub held: Signal<Option<(usize, Origin)>>,
+}
+
 fn layer(
     app: App,
     cx: &mut Context<'_>,
     scene: Signal<Option<Scene>>,
     index: usize,
-    hovered: Signal<Option<usize>>,
+    menu: LayerMenu,
     multiple: Signal<bool>,
     scroll: ListScrollHandle,
 ) -> Div {
     let c = app.colors;
     let touch = app.home.mobile();
+    let hovered = menu.hovered;
     let model = cx
         .derived(move |r| {
             let Some(editor) = r.read(app.state)?.editor() else {
@@ -428,14 +435,24 @@ fn layer(
                         .w(px(32.))
                         .flex_shrink(0.)
                         .child(icon("grip-vertical", 18.));
-                    row.child(
-                        app.layers
-                            .drag_source(app, grip, model, index, scroll.clone()),
-                    )
-                    .on_click(move |cx| {
-                        app.layers
-                            .press(app, cx.read(model)?.id, None, *cx.read(multiple)?, cx)?;
-                        Ok(())
+                    let row = row
+                        .child(
+                            app.layers
+                                .drag_source(app, grip, model, index, scroll.clone()),
+                        )
+                        .on_click(move |cx| {
+                            app.layers.press(
+                                app,
+                                cx.read(model)?.id,
+                                None,
+                                *cx.read(multiple)?,
+                                cx,
+                            )?;
+                            Ok(())
+                        });
+                    ui::on_long_press(app, row, move |at, cx| {
+                        let id = cx.read(model, |m| m.id)?;
+                        cx.set(menu.held, Some((id, at)))
                     })
                 })
                 .child(picture.display(model.map(move |m| ui::show(!touch || !m.selected))))
@@ -471,7 +488,10 @@ fn layer(
 
 fn list(app: App, cx: &mut Context<'_>, cache: Rc<ui::panels::Cache>) -> Div {
     let c = app.colors;
-    let hovered = cx.signal(None);
+    let menu = LayerMenu {
+        hovered: cx.signal(None),
+        held: cx.signal(None),
+    };
     let touch = app.home.mobile();
     let multiple = cx.signal(false);
     let scene = app
@@ -538,7 +558,7 @@ fn list(app: App, cx: &mut Context<'_>, cache: Rc<ui::panels::Cache>) -> Div {
     let handle = scroll.clone();
     let list = uniform_list(rows, px(row_height(app)), move |r| {
         let scroll = handle.clone();
-        component(move |cx| layer(app, cx, scene, r, hovered, multiple, scroll))
+        component(move |cx| layer(app, cx, scene, r, menu, multiple, scroll))
     })
     .scroll_handle(&scroll)
     .w_full()
@@ -614,7 +634,7 @@ fn list(app: App, cx: &mut Context<'_>, cache: Rc<ui::panels::Cache>) -> Div {
         )
         .child(empty(c, "layers", t("layers-empty")).display(rows.map(|n| ui::show(*n == 0))))
         .child(
-            context_menu(app, cx, list, MenuTarget::Layers(hovered))
+            context_menu(app, cx, list, MenuTarget::Layers(menu))
                 .display(rows.map(|n| ui::show(*n > 0)))
                 .flex_1()
                 .min_h(px(0.))

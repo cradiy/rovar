@@ -9,7 +9,7 @@ use rovar_core::{
 };
 use rovar_i18n::{message, t};
 use solor::{
-    Context, Div, IntoElement, Signal, Styled, component, div,
+    Context, Div, IntoElement, Styled, component, div,
     keyboard::{
         Key,
         Modifier::{Secondary, Shift},
@@ -242,7 +242,7 @@ fn toggle(app: App, studio: &Studio, visibility: bool) -> MenuItem {
 #[derive(Clone, Copy)]
 pub enum MenuTarget {
     Canvas,
-    Layers(Signal<Option<usize>>),
+    Layers(layers::LayerMenu),
 }
 
 fn items(
@@ -426,71 +426,96 @@ pub fn menu(app: App, cx: &mut Context<'_>, target: impl IntoElement, source: Me
         MenuTarget::Canvas => (app.picker.context, app.picker.position),
         MenuTarget::Layers(_) => (cx.signal(false), cx.signal(Origin::default())),
     };
-    div()
-        .relative()
-        .items_stretch()
-        .child(target)
-        .on_context_menu(move |&event, cx| {
-            if !cx.read(app.state)?.gesture.idle() {
-                return Ok(());
+    let open_layers = move |cx: &mut Context<'_>, id, at| {
+        cx.update_in_place(app.state, |s| context_target(s, id))?;
+        clipboard::refresh(app, cx)?;
+        cx.set(point, at)?;
+        cx.set(open, true)
+    };
+    let mut root = div().relative().items_stretch().child(target);
+    if app.home.mobile()
+        && let MenuTarget::Layers(menu) = source
+    {
+        // Touch points are view-local, while the menu is anchored inside the list.
+        let origin = std::rc::Rc::new(Cell::new(Origin::default()));
+        let bounds = origin.clone();
+        root = root
+            .paint(move |cx| {
+                bounds.set(cx.view_bounds().origin);
+                Ok(())
+            })
+            .on_frame_when(menu.held.map(Option::is_some), move |_, cx| {
+                let Some((id, at)) = cx.update_in_place(menu.held, Option::take)? else {
+                    return Ok(());
+                };
+                if !cx.read(app.state)?.gesture.idle() {
+                    return Ok(());
+                }
+                let start = origin.get();
+                let local = Origin {
+                    x: at.x - start.x,
+                    y: at.y - start.y,
+                };
+                app.after_input(cx, move |cx| open_layers(cx, Some(id), local))
+            });
+    }
+    root.on_context_menu(move |&event, cx| {
+        if !cx.read(app.state)?.gesture.idle() {
+            return Ok(());
+        }
+        app.after_input(cx, move |cx| match source {
+            MenuTarget::Canvas => super::interaction::open_menu(app, Some(&event), cx),
+            MenuTarget::Layers(menu) => {
+                let row = *cx.read(menu.hovered)?;
+                let id = cx
+                    .read(app.state)?
+                    .editor()
+                    .and_then(|e| e.layer_rows(&e.scene_index()).get(row?).map(|row| row.id));
+                open_layers(cx, id, event.local_position())
             }
-            app.after_input(cx, move |cx| match source {
-                MenuTarget::Canvas => super::interaction::open_menu(app, Some(&event), cx),
-                MenuTarget::Layers(hovered) => {
-                    let row = *cx.read(hovered)?;
-                    cx.update_in_place(app.state, |s| {
-                        let id = s.editor().and_then(|e| {
-                            e.layer_rows(&e.scene_index()).get(row?).map(|row| row.id)
-                        });
-                        context_target(s, id);
-                    })?;
-                    clipboard::refresh(app, cx)?;
-                    cx.set(point, event.local_position())?;
-                    cx.set(open, true)
-                }
-            })
         })
-        .child_when(open, move || {
-            component(move |cx| {
-                let mut pos = *cx.read(point).expect("menu position");
-                let (picker, trigger) = match source {
-                    MenuTarget::Canvas => app.picker.command(cx),
-                    MenuTarget::Layers(_) => None,
+    })
+    .child_when(open, move || {
+        component(move |cx| {
+            let mut pos = *cx.read(point).expect("menu position");
+            let (picker, trigger) = match source {
+                MenuTarget::Canvas => app.picker.command(cx),
+                MenuTarget::Layers(_) => None,
+            }
+            .unzip();
+            let (kind, entries) = items(app, cx, source, picker);
+            let root = Cell::new(trigger);
+            let mut menu = kind.at_pointer(app, entries, open);
+            if app.home.mobile() && matches!(source, MenuTarget::Canvas) {
+                // Keep the scrollable menu and its submenus above the system gesture bar.
+                let size = cx.read(app.state).expect("workspace").gesture.size.get();
+                let height = size.height.get();
+                let limit = (height - 24.).clamp(64., 464.);
+                if pos.y.get() > height / 2. {
+                    pos.y = pos.y.max(px(limit + 12.));
+                    menu = menu.placement(solor::OverlayPlacement::Above);
+                } else {
+                    pos.y = pos.y.min(px((height - limit - 12.).max(0.)));
                 }
-                .unzip();
-                let (kind, entries) = items(app, cx, source, picker);
-                let root = Cell::new(trigger);
-                let mut menu = kind.at_pointer(app, entries, open);
-                if app.home.mobile() && matches!(source, MenuTarget::Canvas) {
-                    // Keep the scrollable menu and its submenus above the system gesture bar.
-                    let size = cx.read(app.state).expect("workspace").gesture.size.get();
-                    let height = size.height.get();
-                    let limit = (height - 24.).clamp(64., 464.);
-                    if pos.y.get() > height / 2. {
-                        pos.y = pos.y.max(px(limit + 12.));
-                        menu = menu.placement(solor::OverlayPlacement::Above);
-                    } else {
-                        pos.y = pos.y.min(px((height - limit - 12.).max(0.)));
+                menu = menu.max_height(px(limit));
+            }
+            let menu = menu
+                .on_open_change(move |visible, cx| {
+                    if !visible && matches!(source, MenuTarget::Canvas) {
+                        app.picker.finish(cx)?;
                     }
-                    menu = menu.max_height(px(limit));
-                }
-                let menu = menu
-                    .on_open_change(move |visible, cx| {
-                        if !visible && matches!(source, MenuTarget::Canvas) {
-                            app.picker.finish(cx)?;
-                        }
-                        Ok(())
-                    })
-                    .decorate(move |panel, _| {
-                        // Only the root menu owns the layer picker.
-                        let panel = if let Some(trigger) = root.take() {
-                            trigger.attach(app, panel, kind)
-                        } else {
-                            panel
-                        };
-                        kind.panel(panel, open)
-                    });
-                div().absolute().left(pos.x + px(4.)).top(pos.y).child(menu)
-            })
+                    Ok(())
+                })
+                .decorate(move |panel, _| {
+                    // Only the root menu owns the layer picker.
+                    let panel = if let Some(trigger) = root.take() {
+                        trigger.attach(app, panel, kind)
+                    } else {
+                        panel
+                    };
+                    kind.panel(panel, open)
+                });
+            div().absolute().left(pos.x + px(4.)).top(pos.y).child(menu)
         })
+    })
 }
