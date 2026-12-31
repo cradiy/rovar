@@ -6,6 +6,7 @@ pub use icons::Icons;
 pub(crate) use menu::Choices;
 #[cfg(any(target_os = "linux", target_os = "macos", windows))]
 pub use menu::NativeMenu;
+pub(crate) use menu::long_press_menu;
 #[cfg(any(target_os = "android", target_family = "wasm"))]
 pub(crate) use menu::server_action;
 pub use menu::{ContextKind, Menu, menu_button, shortcut_label};

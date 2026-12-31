@@ -183,6 +183,15 @@ impl Desktop {
 }
 
 impl Window {
+    #[cfg(target_os = "android")]
+    pub(crate) fn long_press_feedback(&self) {
+        if let Some(window) = self.desktop.windows.borrow().get(&self.id) {
+            window
+                .handle
+                .perform_haptic_feedback(solor_platform::HapticFeedback::LongPress);
+        }
+    }
+
     pub(crate) fn clipboard(&self) -> Option<Rc<Clipboard>> {
         self.desktop.clipboard.borrow().clone()
     }

@@ -302,7 +302,7 @@ impl Panel {
             )
             .child_when_some(editing, move |id| {
                 let id = id.clone();
-                component(move |cx| self.input(cx, id))
+                component(move |cx| self.input(cx, id).touch_pan_exclude(true))
             });
         let drag_source = move |target: Div| {
             target
@@ -379,14 +379,17 @@ impl Panel {
                 .display(self.count.map(|n| ui::show(*n > 1)))
                 .text_color(c.muted)
                 .child(icon("grip-vertical", 17.));
-            item.on_click(move |cx| {
-                if let Some(id) = self.page(cx, index)? {
-                    self.activate(id, Origin::default(), cx)?;
-                }
-                Ok(())
-            })
-            .child(drag_source(grip))
-            .child(kind.more(app, cx, &actions))
+            let open = cx.signal(false);
+            let item = item
+                .on_click(move |cx| {
+                    if let Some(id) = self.page(cx, index)? {
+                        self.activate(id, Origin::default(), cx)?;
+                    }
+                    Ok(())
+                })
+                .child(drag_source(grip))
+                .child(kind.more_with_open(app, cx, &actions, open));
+            ui::long_press_menu(app, item, open)
         } else {
             drag_source(item)
         };

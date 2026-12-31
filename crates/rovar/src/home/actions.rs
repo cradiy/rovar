@@ -57,11 +57,11 @@ pub(super) fn card(
     actions: Vec<FileAction>,
     build: impl FnOnce(AnyElement) -> Div,
 ) -> AnyElement {
+    let open = cx.signal(false);
     #[cfg(any(target_os = "android", target_family = "wasm"))]
     if app.home.is_phone() {
-        let open = cx.signal(false);
         let more = super::phone::more_button(app, cx, open);
-        return build(more.into_element())
+        return ui::long_press_menu(app, build(more.into_element()), open)
             .on_context_menu(move |_, cx| cx.set(open, true))
             .child(super::phone::action_sheet(
                 app,
@@ -73,7 +73,7 @@ pub(super) fn card(
     }
     let items: Vec<_> = actions.into_iter().map(FileAction::menu_item).collect();
     let menu = ui::ContextKind::Document;
-    let more = menu.more(app, cx, &items);
-    menu.wrap(app, build(more.into_element()), items)
-        .into_element()
+    let more = menu.more_with_open(app, cx, &items, open);
+    let card = ui::long_press_menu(app, build(more.into_element()), open);
+    menu.wrap(app, card, items).into_element()
 }

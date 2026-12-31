@@ -230,6 +230,7 @@ fn play_button(app: App, cx: &mut Context<'_>, file: Recent, board: Option<Board
     center()
         .size(px(44.))
         .flex_shrink(0.)
+        .touch_pan_exclude(true)
         .rounded(px(22.))
         .on_hover(move |v, cx| cx.set(hover, v))
         .bg(hover.map(move |v| if *v { c.selected } else { c.input }))

@@ -22,6 +22,63 @@ const MENU_MAX_HEIGHT: f32 = 500.;
 const MENU_PADDING: f32 = 5.;
 const MENU_OFFSET: f32 = 4.;
 
+fn long_press_timeout() -> std::time::Duration {
+    #[cfg(target_os = "android")]
+    if let Ok(ms) = solor_platform::android::with_activity(|env, _| {
+        let value = env.call_static_method(
+            "android/view/ViewConfiguration",
+            "getLongPressTimeout",
+            "()I",
+            &[],
+        )?;
+        Ok(u64::try_from(value.i()?)?)
+    }) {
+        return std::time::Duration::from_millis(ms);
+    }
+    std::time::Duration::from_millis(500)
+}
+
+/// Share the overflow button's menu. Leave ordinary taps and scrolling to Solor.
+pub(crate) fn long_press_menu(app: App, target: Div, open: Signal<bool>) -> Div {
+    use solor::pointer::{TouchPanPhase, TouchPanResponse};
+    use std::cell::Cell;
+
+    if !app.home.mobile() {
+        return target;
+    }
+    let timer = Cell::new(None::<solor::TaskHandle>);
+    target.on_touch_pan(move |event, cx| {
+        let opened = *cx.read(open)?;
+        if event.phase == TouchPanPhase::Move && !opened {
+            let dx = event.sample.position.x - event.start.x;
+            let dy = event.sample.position.y - event.start.y;
+            // Match Solor's touch scroll threshold in logical pixels.
+            if dx.get().hypot(dy.get()) < 8. {
+                return Ok(TouchPanResponse::Pending);
+            }
+        }
+        if let Some(task) = timer.take() {
+            task.cancel();
+        }
+        if event.phase == TouchPanPhase::Start {
+            let timeout = long_press_timeout();
+            timer.set(Some(cx.spawn(move |cx| async move {
+                solor::sleep(timeout).await?;
+                cx.set(open, true)?;
+                #[cfg(target_os = "android")]
+                cx.read(app.state, |s| s.window.long_press_feedback())?;
+                Ok(())
+            })));
+            return Ok(TouchPanResponse::Pending);
+        }
+        Ok(if opened {
+            TouchPanResponse::Claim
+        } else {
+            TouchPanResponse::Ignore
+        })
+    })
+}
+
 #[derive(Clone, Copy, PartialEq)]
 pub enum ContextKind {
     Editor {
@@ -82,6 +139,16 @@ impl ContextKind {
 
     pub fn more(self, app: App, cx: &mut Context<'_>, items: &[MenuItem]) -> DropdownMenu {
         let open = cx.signal(false);
+        self.more_with_open(app, cx, items, open)
+    }
+
+    pub fn more_with_open(
+        self,
+        app: App,
+        cx: &mut Context<'_>,
+        items: &[MenuItem],
+        open: Signal<bool>,
+    ) -> DropdownMenu {
         let touch = app.home.mobile();
         let trigger = super::button(cx, app.colors, "ellipsis", if touch { 19. } else { 16. })
             .label(t("more-actions"))
