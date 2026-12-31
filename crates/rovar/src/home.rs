@@ -1,3 +1,4 @@
+mod actions;
 mod cards;
 mod catalog;
 mod desktop;
@@ -11,6 +12,7 @@ pub(crate) mod sort;
 mod state;
 mod workspace;
 
+pub(crate) use actions::FileAction;
 pub use state::Files;
 pub(super) use state::Section;
 

@@ -62,7 +62,7 @@ pub(super) fn safe_area(
         div()
             .w_full()
             .h_full()
-            .bg(if app.home.read_only() {
+            .bg(if app.home.is_phone() {
                 app.colors.panel
             } else {
                 app.colors.workspace
@@ -160,7 +160,7 @@ impl Target {
             Self::Library(*cx.read(app.home.section)?)
         } else if *cx.read(app.typing)? || g.text.is_some() || g.inline.is_some() {
             Self::Input
-        } else if app.home.read_only() {
+        } else if app.home.is_phone() {
             return Ok(s.tab().map(|tab| Self::Home(tab.token)));
         } else if g.crop.is_some() {
             Self::Crop
@@ -211,7 +211,7 @@ impl Target {
                     e.select_layer(None);
                 }
             }),
-            Self::Home(_) if app.home.read_only() => app.close_current(cx, false),
+            Self::Home(_) if app.home.is_phone() => app.close_current(cx, false),
             Self::Home(_) => {
                 app.save(cx)?;
                 app.select_tab(cx, None)
@@ -248,7 +248,7 @@ pub(super) fn bind(
     player: SnapshotTransition,
     root: Div,
 ) -> Div {
-    if !app.home.read_only() {
+    if !app.home.is_phone() {
         observe_tablet_size(app, cx, window);
     }
     // Exiting playback (including a remote exit) also restores the system bars.

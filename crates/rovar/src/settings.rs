@@ -129,7 +129,7 @@ fn choice(
     options: impl IntoIterator<Item = SelectOption>,
 ) -> Div {
     #[cfg(any(target_os = "android", target_family = "wasm"))]
-    if app.home.read_only() {
+    if app.home.is_phone() {
         let value = value.to_owned();
         let options = options.into_iter().collect::<Vec<_>>();
         return div().items_stretch().child(component(move |cx| {
@@ -178,7 +178,7 @@ fn phone_choice(
     value: &str,
     options: Vec<SelectOption>,
 ) -> Div {
-    use crate::home::phone::{sheet, sheet_option};
+    use crate::home::phone::{sheet, sheet_list, sheet_option};
     let c = app.colors;
     let glyph = if key == "language" {
         "languages"
@@ -212,15 +212,7 @@ fn phone_choice(
         .items_stretch()
         .child(trigger)
         .child(sheet(app, open).content(move |_| {
-            let mut list = div()
-                .max_h(
-                    app.panels
-                        .viewport_height
-                        .map(|h| px((h * 0.85 - 110.).max(60.))),
-                )
-                .overflow_y_scroll()
-                .items_stretch()
-                .gap(px(4.));
+            let mut list = sheet_list(app, t(label));
             for (index, option) in options.iter().enumerate() {
                 let title = option.label.clone();
                 let value = option.value.clone();
@@ -231,16 +223,7 @@ fn phone_choice(
                     },
                 ));
             }
-            div()
-                .items_stretch()
-                .gap(px(12.))
-                .child(
-                    text(t(label))
-                        .pl(px(13.))
-                        .font_weight(650)
-                        .text_size(px(19.)),
-                )
-                .child(list)
+            list
         }))
 }
 
@@ -370,7 +353,7 @@ fn about(app: App) -> Div {
             .text_size(px(11.))
             .text_color(c.muted),
         );
-    let info = if app.home.read_only() {
+    let info = if app.home.is_phone() {
         card(c).p(px(17.)).child(
             row()
                 .gap(px(13.))
@@ -591,7 +574,7 @@ pub fn view(app: App, cx: &mut Context<'_>, frame: &Frame) -> Div {
             Ok(())
         });
     #[cfg(any(target_os = "android", target_family = "wasm"))]
-    if app.home.read_only() {
+    if app.home.is_phone() {
         return root
             .child(ui::error_banner(app))
             .child_match(crate::home::phone::landscape(app, cx), move |&wide| {

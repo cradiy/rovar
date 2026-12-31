@@ -1,6 +1,6 @@
 use super::picker;
 use crate::{
-    app::App,
+    app::{App, records},
     canvas::{self, render},
     home::reading::Preview,
     ui::{button, center, icon, row, show},
@@ -83,11 +83,12 @@ impl Reader {
         let title = app.state.map(|s| {
             solor::SharedString::from(s.tab().map(|t| t.file.title.clone()).unwrap_or_default())
         });
-        let mut heading = div()
-            .flex_1()
-            .min_w(px(0.))
-            .items_stretch()
-            .child(text(title).text_size(px(16.)).font_weight(600).truncate());
+        let mut heading = div().flex_1().min_w(px(0.)).items_stretch().child(
+            text(title.clone())
+                .text_size(px(16.))
+                .font_weight(600)
+                .truncate(),
+        );
         if wide {
             heading = heading.child(
                 text(frame.title().to_owned())
@@ -108,22 +109,20 @@ impl Reader {
                     .label(t("close"))
                     .on_click(move |cx| app.close_current(cx, false)),
             )
-            .child(heading)
-            .child(
-                center()
-                    .rounded(px(15.))
-                    .px(px(10.))
-                    .h(px(28.))
-                    .bg(c.selected)
-                    .text_color(c.accent)
-                    .label(t("home-document-preview"))
-                    .child(icon("eye", 14.)),
-            );
+            .child(heading);
         if wide {
             if frame.count > 1 {
                 header = header.child(self.navigation(cx, frame, true));
             }
             header = header.child(self.tools(frame, true));
+        }
+        if let Some(tab) = cx.read(app.state).expect("workspace").tab() {
+            let actions =
+                records::file_actions(app, tab.file.path.clone(), records::Source::Reader);
+            let open = cx.signal(false);
+            header = header
+                .child(super::more_button(app, cx, open))
+                .child(super::action_sheet(app, open, title, actions));
         }
         let mut body = div().flex_1().min_h(px(0.)).items_stretch().child(header);
         if !wide {

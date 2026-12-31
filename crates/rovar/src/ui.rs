@@ -398,7 +398,10 @@ pub fn dialog_choices(
     let cancel_hover = cx.signal(false);
     let button = |label| {
         dialog_button(label).when(app.home.mobile(), |button| {
-            button.h(px(44.)).text_size(px(14.))
+            button
+                .h(px(44.))
+                .text_size(px(14.))
+                .when(app.home.is_phone(), |b| b.rounded(px(22.)))
         })
     };
     row()

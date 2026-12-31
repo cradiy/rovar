@@ -515,7 +515,7 @@ impl App {
     }
 
     pub fn new_tab(self, cx: &mut Context<'_>) -> Result<()> {
-        if self.home.read_only() {
+        if self.home.is_phone() {
             return Ok(());
         }
         self.after_input(cx, move |cx| {
@@ -1094,7 +1094,7 @@ impl Documents {
                 }
                 // The phone reader has no tab strip. Keep the previous document
                 // until the next import succeeds, including multi-file picks.
-                let previous = if self.home.read_only() {
+                let previous = if self.home.is_phone() {
                     cx.read(self.state, |s| s.tab().map(|tab| tab.file.path.clone()))?
                 } else {
                     None
@@ -1259,7 +1259,7 @@ fn workspace(
             .bind_to(cx);
         let initial = windows.id == 1;
         let home = home::Files::new(cx);
-        let tabs: Vec<_> = if initial && !crate::WEB_SERVER && !home.read_only() {
+        let tabs: Vec<_> = if initial && !crate::WEB_SERVER && !home.is_phone() {
             library
                 .session
                 .borrow()
@@ -1472,7 +1472,7 @@ fn workspace(
                     show_tab_bar: cx
                         .derived(move |r| {
                             Ok(!home.mobile()
-                                || (!home.read_only() && !headers.read_items(r)?.is_empty()))
+                                || (!home.is_phone() && !headers.read_items(r)?.is_empty()))
                         })
                         .expect("tab bar visibility"),
                     images,
@@ -1652,7 +1652,7 @@ fn shell(app: App, cx: &mut Context<'_>, frame: &chrome::Frame) -> solor::Div {
             Some(tab) if tab.editor().is_none() => View::Loading(tab.file.path.clone()),
             Some(tab) if tab.deleted => View::Deleted,
             #[cfg(any(target_os = "android", target_family = "wasm"))]
-            Some(tab) if app.home.read_only() => View::Reader(tab.token),
+            Some(tab) if app.home.is_phone() => View::Reader(tab.token),
             Some(_) => View::Editor,
         })
         .expect("workspace view");
@@ -1761,7 +1761,7 @@ fn shell(app: App, cx: &mut Context<'_>, frame: &chrome::Frame) -> solor::Div {
                 cx.prevent_default();
                 return Ok(());
             }
-            if app.home.read_only() {
+            if app.home.is_phone() {
                 match command {
                     Some(WorkspaceShortcut::Open) => app.choose_file(cx)?,
                     Some(WorkspaceShortcut::Settings) => {

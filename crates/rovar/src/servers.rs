@@ -190,7 +190,7 @@ fn form_dialog<E: IntoElement>(
     close: impl Fn(&mut Context<'_>) -> Result<()> + 'static,
 ) -> AnyElement {
     #[cfg(any(target_os = "android", target_family = "wasm"))]
-    if app.home.read_only() {
+    if app.home.is_phone() {
         return crate::home::phone::sheet(app, open)
             .show_drag_handle(false)
             .content(move |_| div().label(t(label)).items_stretch().child(body()))
@@ -347,7 +347,7 @@ impl Panel {
             Screen::SignOut(server, _) => ("server-sign-out", server.name.clone()),
         };
         let mode = cx.signal(session::Mode::Login);
-        let phone = app.home.read_only();
+        let phone = app.home.is_phone();
         let height = app.panels.viewport_height;
         let header = row()
             .gap(px(12.))
@@ -480,7 +480,7 @@ impl Panel {
                 text(t(label))
                     .font_weight(500)
                     .text_color(self.app.colors.text)
-                    .when(self.app.home.read_only(), |label| {
+                    .when(self.app.home.is_phone(), |label| {
                         // On short landscape keyboards only one control fits.
                         // Keep the input's placeholder and accessibility name.
                         label.display(self.app.panels.viewport_height.map(|h| show(*h >= 110.)))
@@ -585,7 +585,7 @@ impl Panel {
                     .gap(px(8.))
                     .text_size(px(12.))
                     .text_color(c.muted)
-                    .when(app.home.read_only(), |el| {
+                    .when(app.home.is_phone(), |el| {
                         el.display(app.panels.viewport_height.map(|h| show(*h >= 440.)))
                     })
                     .child(icon("laptop", 15.))
@@ -679,7 +679,7 @@ impl Panel {
                 },
             )
         };
-        let phone = app.home.read_only();
+        let phone = app.home.is_phone();
         let width = app.panels.viewport_width;
         let field = |name, input, weight| {
             self.field(name, input).min_w(px(0.)).when(phone, |el| {

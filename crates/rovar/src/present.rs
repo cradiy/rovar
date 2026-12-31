@@ -696,7 +696,7 @@ fn toolbar(app: App, cx: &mut Context<'_>, motion: &SnapshotTransition) -> Div {
                 .flex_1()
                 .min_w(px(0.))
                 .gap(px(8.))
-                .when(!app.home.read_only(), |title| {
+                .when(!app.home.is_phone(), |title| {
                     title.child(
                         center()
                             .size(px(24.))

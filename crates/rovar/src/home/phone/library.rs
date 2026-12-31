@@ -250,7 +250,7 @@ pub(in crate::home) fn header(app: App, cx: &mut Context<'_>, section: Section, 
                 .label(t("folder-new"))
                 .on_click(move |cx| files.prompts.create(app, cx)),
         )
-        .child(sort::button(app, cx, 44.))
+        .child(sort::phone_button(app, cx, wide))
     });
     let heading = row().h(px(48.)).child(title).child(actions);
     let normal = if wide || section == Section::Frames {

@@ -59,7 +59,7 @@ pub(super) fn start(
     handle: solor_platform::WindowHandle,
 ) -> (Option<Endpoint>, async_channel::Sender<Call>) {
     let (send, receive) = async_channel::bounded::<Call>(1);
-    if documents.home.read_only() {
+    if documents.home.is_phone() {
         // A phone has no editor. Leave the shared service unpolled so it
         // never opens an editing endpoint for the reader.
         return (None, send);

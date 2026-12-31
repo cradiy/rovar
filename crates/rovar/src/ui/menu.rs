@@ -504,8 +504,7 @@ fn application(app: App, cx: &mut Context<'_>, popup: Div) -> Div {
         .when(touch, |p| p.text_size(px(15.)));
     let mut choices = Choices::new(app, cx, if touch { 48. } else { 34. }, None);
     for (id, glyph, shortcut) in file_items().into_iter().chain(app_items()) {
-        if app.home.read_only()
-            && matches!(id, "new-document" | "save-document" | "export-document")
+        if app.home.is_phone() && matches!(id, "new-document" | "save-document" | "export-document")
         {
             continue;
         }

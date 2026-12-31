@@ -229,7 +229,7 @@ impl Files {
         }
     }
 
-    pub fn read_only(self) -> bool {
+    pub fn is_phone(self) -> bool {
         self.device == Device::Phone
     }
 
@@ -303,7 +303,7 @@ impl Files {
     }
 
     pub(super) fn navigate(self, app: App, cx: &mut Context<'_>, section: Section) -> Result<()> {
-        let target = if self.read_only()
+        let target = if self.is_phone()
             && section == Section::ROOT
             && !matches!(cx.read(self.section)?, Section::Files(_))
         {
@@ -348,7 +348,7 @@ impl Files {
         }
         scroll.scroll_to_offset(next.offset)?;
         cx.set(self.entry_y, next.offset.y)?;
-        cx.set(self.searching, self.read_only() && !next.query.is_empty())?;
+        cx.set(self.searching, self.is_phone() && !next.query.is_empty())?;
         cx.update_in_place(self.query, |v| *v = TextInputState::new(next.query))?;
         cx.set(self.section, section)?;
         self.refresh_at(app, cx, next.page, reveal)

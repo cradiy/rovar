@@ -59,12 +59,7 @@ fn options(app: App, cx: &mut Context<'_>, open: Signal<bool>) -> Div {
     let list = div()
         .items_stretch()
         .gap(px(3.))
-        .overflow_y_scroll()
-        .max_h(
-            app.panels
-                .viewport_height
-                .map(|h| px((h * 0.85 - 110.).max(64.))),
-        )
+        .flex_shrink(0.)
         .when(!cfg!(target_family = "wasm"), |d| {
             d.child(
                 sheet_option(app, "smartphone", t("server-local"), current.is_none())
@@ -112,6 +107,7 @@ fn options(app: App, cx: &mut Context<'_>, open: Signal<bool>) -> Div {
         );
     div()
         .items_stretch()
+        .flex_shrink(0.)
         .gap(px(8.))
         .child(
             row()

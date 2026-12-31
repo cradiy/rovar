@@ -112,14 +112,14 @@ pub(super) fn layout(app: App, cx: &mut Context<'_>) -> Signal<Layout> {
         let width = *r.read(app.panels.viewport_width)?;
         // The list already excludes the keyboard. Only restore its extra inset
         // when determining orientation, or focusing search can unmount it.
-        let height = if app.home.read_only() {
+        let height = if app.home.is_phone() {
             let i = r.read(insets)?;
             let keyboard = (i.ime.bottom.get() - i.safe_area.bottom.get()).max(0.);
             *r.read(app.panels.viewport_height)? + keyboard
         } else {
             0.
         };
-        Ok(Layout::at(width, height, app.home.read_only()))
+        Ok(Layout::at(width, height, app.home.is_phone()))
     })
     .expect("library layout")
 }
@@ -158,7 +158,7 @@ fn content(app: App, cx: &mut Context<'_>, mode: Layout) -> Div {
                 *r.read(width)?,
                 *r.read(files.list_height)?,
                 *r.read(files.section)?,
-                files.read_only(),
+                files.is_phone(),
             ))
         })
         .expect("file card size");
@@ -205,12 +205,12 @@ fn content(app: App, cx: &mut Context<'_>, mode: Layout) -> Div {
                         Layout::Tablet => 12.,
                         Layout::WidePhone => 5.,
                     }))
-                    .border_b(px(if files.read_only() { 0. } else { 1. }))
+                    .border_b(px(if files.is_phone() { 0. } else { 1. }))
                     .border_color(c.border)
                     .child_match(files.section, move |&section| {
                         Some(component(move |cx| {
                             #[cfg(any(target_os = "android", target_family = "wasm"))]
-                            if files.read_only() {
+                            if files.is_phone() {
                                 return super::phone::header(
                                     app,
                                     cx,
@@ -229,7 +229,7 @@ fn content(app: App, cx: &mut Context<'_>, mode: Layout) -> Div {
         });
     let root = div().flex_1().min_h(px(0.)).items_stretch();
     #[cfg(any(target_os = "android", target_family = "wasm"))]
-    if files.read_only() {
+    if files.is_phone() {
         return super::phone::navigation(app, cx, body, mode == Layout::WidePhone);
     }
     root.child(navigation(app, cx, mode)).child(body)
@@ -445,7 +445,7 @@ fn toolbar(app: App, cx: &mut Context<'_>, mode: Layout, section: Section) -> Di
                 )
                 .on_click(move |cx| files.prompts.create(app, cx)),
             ))
-            .child(super::sort::button(app, cx, 37.));
+            .child(super::sort::button(app, cx));
     }
     if section != Section::Frames {
         let small = compact || section != Section::Recent;
@@ -454,7 +454,7 @@ fn toolbar(app: App, cx: &mut Context<'_>, mode: Layout, section: Section) -> Di
             action(app, cx, "folder-open", "open-document", small, false)
                 .on_click(move |cx| app.choose_file(cx)),
         ));
-        if !app.home.read_only() {
+        if !app.home.is_phone() {
             actions = actions.child(ui::hint(
                 t("new-document"),
                 action(app, cx, "plus", "new-document", small, true)
@@ -494,12 +494,12 @@ pub(super) fn search(app: App, cx: &mut Context<'_>) -> Div {
     .bg(c.panel)
     .border(px(1.))
     .border_color(c.border)
-    .when(files.read_only(), |input| {
+    .when(files.is_phone(), |input| {
         input.rounded(px(22.)).border(px(0.)).bg(c.input)
     })
     .child(
         ui::button(cx, c, "x", 14.)
-            .size(px(if files.read_only() { 44. } else { 36. }))
+            .size(px(if files.is_phone() { 44. } else { 36. }))
             .label(t("home-clear-search"))
             .display(files.query.map(|q| show(!search_text(q).is_empty())))
             .on_click(move |cx| app.home.back(app, cx).map(|_| ())),
@@ -517,7 +517,7 @@ pub(super) fn breadcrumbs(app: App, cx: &mut Context<'_>, compact: bool) -> Div 
         .gap(px(6.))
         .child(
             ui::button(cx, c, "arrow-left", 17.)
-                .size(px(if home.read_only() { 44. } else { 32. }))
+                .size(px(if home.is_phone() { 44. } else { 32. }))
                 .label(t("folder-up"))
                 .on_click(move |cx| home.back(app, cx).map(|_| ())),
         )
@@ -586,7 +586,7 @@ fn empty(app: App, cx: &mut Context<'_>) -> Div {
                 match *r.read(files.section)? {
                     Section::Files(Some(_)) => "folder-empty",
                     Section::Frames => "home-no-frames",
-                    _ if files.read_only() => "home-empty-read",
+                    _ if files.is_phone() => "home-empty-read",
                     _ => "home-empty",
                 }
             };
@@ -620,7 +620,7 @@ fn empty(app: App, cx: &mut Context<'_>) -> Div {
         )
         .child(
             action(app, cx, "folder-plus", "folder-bring", false, true)
-                .when(files.read_only(), |d| d.rounded(px(22.)))
+                .when(files.is_phone(), |d| d.rounded(px(22.)))
                 .display(can_add.map(|v| show(*v)))
                 .on_click(move |cx| {
                     if let Some(id) = cx.read(files.section)?.folder() {
@@ -629,7 +629,7 @@ fn empty(app: App, cx: &mut Context<'_>) -> Div {
                     Ok(())
                 }),
         );
-    if !files.read_only() {
+    if !files.is_phone() {
         return empty;
     }
     let can_open = cx
@@ -655,7 +655,7 @@ fn pagination(app: App, cx: &mut Context<'_>, width: Signal<f32>, compact: bool)
     let c = app.colors;
     let files = app.home;
     #[cfg(any(target_os = "android", target_family = "wasm"))]
-    if files.read_only() {
+    if files.is_phone() {
         return super::phone::pagination(app, cx, Some(width));
     }
     let size = files.section.map(|s| s.page_size(false));

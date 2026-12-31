@@ -1,5 +1,6 @@
 use super::{App, Documents, Request, Studio};
 use crate::{
+    home::FileAction,
     storage,
     ui::{self, dialog, icon, row},
 };
@@ -9,7 +10,6 @@ use solor::{
     AsyncContext, Context, Div, IntoElement, Signal, Styled, component, div, px, text,
     text::TextInputState,
 };
-use solor_widgets::{Dialog, MenuItem};
 use std::path::{Path, PathBuf};
 
 impl Studio {
@@ -259,7 +259,7 @@ impl Prompts {
 
     pub(super) fn rename_dialog(self, app: App) -> solor::AnyElement {
         #[cfg(any(target_os = "android", target_family = "wasm"))]
-        if app.home.read_only() {
+        if app.home.is_phone() {
             use crate::home::phone;
             return phone::sheet(app, self.rename)
                 .content(move |cx| {
@@ -280,51 +280,71 @@ impl Prompts {
             .into_element()
     }
 
-    pub(super) fn delete_dialog(self, app: App) -> Dialog {
+    pub(super) fn delete_dialog(self, app: App) -> solor::AnyElement {
         let c = app.colors;
-        dialog(app, self.delete, 360.)
-            .body(move || {
-                component(move |cx| {
-                    let target = cx.read(self.target).expect("deletion target");
-                    let studio = cx.read(app.state).expect("workspace");
-                    let (title, hint, name) = match target {
-                        Target::Document(path) => (
-                            "delete-document-title",
-                            if studio.library.servers.is_local(path) {
-                                "delete-document-hint"
-                            } else {
-                                "delete-server-document-hint"
-                            },
-                            studio.document_title(path),
-                        ),
-                        Target::Page(id) => (
-                            "page-delete",
-                            "page-delete-hint",
-                            studio.editor().and_then(|e| {
-                                Some(e.pages.entries[e.pages.index(id)?].page.name.clone())
-                            }),
-                        ),
-                    };
-                    let name = name.unwrap_or_default();
-                    div()
-                        .items_stretch()
-                        .gap(px(16.))
-                        .child(
-                            row()
-                                .gap(px(10.))
-                                .child(icon("trash-2", 18.).text_color(c.danger))
-                                .child(text(t(title)).text_size(px(15.))),
-                        )
-                        .child(text(name).text_size(px(13.)).truncate())
-                        .child(
-                            text(t(hint))
-                                .text_size(px(12.))
-                                .line_height(px(18.))
-                                .text_color(c.muted),
-                        )
-                })
+        let body = move || {
+            component(move |cx| {
+                let target = cx.read(self.target).expect("deletion target");
+                let studio = cx.read(app.state).expect("workspace");
+                let (title, hint, name) = match target {
+                    Target::Document(path) => (
+                        "delete-document-title",
+                        if !studio.library.servers.is_local(path) {
+                            "delete-server-document-hint"
+                        } else if app.home.is_phone() {
+                            "phone-delete-hint"
+                        } else {
+                            "delete-document-hint"
+                        },
+                        studio.document_title(path),
+                    ),
+                    Target::Page(id) => (
+                        "page-delete",
+                        "page-delete-hint",
+                        studio.editor().and_then(|e| {
+                            Some(e.pages.entries[e.pages.index(id)?].page.name.clone())
+                        }),
+                    ),
+                };
+                let name = name.unwrap_or_default();
+                let phone = app.home.is_phone();
+                div()
+                    .items_stretch()
+                    .gap(px(if phone { 10. } else { 16. }))
+                    .child(
+                        row()
+                            .gap(px(10.))
+                            .child(icon("trash-2", 18.).text_color(c.danger))
+                            .child(
+                                text(t(title))
+                                    .text_size(px(if phone { 17. } else { 15. }))
+                                    .when(phone, |t| t.font_weight(600)),
+                            ),
+                    )
+                    .child(
+                        text(name)
+                            .text_size(px(if phone { 15. } else { 13. }))
+                            .truncate(),
+                    )
+                    .child(
+                        text(t(hint))
+                            .text_size(px(if phone { 14. } else { 12. }))
+                            .line_height(px(if phone { 20. } else { 18. }))
+                            .text_color(c.muted),
+                    )
             })
+        };
+        #[cfg(any(target_os = "android", target_family = "wasm"))]
+        if app.home.is_phone() {
+            return crate::home::phone::sheet(app, self.delete)
+                .content(move |_| body())
+                .footer(move |cx| actions(app, self.delete, true, cx))
+                .into_element();
+        }
+        dialog(app, self.delete, 360.)
+            .body(body)
             .footer(move || component(move |cx| actions(app, self.delete, true, cx)))
+            .into_element()
     }
 }
 
@@ -348,51 +368,51 @@ fn actions(app: App, open: Signal<bool>, delete: bool, cx: &mut Context<'_>) -> 
 #[derive(Clone, Copy)]
 pub enum Source {
     Tab,
+    #[cfg(any(target_os = "android", target_family = "wasm"))]
+    Reader,
     Recent,
     All,
 }
 
 pub fn menu(app: App, target: Div, path: PathBuf, source: Source) -> impl solor::IntoElement {
-    ui::ContextKind::Document.wrap(app, target, menu_items(app, path, source))
+    let items = file_actions(app, path, source)
+        .into_iter()
+        .map(FileAction::menu_item)
+        .collect();
+    ui::ContextKind::Document.wrap(app, target, items)
 }
 
-pub(crate) fn menu_items(app: App, path: PathBuf, source: Source) -> Vec<MenuItem> {
+pub(crate) fn file_actions(app: App, path: PathBuf, source: Source) -> Vec<FileAction> {
     let rename_path = path.clone();
-    let mut items = vec![
-        MenuItem::action(t("rename"), move |cx| {
-            app.records.begin_rename(app, &rename_path, cx)
-        })
-        .icon("pencil"),
-    ];
+    let mut items = vec![FileAction::new("rename", "pencil", move |cx| {
+        app.records.begin_rename(app, &rename_path, cx)
+    })];
     if !matches!(source, Source::Tab) {
         let moving = path.clone();
-        items.push(
-            MenuItem::action(t("folder-move-to"), move |cx| {
-                app.home.prompts.move_file(app, cx, moving.clone())
-            })
-            .icon("folder-open"),
-        );
+        items.push(FileAction::new(
+            "folder-move-to",
+            "folder-open",
+            move |cx| app.home.prompts.move_file(app, cx, moving.clone()),
+        ));
     }
     match source {
         Source::Tab => {}
-        Source::Recent => items.push(
-            MenuItem::action(t("remove-recent"), move |cx| {
-                cx.read(app.state)?.request(Request::Recent {
-                    path: path.clone(),
-                    visible: false,
-                });
-                Ok(())
-            })
-            .icon("x"),
-        ),
+        #[cfg(any(target_os = "android", target_family = "wasm"))]
+        Source::Reader => {}
+        Source::Recent => items.push(FileAction::new("remove-recent", "x", move |cx| {
+            cx.read(app.state)?.request(Request::Recent {
+                path: path.clone(),
+                visible: false,
+            });
+            Ok(())
+        })),
         Source::All => {
             let busy_path = path.clone();
             items.push(
-                MenuItem::action(t("delete-document"), move |cx| {
+                FileAction::new("delete-document", "trash-2", move |cx| {
                     cx.set(app.records.target, Target::Document(path.clone()))?;
                     cx.set(app.records.delete, true)
                 })
-                .icon("trash-2")
                 .destructive(true)
                 .disabled(
                     app.state

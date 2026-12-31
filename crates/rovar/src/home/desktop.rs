@@ -259,7 +259,13 @@ fn card(
                     .border(px(1.))
                     .border_color(alpha(c.text, 21)),
             );
-            let items = app.home.prompts.menu_items(app, id);
+            let items: Vec<_> = app
+                .home
+                .prompts
+                .folder_actions(app, id)
+                .into_iter()
+                .map(super::FileAction::menu_item)
+                .collect();
             let more = ui::ContextKind::Document.more(app, cx, &items);
             let target = target
                 .child(grid(c, width).child(folder_art))

@@ -149,7 +149,7 @@ impl Prompts {
                     .flex_1()
                     .min_w(px(0.))
                     .items_stretch()
-                    .when(app.home.read_only(), |r| {
+                    .when(app.home.is_phone(), |r| {
                         r.child(
                             text(title)
                                 .display(
@@ -341,7 +341,7 @@ fn entries(
         .h_full()
         .into_element()
     };
-    let sheet = app.home.read_only();
+    let sheet = app.home.is_phone();
     panel.child(picker_viewport(
         app,
         scroll,

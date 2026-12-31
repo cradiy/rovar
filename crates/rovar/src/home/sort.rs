@@ -53,30 +53,30 @@ impl Field {
     }
 }
 
-pub(super) fn button(app: App, cx: &mut Context<'_>, size: f32) -> Div {
-    let c = app.colors;
-    let trigger = ui::button(cx, c, "arrow-up-down", 18.)
+fn trigger(app: App, cx: &mut Context<'_>, size: f32) -> Div {
+    ui::button(cx, app.colors, "arrow-up-down", 18.)
         .size(px(size))
         .label(t("sort-by"))
-        .text_color(c.muted);
-    #[cfg(any(target_os = "android", target_family = "wasm"))]
-    if app.home.read_only() {
-        let open = cx.signal(false);
-        return row()
-            .child(trigger.on_click(move |cx| cx.set(open, true)))
-            .child(super::phone::sheet(app, open).content(move |cx| {
-                let panel = div().items_stretch().overflow_y_scroll().max_h(
-                    app.panels
-                        .viewport_height
-                        .map(|h| px((0.88 * h - 46.).max(88.))),
-                );
-                controls(app, cx, panel)
-            }));
-    }
+        .text_color(app.colors.muted)
+}
+
+#[cfg(any(target_os = "android", target_family = "wasm"))]
+pub(super) fn phone_button(app: App, cx: &mut Context<'_>, wide: bool) -> Div {
+    let open = cx.signal(false);
+    row()
+        .child(trigger(app, cx, 44.).on_click(move |cx| cx.set(open, true)))
+        .child(
+            super::phone::sheet(app, open)
+                .content(move |cx| controls(app, cx, div().flex_shrink(0.).items_stretch(), wide)),
+        )
+}
+
+pub(super) fn button(app: App, cx: &mut Context<'_>) -> Div {
+    let c = app.colors;
     ui::menu_button(
         app,
         Menu::Sort,
-        trigger.bind_style(app.menu, false, move |menu, style| {
+        trigger(app, cx, 37.).bind_style(app.menu, false, move |menu, style| {
             style.when(*menu == Some(Menu::Sort), |s| {
                 s.bg(c.input).text_color(c.accent)
             })
@@ -84,10 +84,10 @@ pub(super) fn button(app: App, cx: &mut Context<'_>, size: f32) -> Div {
     )
 }
 
-fn controls(app: App, cx: &mut Context<'_>, panel: Div) -> Div {
+fn controls(app: App, cx: &mut Context<'_>, panel: Div, wide: bool) -> Div {
     let c = app.colors;
     let mobile = app.home.mobile();
-    let phone = app.home.read_only();
+    let phone = app.home.is_phone();
     let sort = app.home.sort;
     let field = sort
         .derived(cx, |s| {
@@ -105,7 +105,7 @@ fn controls(app: App, cx: &mut Context<'_>, panel: Div) -> Div {
         app.home.sort(app, cx, next)
     };
     let focus = RovingFocus::new(field, choose).orientation(RovingOrientation::Vertical);
-    let height = if phone {
+    let height = if phone && !wide {
         50.
     } else if mobile {
         44.
@@ -119,8 +119,9 @@ fn controls(app: App, cx: &mut Context<'_>, panel: Div) -> Div {
             .px(px(8.))
             .h(px(if mobile { 32. } else { 28. }))
             .mb(px(4.))
+            .when(wide, |d| d.h(px(20.)).mb(px(0.)))
             // Make room for the toolbar before reducing any touch target.
-            .when(mobile, |d| {
+            .when(mobile && !wide, |d| {
                 d.bind_style(viewport, true, |&h, s| {
                     s.display(ui::show(h >= 330.))
                         .when(h < 364., |s| s.h(px(20.)).mb(px(0.)))
@@ -134,7 +135,7 @@ fn controls(app: App, cx: &mut Context<'_>, panel: Div) -> Div {
     let mut fields = div()
         .items_stretch()
         .flex_shrink(0.)
-        .gap(px(4.))
+        .gap(px(if wide { 1. } else { 4. }))
         .role(Role::Group)
         .label(t("sort-by"));
     for (index, option) in FIELDS.iter().enumerate() {
@@ -224,6 +225,27 @@ fn controls(app: App, cx: &mut Context<'_>, panel: Div) -> Div {
         let next = FIELDS[*cx.read(field)?].order(value.as_str() == "asc");
         app.home.sort(app, cx, next)
     });
+    if wide {
+        return panel
+            .flex_row()
+            .gap(px(16.))
+            .child(
+                div()
+                    .flex_1()
+                    .min_w(px(0.))
+                    .items_stretch()
+                    .child(heading("sort-by"))
+                    .child(fields),
+            )
+            .child(div().w(px(1.)).bg(alpha(c.text, 28)))
+            .child(
+                div()
+                    .w(px(244.))
+                    .items_stretch()
+                    .child(heading("sort-order"))
+                    .child(order),
+            );
+    }
     panel
         .child(heading("sort-by"))
         .child(fields)
@@ -259,7 +281,7 @@ pub(crate) fn menu(app: App, cx: &mut Context<'_>, popup: Div) -> Div {
             }
             Ok(())
         });
-    let panel = controls(app, cx, panel);
+    let panel = controls(app, cx, panel, false);
     if !mobile {
         return panel;
     }

@@ -100,7 +100,7 @@ impl Updates {
         let check = component(move |cx| {
             action(cx, c, false)
                 .when(app.home.mobile(), |b| b.h(px(46.)))
-                .when(app.home.read_only(), |b| {
+                .when(app.home.is_phone(), |b| {
                     b.rounded(px(23.)).bg(c.selected).text_color(c.on_selected)
                 })
                 .disabled(self.status.map(|s| *s == Status::Checking))
@@ -119,13 +119,13 @@ impl Updates {
             .gap(px(14.))
             .child(
                 footer(c)
-                    .when(app.home.read_only(), |f| {
+                    .when(app.home.is_phone(), |f| {
                         f.flex_col().items_stretch().pt(px(14.))
                     })
                     .child(
                         div()
                             .gap(px(6.))
-                            .when(!app.home.read_only(), |d| d.flex_1())
+                            .when(!app.home.is_phone(), |d| d.flex_1())
                             .min_w(px(0.))
                             .child(text(t("updates-title")))
                             .child(

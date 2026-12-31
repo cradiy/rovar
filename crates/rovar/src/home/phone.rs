@@ -73,6 +73,38 @@ pub(crate) fn sheet(app: App, open: Signal<bool>) -> BottomSheet {
         .on_close(move |cx| cx.focus(app.focus))
 }
 
+// BottomSheet owns the scrolling viewport. Keep the full intrinsic height so
+// its pan recognizer can hand off between scrolling the list and dismissal.
+pub(crate) fn sheet_list(app: App, title: impl Into<solor::TextContent>) -> Div {
+    let height = app.panels.viewport_height;
+    div()
+        .items_stretch()
+        .flex_shrink(0.)
+        .child(
+            row()
+                .mx(px(14.))
+                .flex_shrink(0.)
+                .h(height.map(|h| px(if *h < 340. { 22. } else { 44. })))
+                .child(
+                    text(title)
+                        .flex_1()
+                        .min_w(px(0.))
+                        .font_weight(600)
+                        .text_size(height.map(|h| px(if *h < 340. { 14. } else { 17. })))
+                        .truncate(),
+                ),
+        )
+        .child(
+            div()
+                .mx(px(14.))
+                .mb(px(5.))
+                .h(px(1.))
+                .flex_shrink(0.)
+                .display(height.map(|h| crate::ui::show(*h >= 340.)))
+                .bg(app.colors.border),
+        )
+}
+
 pub(crate) fn sheet_option(
     app: App,
     glyph: &'static str,
@@ -80,15 +112,30 @@ pub(crate) fn sheet_option(
     selected: bool,
 ) -> Div {
     let c = app.colors;
+    sheet_row(app, glyph, label, if selected { c.accent } else { c.muted }).when(selected, |r| {
+        r.bg(c.selected)
+            .text_color(c.on_selected)
+            .child(icon("check", 18.).text_color(c.accent))
+    })
+}
+
+fn sheet_row(
+    app: App,
+    glyph: &'static str,
+    label: impl Into<solor::TextContent>,
+    tint: solor::Rgba,
+) -> Div {
     row()
         .flex_shrink(0.)
-        .h(px(54.))
+        .h(app
+            .panels
+            .viewport_height
+            .map(|h| px(if *h < 340. { 44. } else { 54. })))
         .rounded(px(14.))
         .gap(px(14.))
         .px(px(14.))
         .cursor_pointer()
-        .when(selected, |r| r.bg(c.selected).text_color(c.on_selected))
-        .child(icon(glyph, 20.).text_color(if selected { c.accent } else { c.muted }))
+        .child(icon(glyph, 20.).text_color(tint))
         .child(
             text(label)
                 .flex_1()
@@ -96,9 +143,46 @@ pub(crate) fn sheet_option(
                 .text_size(px(15.))
                 .truncate(),
         )
-        .when(selected, |r| {
-            r.child(icon("check", 18.).text_color(c.accent))
-        })
+}
+
+pub(super) fn more_button(app: App, cx: &mut Context<'_>, open: Signal<bool>) -> Div {
+    button(cx, app.colors, "ellipsis", 20.)
+        .size(px(44.))
+        .rounded(px(22.))
+        .text_color(app.colors.muted)
+        .label(t("more-actions"))
+        .on_click(move |cx| cx.set(open, true))
+}
+
+pub(super) fn action_sheet(
+    app: App,
+    open: Signal<bool>,
+    title: impl Into<solor::TextContent> + Clone + 'static,
+    actions: Vec<super::FileAction>,
+) -> BottomSheet {
+    let c = app.colors;
+    sheet(app, open).content(move |_| {
+        let mut panel = sheet_list(app, title.clone());
+        for action in &actions {
+            let activate = action.activate.clone();
+            let tint = if action.destructive {
+                c.danger
+            } else {
+                c.muted
+            };
+            panel = panel.child(
+                sheet_row(app, action.glyph, action.label, tint)
+                    .when(action.destructive, |row| row.text_color(c.danger))
+                    .disabled(action.disabled.clone())
+                    .opacity(action.disabled.clone().map(|v| if v { 0.4 } else { 1. }))
+                    .on_click(move |cx| {
+                        cx.set(open, false)?;
+                        activate(cx)
+                    }),
+            );
+        }
+        panel
+    })
 }
 
 // Landscape IMEs can leave as little as one row above the keyboard. Change

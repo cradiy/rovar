@@ -1,6 +1,6 @@
 mod picker;
 
-use super::{Section, catalog::Target};
+use super::{FileAction, Section, catalog::Target};
 use crate::{
     app::App,
     ui::{self, row},
@@ -11,7 +11,6 @@ use rovar_i18n::{message, t};
 use solor::{
     Context, Div, IntoElement, Signal, Styled, component, div, px, text, text::TextInputState,
 };
-use solor_widgets::MenuItem;
 use std::path::PathBuf;
 use uuid::Uuid;
 
@@ -88,13 +87,12 @@ impl Prompts {
         self.begin(app, cx, Mode::Choose(id))
     }
 
-    pub(super) fn menu_items(self, app: App, id: Uuid) -> Vec<MenuItem> {
+    pub(super) fn folder_actions(self, app: App, id: Uuid) -> Vec<FileAction> {
         folder_actions(id)
             .into_iter()
             .map(|(title, name, mode)| {
                 let remove = matches!(mode, Mode::Remove(_));
-                MenuItem::action(t(title), move |cx| self.begin(app, cx, mode.clone()))
-                    .icon(name)
+                FileAction::new(title, name, move |cx| self.begin(app, cx, mode.clone()))
                     .destructive(remove)
             })
             .collect()
@@ -182,7 +180,7 @@ impl Prompts {
                     FolderError::NotEmpty => "folder-not-empty",
                     FolderError::Cycle => "folder-cycle",
                 };
-                if app.home.read_only() && *cx.read(app.panels.viewport_height)? < 180. {
+                if app.home.is_phone() && *cx.read(app.panels.viewport_height)? < 180. {
                     // A landscape IME leaves only enough space for the name field.
                     cx.focus(app.focus)?;
                 }
@@ -193,7 +191,7 @@ impl Prompts {
 
     pub(crate) fn dialog(self, app: App) -> solor::AnyElement {
         #[cfg(any(target_os = "android", target_family = "wasm"))]
-        if app.home.read_only() {
+        if app.home.is_phone() {
             return super::phone::sheet(app, self.open)
                 .content(move |_| self.content(app))
                 .into_element();
@@ -252,16 +250,13 @@ impl Prompts {
         };
         let panel = div().items_stretch().min_h(px(0.)).gap(px(12.)).child(
             row()
-                .when(
-                    app.home.read_only() && matches!(mode, Mode::Move(..)),
-                    |r| {
-                        r.display(
-                            app.panels
-                                .viewport_height
-                                .map(|h| ui::show(!picker::short_sheet(*h))),
-                        )
-                    },
-                )
+                .when(app.home.is_phone() && matches!(mode, Mode::Move(..)), |r| {
+                    r.display(
+                        app.panels
+                            .viewport_height
+                            .map(|h| ui::show(!picker::short_sheet(*h))),
+                    )
+                })
                 .gap(px(12.))
                 .flex_shrink(0.)
                 .child(
@@ -309,7 +304,7 @@ impl Prompts {
                     false,
                 );
                 #[cfg(any(target_os = "android", target_family = "wasm"))]
-                if app.home.read_only() {
+                if app.home.is_phone() {
                     return super::phone::name_form(app, title, field, actions);
                 }
                 panel.child(field).child(actions)

@@ -478,7 +478,7 @@ impl Documents {
                 self.home.switch_workspace(self.state, cx)?;
             }
         }
-        let restored = if self.home.read_only() {
+        let restored = if self.home.is_phone() {
             Vec::new()
         } else {
             let mut pending = library.pending_tabs.borrow_mut();

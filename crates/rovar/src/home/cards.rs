@@ -8,7 +8,7 @@ use super::{
 };
 use crate::{
     app::{App, records},
-    ui::{self, Palette, alpha, center, icon, row},
+    ui::{Palette, alpha, center, icon, row},
 };
 use rovar_core::session::{Recent, folders::Folder};
 use rovar_i18n::{count, t};
@@ -43,7 +43,7 @@ pub(super) fn view(
     section: Section,
 ) -> solor::AnyElement {
     let c = app.colors;
-    let phone = app.home.read_only();
+    let phone = app.home.is_phone();
     let compact = layout.compact();
     let small_text = matches!(layout, Layout::WidePhone | Layout::Compact);
     let inline = layout.inline(section);
@@ -114,18 +114,15 @@ pub(super) fn view(
             let id = card.folder.id;
             let art = folder_art(app, cx, &card, small_text, art);
             let details = details(&card.folder.name, count("folder-items", card.count));
-            let items = app.home.prompts.menu_items(app, id);
-            let more = ui::ContextKind::Document.more(app, cx, &items);
-            let tile = if inline {
-                tile.child(footer.child(art).child(details).child(more))
-            } else {
-                tile.child(art).child(footer.child(details).child(more))
-            };
-            let tile =
-                tile.on_click(move |cx| app.home.navigate(app, cx, Section::Files(Some(id))));
-            ui::ContextKind::Document
-                .wrap(app, tile, items)
-                .into_element()
+            let actions = app.home.prompts.folder_actions(app, id);
+            super::actions::card(app, cx, &card.folder.name, actions, |more| {
+                let tile = if inline {
+                    tile.child(footer.child(art).child(details).child(more))
+                } else {
+                    tile.child(art).child(footer.child(details).child(more))
+                };
+                tile.on_click(move |cx| app.home.navigate(app, cx, Section::Files(Some(id))))
+            })
         }
         Card::Project(file, boards) => {
             let source = if section == Section::Recent {
@@ -133,8 +130,7 @@ pub(super) fn view(
             } else {
                 records::Source::All
             };
-            let items = records::menu_items(app, file.path.clone(), source);
-            let more = ui::ContextKind::Document.more(app, cx, &items);
+            let actions = records::file_actions(app, file.path.clone(), source);
             let summary = match boards {
                 Some(n) if phone && matches!(section, Section::Files(_)) => count("home-boards", n),
                 Some(n) => format!("{} · {}", timestamp(file.modified), count("home-boards", n)),
@@ -149,20 +145,13 @@ pub(super) fn view(
             } else {
                 (tile.child(cover), footer)
             };
-            let footer = footer
-                .child(info)
-                .when(recent, |r| {
-                    r.child(play_button(app, cx, file.clone(), None))
-                })
-                .child(more);
-            ui::ContextKind::Document
-                .wrap(
-                    app,
-                    tile.child(footer)
-                        .on_click(move |cx| app.open_recent(file.clone(), cx)),
-                    items,
-                )
-                .into_element()
+            let footer = footer.child(info).when(recent, |r| {
+                r.child(play_button(app, cx, file.clone(), None))
+            });
+            super::actions::card(app, cx, &file.title, actions, |more| {
+                tile.child(footer.child(more))
+                    .on_click(move |cx| app.open_recent(cx.read(file_key)?.clone(), cx))
+            })
         }
         Card::Board(file, board, image) => {
             let desc = format!("{}  /  {}", file.title, board.page_name);
