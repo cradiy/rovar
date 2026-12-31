@@ -224,6 +224,9 @@ impl Files {
     }
 
     pub fn sort(self, app: App, cx: &mut Context<'_>, sort: FileSort) -> Result<()> {
+        if *cx.read(self.sort)? == sort {
+            return Ok(());
+        }
         cx.set(self.sort, sort)?;
         self.refresh(app, cx, 0)
     }

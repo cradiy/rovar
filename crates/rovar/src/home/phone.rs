@@ -198,11 +198,7 @@ pub(super) fn header(app: App, cx: &mut Context<'_>, section: Section, wide: boo
         .on_click(move |cx| files.back(app, cx).map(|_| ()));
     let create = action(app, cx, "folder-plus", "folder-new", true, false)
         .on_click(move |cx| files.prompts.create(app, cx));
-    let sort = menu_button(
-        app,
-        Menu::Sort,
-        button(cx, c, "sliders-horizontal", 17.).size(px(44.)),
-    );
+    let sort = super::sort::button(app, cx, 44.);
     if wide {
         let heading = row()
             .gap(px(6.))

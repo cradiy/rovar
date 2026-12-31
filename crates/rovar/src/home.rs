@@ -7,6 +7,7 @@ pub(crate) mod frames;
 pub(crate) mod phone;
 #[cfg(any(test, target_os = "android", target_family = "wasm"))]
 mod reading;
+pub(crate) mod sort;
 mod state;
 mod workspace;
 
@@ -55,25 +56,23 @@ fn picker_viewport(
 }
 
 #[derive(Clone, Copy, PartialEq)]
-pub(crate) struct SortLabel {
-    pub field: &'static str,
-    pub arrow: &'static str,
-    pub description: &'static str,
+struct SortLabel {
+    field: &'static str,
+    description: &'static str,
 }
 
-pub(crate) fn sort_label(sort: FileSort) -> SortLabel {
+fn sort_label(sort: FileSort) -> SortLabel {
     use FileSort::*;
-    let (field, arrow, description) = match sort {
-        CreatedNewest => (t("sort-created"), "arrow-down", "sort-created-newest"),
-        CreatedOldest => (t("sort-created"), "arrow-up", "sort-created-oldest"),
-        ModifiedNewest => (t("sort-modified"), "arrow-down", "sort-modified-newest"),
-        ModifiedOldest => (t("sort-modified"), "arrow-up", "sort-modified-oldest"),
-        NameAscending => ("A–Z", "arrow-up", "sort-name-ascending"),
-        NameDescending => ("Z–A", "arrow-down", "sort-name-descending"),
+    let (field, description) = match sort {
+        CreatedNewest => (t("sort-created"), "sort-created-newest"),
+        CreatedOldest => (t("sort-created"), "sort-created-oldest"),
+        ModifiedNewest => (t("sort-modified"), "sort-modified-newest"),
+        ModifiedOldest => (t("sort-modified"), "sort-modified-oldest"),
+        NameAscending => ("A–Z", "sort-name-ascending"),
+        NameDescending => ("Z–A", "sort-name-descending"),
     };
     SortLabel {
         field,
-        arrow,
         description: t(description),
     }
 }

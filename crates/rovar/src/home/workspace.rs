@@ -389,7 +389,6 @@ pub(super) fn action(
 }
 
 fn toolbar(app: App, cx: &mut Context<'_>, mode: Layout, section: Section) -> Div {
-    let c = app.colors;
     let compact = mode.compact();
     let files = app.home;
     let inside = section.folder().is_some();
@@ -426,13 +425,7 @@ fn toolbar(app: App, cx: &mut Context<'_>, mode: Layout, section: Section) -> Di
                 )
                 .on_click(move |cx| files.prompts.create(app, cx)),
             ))
-            .child(menu_button(
-                app,
-                Menu::Sort,
-                ui::button(cx, c, "sliders-horizontal", 16.)
-                    .size(px(37.))
-                    .text_color(c.muted),
-            ));
+            .child(super::sort::button(app, cx, 37.));
     }
     if section != Section::Frames {
         let small = compact || section != Section::Recent;

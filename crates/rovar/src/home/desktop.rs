@@ -565,7 +565,7 @@ pub fn view(app: App, cx: &mut Context<'_>) -> Div {
                                 .display(all.map(|v| crate::ui::show(*v)))
                                 .gap(px(6.))
                                 .label(sort.map(|s| SharedString::from(s.description)))
-                                .child(icon(sort.map(|s| s.arrow), 14.))
+                                .child(icon("arrow-up-down", 14.))
                                 .child(text(sort.map(|s| SharedString::from(s.field))))
                                 .child(icon("chevron-down", 12.)),
                         ))

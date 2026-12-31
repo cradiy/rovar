@@ -275,13 +275,11 @@ fn popup(app: App, menu: Menu, cx: &mut Context<'_>) -> Div {
             .px(px(8.))
             .gap(px(8.))
             .cursor_pointer()
-            .child(center().w(px(16.)).when(selected, |d| {
-                d.child(icon("check", 14.).text_color(if menu == Menu::Sort {
-                    c.accent
-                } else {
-                    c.text
-                }))
-            }))
+            .child(
+                center()
+                    .w(px(16.))
+                    .when(selected, |d| d.child(icon("check", 14.).text_color(c.text))),
+            )
             .child(text(label).flex_1().min_w(px(0.)).truncate())
     };
 
@@ -365,41 +363,7 @@ fn popup(app: App, menu: Menu, cx: &mut Context<'_>) -> Div {
             choices.bind(popup, 5.)
         }
         Menu::Zoom => crate::inspector::zoom::menu(app, cx, popup),
-        Menu::Sort => {
-            use rovar_core::session::FileSort::*;
-
-            let current = *cx.read(app.home.sort).expect("file order");
-            let mut choices = Choices::new(app, cx, 32., None).highlight(alpha(c.accent, 40));
-            popup = popup
-                .w(px(150.))
-                .px(px(4.))
-                .rounded(px(9.))
-                .border_color(alpha(c.text, 22));
-            for sort in [
-                CreatedNewest,
-                CreatedOldest,
-                ModifiedNewest,
-                ModifiedOldest,
-                NameAscending,
-                NameDescending,
-            ] {
-                let label = crate::home::sort_label(sort);
-                popup = popup.child(
-                    choices.item(
-                        item(label.field, sort == current)
-                            .label(label.description)
-                            .child(icon(label.arrow, 14.).text_color(if sort == current {
-                                c.accent
-                            } else {
-                                c.muted
-                            })),
-                        false,
-                        move |cx| app.home.sort(app, cx, sort),
-                    ),
-                );
-            }
-            choices.bind(popup, 4.)
-        }
+        Menu::Sort => crate::home::sort::menu(app, cx, popup),
     }
 }
 
