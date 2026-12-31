@@ -442,7 +442,7 @@ fn section_view(app: App, cx: &mut Context<'_>, section: Section, mode: Mode) ->
 }
 
 #[cfg(any(target_os = "android", target_family = "wasm"))]
-fn phone(app: App, cx: &mut Context<'_>, wide: bool) -> Div {
+pub(crate) fn phone(app: App, cx: &mut Context<'_>, wide: bool, stacked: bool) -> Div {
     let c = app.colors;
     let theme = theme(
         app,
@@ -458,9 +458,29 @@ fn phone(app: App, cx: &mut Context<'_>, wide: bool) -> Div {
             .text_size(px(15.))
             .text_color(c.muted)
     };
-    let controls = div()
+    let mut bar = solor_widgets::AppBar::new(t("settings")).style_with(move |s, _| {
+        s.bg = c.panel.into();
+        s.padding_x = px(0.);
+        s.title_color = c.text;
+        s.title_size = px(if wide { 21. } else { 26. });
+        s.height = px(if wide { 44. } else { 60. });
+        s.title_weight = 650;
+        s.border_width = px(0.);
+    });
+    // A keyboard shortcut from the reader opens a subpage, outside the tab bar.
+    if stacked {
+        bar = bar.leading(
+            ui::button(cx, c, "arrow-left", 20.)
+                .size(px(44.))
+                .label(t("settings-back"))
+                .on_click(move |cx| app.back(cx)),
+        );
+    }
+    div()
         .flex_1()
         .min_h(px(0.))
+        .bg(c.panel)
+        .text_size(px(13.))
         .overflow_y_scroll()
         .items_center()
         .px(px(18.))
@@ -473,17 +493,7 @@ fn phone(app: App, cx: &mut Context<'_>, wide: bool) -> Div {
                 .gap(px(12.))
                 .flex_shrink(0.)
                 .text_size(px(15.))
-                .child(
-                    solor_widgets::AppBar::new(t("settings")).style_with(move |s, _| {
-                        s.bg = c.panel.into();
-                        s.padding_x = px(0.);
-                        s.title_color = c.text;
-                        s.title_size = px(if wide { 21. } else { 26. });
-                        s.height = px(if wide { 44. } else { 60. });
-                        s.title_weight = 650;
-                        s.border_width = px(0.);
-                    }),
-                )
+                .child(bar)
                 .child(heading("settings-general"))
                 .child(
                     card(c)
@@ -498,8 +508,7 @@ fn phone(app: App, cx: &mut Context<'_>, wide: bool) -> Div {
                 )
                 .child(heading("settings-about").mt(px(12.)))
                 .child(about(app).bg(c.input).rounded(px(18.)).border(px(0.))),
-        );
-    crate::home::phone::navigation(app, cx, controls, wide)
+        )
 }
 
 fn sections(app: App, cx: &mut Context<'_>, mode: Mode) -> Div {
@@ -588,7 +597,7 @@ pub fn view(app: App, cx: &mut Context<'_>, frame: &Frame) -> Div {
         return root
             .child(ui::error_banner(app))
             .child_match(crate::home::phone::landscape(app, cx), move |&wide| {
-                Some(component(move |cx| phone(app, cx, wide)))
+                Some(component(move |cx| phone(app, cx, wide, true)))
             })
             .child(ui::overlay(app));
     }

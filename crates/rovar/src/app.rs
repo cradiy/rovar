@@ -458,7 +458,7 @@ impl App {
         page
     }
 
-    #[cfg(any(unix, windows, target_family = "wasm"))]
+    #[cfg(any(unix, windows))]
     pub(crate) fn settings_open(self, r: &solor::ReadContext<'_>) -> Result<bool> {
         Ok(r.read_prop(&self.pages.can_pop())?)
     }
@@ -758,6 +758,11 @@ impl App {
 
     pub fn settings(self, cx: &mut Context<'_>, section: settings::Section) -> Result<()> {
         cx.set(self.menu, None)?;
+        #[cfg(any(target_os = "android", target_family = "wasm"))]
+        if self.home.is_phone() && cx.read(self.state)?.tab().is_none() {
+            cx.focus(self.focus)?;
+            return self.home.show_settings(cx);
+        }
         cx.set(self.settings_section, section)?;
         if matches!(self.pages.current(cx)?, Page::Settings) {
             return Ok(());
@@ -767,6 +772,11 @@ impl App {
             studio.playback.clear();
         })?;
         self.pages.push(Page::Settings, cx)
+    }
+
+    #[cfg(any(target_os = "android", target_family = "wasm"))]
+    pub(crate) fn phone_settings_tab(self, wide: bool) -> solor::LazyPage {
+        self.page(phone_settings_page(self, wide))
     }
 
     pub fn back(self, cx: &mut Context<'_>) -> Result<()> {
@@ -1579,6 +1589,12 @@ fn workspace(
 #[solor::lazy_page(settings)]
 fn settings_page(app: App, frame: chrome::Frame) -> impl Render {
     component(move |cx| settings::view(app, cx, &frame))
+}
+
+#[cfg(any(target_os = "android", target_family = "wasm"))]
+#[solor::lazy_page(phone_settings)]
+fn phone_settings_page(app: App, wide: bool) -> impl Render {
+    component(move |cx| settings::phone(app, cx, wide, false))
 }
 
 #[solor::lazy_page(workspace)]

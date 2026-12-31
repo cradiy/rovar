@@ -33,7 +33,7 @@ pub(crate) fn navigation(app: App, cx: &mut Context<'_>, body: Div, wide: bool) 
     // actual folder intact until navigation has saved its page and offset.
     let selected = cx
         .derived(move |r| {
-            Ok(if app.settings_open(r)? {
+            Ok(if r.read(files.settings_origin)?.is_some() {
                 Tab::Settings
             } else if matches!(r.read(files.section)?, Section::Files(_)) {
                 Tab::Workspace
@@ -42,35 +42,33 @@ pub(crate) fn navigation(app: App, cx: &mut Context<'_>, body: Div, wide: bool) 
             })
         })
         .expect("phone library tab");
-    let settings = *cx.read(selected).expect("active tab") == Tab::Settings;
     let switch = move |&tab: &Tab, cx: &mut Context<'_>| {
         let current = *cx.read(files.section)?;
         match tab {
-            Tab::Settings => return app.settings(cx, crate::settings::Section::General),
+            Tab::Settings => app.settings(cx, crate::settings::Section::General),
             Tab::Workspace if !matches!(current, Section::Files(_)) => {
-                files.navigate(app, cx, Section::ROOT)?;
+                files.navigate(app, cx, Section::ROOT)
             }
-            Tab::Home if current != Section::Recent => {
-                files.navigate(app, cx, Section::Recent)?;
-            }
-            _ => {}
+            Tab::Home if current != Section::Recent => files.navigate(app, cx, Section::Recent),
+            _ => files.resume_library(cx),
         }
-        if settings {
-            app.back(cx)?;
-        }
-        Ok(())
     };
+    let body = div()
+        .flex_1()
+        .min_w(px(0.))
+        .min_h(px(0.))
+        .items_stretch()
+        .child(body.display(files.settings_origin.map(|origin| show(origin.is_none()))))
+        .child_match(files.settings_origin, move |origin| {
+            origin.map(|_| app.phone_settings_tab(wide))
+        });
     let root = div().flex_1().min_h(px(0.)).items_stretch().bg(c.panel);
     if wide {
         let items = TABS.map(|(s, glyph, label)| {
             NavigationRailItem::new(s, t(label)).icon(IconSource::svg(glyph))
         });
         let rail = NavigationRail::new(selected, items)
-            .header(if settings {
-                brand(true)
-            } else {
-                spaces::trigger(app, cx, true)
-            })
+            .header(spaces::trigger(app, cx, true))
             .style_with(move |s| {
                 s.width = px(PHONE_RAIL);
                 s.padding = px(6.);
@@ -136,27 +134,31 @@ pub(crate) fn navigation(app: App, cx: &mut Context<'_>, body: Div, wide: bool) 
             s.indicator_bg = c.selected.into();
         })
         .on_change(switch);
+    let visible = cx
+        .derived(move |r| {
+            Ok(show(
+                r.read(files.settings_origin)?.is_some() || !*r.read(files.searching)?,
+            ))
+        })
+        .expect("phone navigation visibility");
     root.child(body).child(
         div()
             .flex_shrink(0.)
             .items_stretch()
             .border_t(px(1.))
             .border_color(c.border)
-            .display(files.searching.map(move |&on| show(settings || !on)))
+            .display(visible)
             .child(bar),
     )
 }
 
-fn brand(compact: bool) -> Div {
+fn brand() -> Div {
     row()
+        .flex_1()
         .h(px(48.))
         .gap(px(10.))
         .child(solor::svg("rovar-mark").size(px(30.)).preserve_colors())
-        .when(compact, |r| r.justify_center())
-        .when(!compact, |r| {
-            r.flex_1()
-                .child(text("Rovar").font_weight(650).text_size(px(21.)))
-        })
+        .child(text("Rovar").font_weight(650).text_size(px(21.)))
 }
 
 fn shortcuts(app: App, wide: bool) -> Div {
@@ -263,7 +265,7 @@ pub(in crate::home) fn header(app: App, cx: &mut Context<'_>, section: Section, 
         div()
             .items_stretch()
             .gap(px(12.))
-            .child(row().child(brand(false)).child(search))
+            .child(row().child(brand()).child(search))
             .child(shortcuts(app, false))
             .child(heading)
     } else {

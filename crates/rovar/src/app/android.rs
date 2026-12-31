@@ -1,4 +1,4 @@
-//! System Back inside the workspace. Solor owns the IME, overlays and Settings stack.
+//! System Back inside the workspace. Solor owns the IME, overlays and stacked pages.
 use super::{App, comparison};
 use crate::{canvas, home, present, ui};
 use anyhow::Result;
@@ -152,6 +152,8 @@ impl Target {
             Self::Menu
         } else if s.scrub.is_some() {
             Self::Scrub
+        } else if s.tab().is_none() && cx.read(app.home.settings_origin)?.is_some() {
+            Self::Library(*cx.read(app.home.section)?)
         } else if s.tab().is_none()
             && (*cx.read(app.home.searching)? || !cx.read(app.home.query)?.text().is_empty())
         {
@@ -278,6 +280,7 @@ pub(super) fn bind(
                 && (r.read(app.state)?.tab().is_some()
                     || r.read(app.player)?.is_some()
                     || r.read(app.home.launch)?.is_some()
+                    || r.read(app.home.settings_origin)?.is_some()
                     || *r.read(app.typing)?
                     || *r.read(app.home.searching)?
                     || !r.read(app.home.query)?.text().is_empty()

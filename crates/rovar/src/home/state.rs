@@ -187,6 +187,10 @@ pub struct Files {
     pub(crate) searching: Signal<bool>,
     pub(crate) sort: Signal<FileSort>,
     pub(crate) section: Signal<Section>,
+    // Some while the phone Settings tab is active. The live scroll handle
+    // loses its metrics when a language or theme change remounts the UI.
+    #[cfg(any(target_os = "android", target_family = "wasm"))]
+    pub(crate) settings_origin: Signal<Option<Origin>>,
     pub(crate) query: Signal<TextInputState>,
     #[cfg(target_os = "android")]
     applied_query: Signal<String>,
@@ -222,6 +226,8 @@ impl Files {
             searching: cx.signal(false),
             sort: cx.signal(Default::default()),
             section: cx.signal(device.initial()),
+            #[cfg(any(target_os = "android", target_family = "wasm"))]
+            settings_origin: cx.signal(None),
             query: cx.signal(TextInputState::new("")),
             #[cfg(target_os = "android")]
             applied_query: cx.signal(String::new()),
@@ -302,6 +308,28 @@ impl Files {
             .clone()
     }
 
+    #[cfg(any(target_os = "android", target_family = "wasm"))]
+    pub(crate) fn show_settings(self, cx: &mut Context<'_>) -> Result<()> {
+        if cx.read(self.settings_origin)?.is_none() {
+            let offset = self
+                .scroll(cx)
+                .metrics()
+                .map(|m| m.offset)
+                .unwrap_or_default();
+            cx.set(self.settings_origin, Some(offset))?;
+        }
+        Ok(())
+    }
+
+    #[cfg(any(target_os = "android", target_family = "wasm"))]
+    pub(super) fn resume_library(self, cx: &mut Context<'_>) -> Result<()> {
+        if let Some(offset) = *cx.read(self.settings_origin)? {
+            self.scroll(cx).scroll_to_offset(offset)?;
+            cx.set(self.settings_origin, None)?;
+        }
+        Ok(())
+    }
+
     pub(super) fn navigate(self, app: App, cx: &mut Context<'_>, section: Section) -> Result<()> {
         let target = if self.is_phone()
             && section == Section::ROOT
@@ -325,10 +353,18 @@ impl Files {
         cx.set(app.menu, None)?;
         let from = *cx.read(self.section)?;
         let scroll = self.scroll(cx);
+        let offset = scroll.metrics().map(|m| m.offset).unwrap_or_default();
+        #[cfg(any(target_os = "android", target_family = "wasm"))]
+        let offset = if let Some(saved) = *cx.read(self.settings_origin)? {
+            cx.set(self.settings_origin, None)?;
+            saved
+        } else {
+            offset
+        };
         let current = Location {
             page: *cx.read(self.page)?,
             query: search_text(cx.read(self.query)?).into_owned(),
-            offset: scroll.metrics().map(|m| m.offset).unwrap_or_default(),
+            offset,
         };
         let ancestors = {
             let s = cx.read(app.state)?;
@@ -355,6 +391,12 @@ impl Files {
     }
 
     pub(crate) fn back(self, app: App, cx: &mut Context<'_>) -> Result<bool> {
+        #[cfg(any(target_os = "android", target_family = "wasm"))]
+        if cx.read(self.settings_origin)?.is_some() {
+            self.resume_library(cx)?;
+            cx.focus(app.focus)?;
+            return Ok(true);
+        }
         if *cx.read(self.searching)? || !search_text(cx.read(self.query)?).is_empty() {
             cx.focus(app.focus)?;
             cx.set(self.searching, false)?;
@@ -379,6 +421,8 @@ impl Files {
     }
 
     fn reset(self, cx: &AsyncContext) -> Result<()> {
+        #[cfg(any(target_os = "android", target_family = "wasm"))]
+        cx.set(self.settings_origin, None)?;
         cx.set(self.page, 0)?;
         cx.set(self.entry_y, solor::px(0.))?;
         cx.set(self.section, self.initial())?;
