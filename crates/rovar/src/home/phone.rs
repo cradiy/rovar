@@ -1,19 +1,18 @@
+mod library;
 mod reader;
+mod spaces;
+pub(super) use library::header;
+pub(crate) use library::navigation;
 pub(crate) use reader::view;
 
-use super::{
-    Section,
-    reading::visible,
-    state::search_text,
-    workspace::{action, brand, search, source},
-};
+use super::reading::visible;
 use crate::{
     app::App,
-    ui::{Menu, alpha, button, center, icon, menu_button, row},
+    ui::{alpha, button, center, icon, row},
 };
 use anyhow::Result;
 use rovar_i18n::t;
-use solor::{Context, Div, Signal, Styled, component, div, px, text};
+use solor::{Context, Div, Signal, Styled, div, px, text};
 use solor_widgets::BottomSheet;
 
 #[cfg(target_os = "android")]
@@ -68,6 +67,34 @@ pub(crate) fn sheet(app: App, open: Signal<bool>) -> BottomSheet {
         .on_close(move |cx| cx.focus(app.focus))
 }
 
+pub(crate) fn sheet_option(
+    app: App,
+    glyph: &'static str,
+    label: impl Into<solor::TextContent>,
+    selected: bool,
+) -> Div {
+    let c = app.colors;
+    row()
+        .flex_shrink(0.)
+        .h(px(54.))
+        .rounded(px(14.))
+        .gap(px(14.))
+        .px(px(14.))
+        .cursor_pointer()
+        .when(selected, |r| r.bg(c.selected).text_color(c.on_selected))
+        .child(icon(glyph, 20.).text_color(if selected { c.accent } else { c.muted }))
+        .child(
+            text(label)
+                .flex_1()
+                .min_w(px(0.))
+                .text_size(px(15.))
+                .truncate(),
+        )
+        .when(selected, |r| {
+            r.child(icon("check", 18.).text_color(c.accent))
+        })
+}
+
 // Landscape IMEs can leave as little as one row above the keyboard. Change
 // the flex direction in place so rotation preserves focus and composition.
 pub(crate) fn name_form(app: App, title: String, field: Div, actions: Div) -> Div {
@@ -103,238 +130,6 @@ pub(crate) fn name_form(app: App, title: String, field: Div, actions: Div) -> Di
                 )
                 .child(actions),
         )
-}
-
-pub(super) fn header(app: App, cx: &mut Context<'_>, section: Section, wide: bool) -> Div {
-    let files = app.home;
-    let c = app.colors;
-    let header = div().items_stretch().gap(px(12.));
-    let open = action(app, cx, "folder-open", "open-document", true, false)
-        .on_click(move |cx| app.choose_file(cx));
-    if section == Section::Recent {
-        let my_files = action(app, cx, "folder", "my-files", wide, false)
-            .on_click(move |cx| files.navigate(app, cx, Section::ROOT));
-        let frames = action(app, cx, "play", "home-from-frames", true, false)
-            .on_click(move |cx| files.navigate(app, cx, Section::Frames));
-        if wide {
-            return row()
-                .gap(px(6.))
-                .child(menu_button(
-                    app,
-                    Menu::Application,
-                    center()
-                        .size(px(44.))
-                        .child(solor::svg("rovar-mark").size(px(25.)).preserve_colors()),
-                ))
-                .child(source(app, cx))
-                .child(search(app, cx).flex_1())
-                .child(my_files)
-                .child(frames)
-                .child(open)
-                .child(pagination(app, cx, None));
-        }
-        let count = files
-            .total
-            .map(|n| solor::SharedString::from(n.to_string()));
-        return header
-            .child(
-                row()
-                    .justify_between()
-                    .child(menu_button(app, Menu::Application, brand(true)))
-                    .child(source(app, cx)),
-            )
-            .child(
-                row()
-                    .gap(px(9.))
-                    .child(search(app, cx).flex_1())
-                    .child(my_files),
-            )
-            .child(
-                row()
-                    .gap(px(8.))
-                    .child(
-                        text(t("home-recent"))
-                            .font_weight(650)
-                            .text_size(px(17.))
-                            .min_w(px(0.))
-                            .truncate(),
-                    )
-                    .child(
-                        center()
-                            .flex_shrink(0.)
-                            .rounded(px(6.))
-                            .h(px(22.))
-                            .px(px(7.))
-                            .bg(c.input)
-                            .child(text(count).text_size(px(12.)).text_color(c.muted)),
-                    )
-                    .child(div().flex_1())
-                    .child(frames)
-                    .child(open),
-            );
-    }
-    let folder = section.folder();
-    let trail = files.trail.items(cx).expect("folder path");
-    let parent = trail
-        .iter()
-        .rev()
-        .nth(1)
-        .map(|&key| cx.read(key).expect("parent folder").clone());
-    let deeper = trail.len() > 2;
-    let name = trail
-        .last()
-        .map(|&key| cx.read(key).expect("current folder").name.clone())
-        .unwrap_or_else(|| {
-            t(if section == Section::Frames {
-                "home-from-frames"
-            } else {
-                "my-files"
-            })
-            .to_owned()
-        });
-    let back = button(cx, c, "arrow-left", 19.)
-        .size(px(44.))
-        .label(t("folder-up"))
-        .on_click(move |cx| files.back(app, cx).map(|_| ()));
-    let create = action(app, cx, "folder-plus", "folder-new", true, false)
-        .on_click(move |cx| files.prompts.create(app, cx));
-    let sort = super::sort::button(app, cx, 44.);
-    if wide {
-        let heading = row()
-            .gap(px(6.))
-            .child(back)
-            .child(
-                text(name)
-                    .text_size(px(17.))
-                    .font_weight(650)
-                    .truncate()
-                    .min_w(px(0.))
-                    .flex_1(),
-            )
-            .child(
-                search(app, cx).w(app
-                    .panels
-                    .viewport_width
-                    .map(|w| px((w - 484.).clamp(116., 180.)))),
-            );
-        return heading
-            .when(section != Section::Frames, |d| {
-                d.child(open).child(create).child(sort)
-            })
-            .child(pagination(app, cx, None));
-    }
-    // A landscape query stays visible after rotating back to portrait.
-    let expanded = cx
-        .derived(move |r| {
-            Ok(*r.read(files.searching)? || !search_text(r.read(files.query)?).is_empty())
-        })
-        .expect("search visibility");
-    let header = header
-        .child(
-            row()
-                .gap(px(6.))
-                .child(back)
-                .child(
-                    text(name.clone())
-                        .flex_1()
-                        .min_w(px(0.))
-                        .text_size(px(19.))
-                        .font_weight(650)
-                        .truncate(),
-                )
-                .when(section != Section::Frames, |r| r.child(open))
-                .child(
-                    button(cx, c, "search", 19.)
-                        .size(px(44.))
-                        .label(t("home-search-library"))
-                        .on_click(move |cx| {
-                            if *cx.read(expanded)? {
-                                files.back(app, cx).map(|_| ())
-                            } else {
-                                cx.set(files.searching, true)
-                            }
-                        }),
-                ),
-        )
-        .child_match(expanded, move |&active| {
-            active.then(|| component(move |cx| search(app, cx)))
-        });
-    if section == Section::Frames {
-        return header;
-    }
-    let recent = row()
-        .justify_center()
-        .flex_1()
-        .h(px(44.))
-        .gap(px(6.))
-        .cursor_pointer()
-        .text_color(c.muted)
-        .child(icon("clock", 15.))
-        .child(text(t("recent-files")).text_size(px(13.)))
-        .on_click(move |cx| files.navigate(app, cx, Section::Recent));
-    let path = row()
-        .flex_1()
-        .min_w(px(0.))
-        .h(px(44.))
-        .rounded(px(8.))
-        .gap(px(7.))
-        .text_color(c.accent)
-        .when(folder.is_none(), |r| r.justify_center().bg(c.selected))
-        .child(
-            row()
-                .h(px(44.))
-                .min_w(px(0.))
-                .gap(px(5.))
-                .label(t("my-files"))
-                .cursor_pointer()
-                .when(parent.is_some(), |r| {
-                    r.w(px(44.)).justify_center().child(icon("house", 17.))
-                })
-                .when(parent.is_none(), |r| {
-                    r.child(icon("folder", 16.)).child(
-                        text(t("my-files"))
-                            .text_size(px(13.))
-                            .font_weight(550)
-                            .truncate(),
-                    )
-                })
-                .on_click(move |cx| files.navigate(app, cx, Section::ROOT)),
-        )
-        .when_some(parent, |r, parent| {
-            r.child(icon("chevron-right", 13.).text_color(c.muted))
-                .child(
-                    row()
-                        .h(px(44.))
-                        .min_w(px(0.))
-                        .flex_1()
-                        .cursor_pointer()
-                        .label(parent.name.clone())
-                        .when(deeper, |r| r.child(text("…").text_color(c.muted)))
-                        .child(text(parent.name).text_size(px(13.)).truncate())
-                        .on_click(move |cx| {
-                            files.navigate(app, cx, Section::Files(Some(parent.id)))
-                        }),
-                )
-        })
-        .when(folder.is_some(), |r| {
-            r.child(icon("chevron-right", 13.).text_color(c.muted))
-                .child(
-                    text(name)
-                        .flex_1()
-                        .min_w(px(0.))
-                        .text_color(c.muted)
-                        .text_size(px(13.))
-                        .truncate(),
-                )
-        });
-    header.child(
-        row()
-            .gap(px(7.))
-            .when(folder.is_none(), |r| r.child(recent))
-            .child(path)
-            .child(create)
-            .child(sort),
-    )
 }
 
 // In landscape the same six items need the full height below the header.

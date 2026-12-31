@@ -548,7 +548,7 @@ fn application(app: App, cx: &mut Context<'_>, popup: Div) -> Div {
     choices.bind(popup, 4.)
 }
 
-fn server_action() -> &'static str {
+pub(crate) fn server_action() -> &'static str {
     if cfg!(target_family = "wasm") {
         "server-sign-out"
     } else {

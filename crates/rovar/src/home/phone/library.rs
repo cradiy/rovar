@@ -1,0 +1,299 @@
+use super::{pagination, spaces};
+use crate::{
+    app::App,
+    home::{
+        Section, sort,
+        workspace::{self, PHONE_RAIL},
+    },
+    ui::{button, center, icon, row, show},
+};
+use rovar_i18n::t;
+use solor::{Context, Div, SharedString, Styled, component, div, px, rgba, text};
+use solor_widgets::{
+    IconSource, NavigationBar, NavigationBarItem, NavigationRail, NavigationRailItem,
+};
+
+#[derive(Clone, Copy, PartialEq)]
+enum Tab {
+    Home,
+    Workspace,
+    Settings,
+}
+
+const TABS: [(Tab, &str, &str); 3] = [
+    (Tab::Home, "house", "phone-home"),
+    (Tab::Workspace, "folder", "phone-workspace"),
+    (Tab::Settings, "settings", "settings"),
+];
+
+pub(crate) fn navigation(app: App, cx: &mut Context<'_>, body: Div, wide: bool) -> Div {
+    let c = app.colors;
+    let files = app.home;
+    // The widgets write the selected tab before invoking on_change. Keep the
+    // actual folder intact until navigation has saved its page and offset.
+    let selected = cx
+        .derived(move |r| {
+            Ok(if app.settings_open(r)? {
+                Tab::Settings
+            } else if matches!(r.read(files.section)?, Section::Files(_)) {
+                Tab::Workspace
+            } else {
+                Tab::Home
+            })
+        })
+        .expect("phone library tab");
+    let settings = *cx.read(selected).expect("active tab") == Tab::Settings;
+    let switch = move |&tab: &Tab, cx: &mut Context<'_>| {
+        let current = *cx.read(files.section)?;
+        match tab {
+            Tab::Settings => return app.settings(cx, crate::settings::Section::General),
+            Tab::Workspace if !matches!(current, Section::Files(_)) => {
+                files.navigate(app, cx, Section::ROOT)?;
+            }
+            Tab::Home if current != Section::Recent => {
+                files.navigate(app, cx, Section::Recent)?;
+            }
+            _ => {}
+        }
+        if settings {
+            app.back(cx)?;
+        }
+        Ok(())
+    };
+    let root = div().flex_1().min_h(px(0.)).items_stretch().bg(c.panel);
+    if wide {
+        let items = TABS.map(|(s, glyph, label)| {
+            NavigationRailItem::new(s, t(label)).icon(IconSource::svg(glyph))
+        });
+        let rail = NavigationRail::new(selected, items)
+            .header(if settings {
+                brand(true)
+            } else {
+                spaces::trigger(app, cx, true)
+            })
+            .style_with(move |s| {
+                s.width = px(PHONE_RAIL);
+                s.padding = px(6.);
+                s.gap = px(5.);
+                s.radius = px(0.);
+                s.border_width = px(0.);
+                s.bg = c.panel.into();
+            })
+            .item_style_with(move |s, state| {
+                s.height = px(48.);
+                s.padding_x = px(8.);
+                s.gap = px(6.);
+                s.radius = px(24.);
+                s.indicator_active = state.selected;
+                s.indicator_bg = c.selected.into();
+                s.fg = if state.selected {
+                    c.on_selected
+                } else {
+                    c.muted
+                };
+                s.font_size = px(13.);
+                s.font_weight = if state.selected { 650 } else { 500 };
+            })
+            .on_change(switch);
+        return root
+            .flex_row()
+            .child(
+                div()
+                    .w(px(PHONE_RAIL))
+                    .flex_shrink(0.)
+                    .overflow_y_scroll()
+                    .child(rail),
+            )
+            .child(body);
+    }
+
+    let items = TABS
+        .map(|(s, glyph, label)| NavigationBarItem::new(s, t(label)).icon(IconSource::svg(glyph)));
+    let bar = NavigationBar::new(selected, items)
+        .style_with(move |s| {
+            s.height = px(72.);
+            s.radius = px(0.);
+            s.bg = c.panel.into();
+            s.sliding_indicator = false;
+            s.border_width = px(0.);
+        })
+        .item_style_with(move |s, state| {
+            s.bg = rgba(0).into();
+            s.padding_y = px(0.);
+            s.gap = px(4.);
+            s.font_size = px(12.);
+            s.font_weight = if state.selected { 650 } else { 500 };
+            s.fg = if state.selected { c.text } else { c.muted };
+            s.icon_color = if state.selected {
+                c.on_selected
+            } else {
+                c.muted
+            };
+            s.indicator_width = px(62.);
+            s.indicator_height = px(32.);
+            s.indicator_radius = px(16.);
+            s.indicator_active = state.selected;
+            s.indicator_bg = c.selected.into();
+        })
+        .on_change(switch);
+    root.child(body).child(
+        div()
+            .flex_shrink(0.)
+            .items_stretch()
+            .border_t(px(1.))
+            .border_color(c.border)
+            .display(files.searching.map(move |&on| show(settings || !on)))
+            .child(bar),
+    )
+}
+
+fn brand(compact: bool) -> Div {
+    row()
+        .h(px(48.))
+        .gap(px(10.))
+        .child(solor::svg("rovar-mark").size(px(30.)).preserve_colors())
+        .when(compact, |r| r.justify_center())
+        .when(!compact, |r| {
+            r.flex_1()
+                .child(text("Rovar").font_weight(650).text_size(px(21.)))
+        })
+}
+
+fn shortcuts(app: App, wide: bool) -> Div {
+    let c = app.colors;
+    let action = |glyph, label, primary| {
+        center()
+            .h(px(if wide { 44. } else { 54. }))
+            .rounded(px(if wide { 22. } else { 16. }))
+            .label(t(label))
+            .gap(px(8.))
+            .cursor_pointer()
+            .bg(if primary { c.accent } else { c.selected })
+            .text_color(if primary { c.on_accent } else { c.on_selected })
+            .child(icon(glyph, 20.))
+            .when(wide, |r| r.w(px(44.)))
+            .when(!wide, |r| {
+                r.flex_1().min_w(px(0.)).child(
+                    text(t(label))
+                        .font_weight(600)
+                        .text_size(px(14.))
+                        .truncate(),
+                )
+            })
+    };
+    row()
+        .gap(px(if wide { 6. } else { 12. }))
+        .child(action("folder-open", "phone-open", true).on_click(move |cx| app.choose_file(cx)))
+        .child(
+            action("play", "home-from-frames", false)
+                .on_click(move |cx| app.home.navigate(app, cx, Section::Frames)),
+        )
+}
+
+pub(in crate::home) fn header(app: App, cx: &mut Context<'_>, section: Section, wide: bool) -> Div {
+    let c = app.colors;
+    let files = app.home;
+    let search = button(cx, c, "search", 21.)
+        .size(px(44.))
+        .label(t("home-search-library"))
+        .on_click(move |cx| cx.set(files.searching, true));
+    let mut title =
+        row()
+            .min_w(px(0.))
+            .flex_1()
+            .gap(px(9.))
+            .when(section == Section::Frames, |r| {
+                r.child(
+                    button(cx, c, "arrow-left", 21.)
+                        .size(px(44.))
+                        .label(t("phone-home"))
+                        .on_click(move |cx| files.back(app, cx).map(|_| ())),
+                )
+            });
+    if section.folder().is_some() {
+        title = title.child(workspace::breadcrumbs(app, cx, true));
+    } else {
+        let label = match section {
+            Section::Recent => "home-recent",
+            Section::Files(_) => "my-files",
+            Section::Frames => "home-from-frames",
+        };
+        title = title
+            .child(
+                text(t(label))
+                    .min_w(px(0.))
+                    .text_size(px(if wide { 18. } else { 22. }))
+                    .font_weight(650)
+                    .truncate(),
+            )
+            .child(
+                text(files.total.map(|n| SharedString::from(n.to_string())))
+                    .display(files.total.map(move |n| show(*n > 0 && !wide)))
+                    .text_size(px(14.))
+                    .text_color(c.muted),
+            );
+    }
+    let actions = row().when(matches!(section, Section::Files(_)), |r| {
+        r.child(
+            button(cx, c, "folder-open", 20.)
+                .size(px(44.))
+                .rounded(px(22.))
+                .label(t("open-document"))
+                .on_click(move |cx| app.choose_file(cx)),
+        )
+        .child(
+            button(cx, c, "folder-plus", 20.)
+                .size(px(44.))
+                .label(t("folder-new"))
+                .on_click(move |cx| files.prompts.create(app, cx)),
+        )
+        .child(sort::button(app, cx, 44.))
+    });
+    let heading = row().h(px(48.)).child(title).child(actions);
+    let normal = if wide || section == Section::Frames {
+        heading
+            .when(section == Section::Recent, |r| {
+                r.child(shortcuts(app, true))
+            })
+            .child(search)
+    } else if section == Section::Recent {
+        div()
+            .items_stretch()
+            .gap(px(12.))
+            .child(row().child(brand(false)).child(search))
+            .child(shortcuts(app, false))
+            .child(heading)
+    } else {
+        div()
+            .items_stretch()
+            .gap(px(8.))
+            .child(row().child(spaces::trigger(app, cx, false)).child(search))
+            .child(heading)
+    };
+    row()
+        .child(
+            normal
+                .flex_1()
+                .min_w(px(0.))
+                .display(files.searching.map(|&on| show(!on))),
+        )
+        .child_match(files.searching, move |&active| {
+            active.then(|| {
+                component(move |cx| {
+                    row()
+                        .flex_1()
+                        .min_w(px(0.))
+                        .h(px(48.))
+                        .gap(px(4.))
+                        .child(
+                            button(cx, c, "arrow-left", 21.)
+                                .size(px(44.))
+                                .label(t("cancel"))
+                                .on_click(move |cx| files.back(app, cx).map(|_| ())),
+                        )
+                        .child(workspace::search(app, cx).flex_1())
+                })
+            })
+        })
+        .when(wide, |r| r.child(pagination(app, cx, None)))
+}

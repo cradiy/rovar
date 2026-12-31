@@ -128,6 +128,14 @@ fn choice(
     value: &str,
     options: impl IntoIterator<Item = SelectOption>,
 ) -> Div {
+    #[cfg(any(target_os = "android", target_family = "wasm"))]
+    if app.home.read_only() {
+        let value = value.to_owned();
+        let options = options.into_iter().collect::<Vec<_>>();
+        return div().items_stretch().child(component(move |cx| {
+            phone_choice(app, cx, label, key, &value, options)
+        }));
+    }
     let touch = app.home.mobile();
     let field = field::select(app, value, options)
         .style_with_cx(move |style, _, _| {
@@ -139,38 +147,7 @@ fn choice(
             }
             Ok(())
         })
-        .on_change(move |value, cx| {
-            if key == "language"
-                && let Some(lang) = Language::available()
-                    .into_iter()
-                    .find(|l| l.id() == value.as_str())
-            {
-                rovar_i18n::set_language(lang);
-            }
-            app.preference(cx, key, value.as_str())
-        });
-    if app.home.read_only() {
-        return div()
-            .items_stretch()
-            .gap(px(9.))
-            .child(
-                row()
-                    .gap(px(8.))
-                    .child(
-                        icon(
-                            if key == "language" {
-                                "languages"
-                            } else {
-                                "palette"
-                            },
-                            17.,
-                        )
-                        .text_color(app.colors.muted),
-                    )
-                    .child(text(t(label)).font_weight(550)),
-            )
-            .child(field);
-    }
+        .on_change(move |value, cx| apply_choice(app, cx, key, value.as_str()));
     row()
         .justify_between()
         .gap(px(20.))
@@ -181,6 +158,90 @@ fn choice(
                 .when(touch, |d| d.max_w(percent(62.)))
                 .child(field),
         )
+}
+
+fn apply_choice(app: App, cx: &mut Context<'_>, key: &str, value: &str) -> anyhow::Result<()> {
+    if key == "language"
+        && let Some(lang) = Language::available().into_iter().find(|l| l.id() == value)
+    {
+        rovar_i18n::set_language(lang);
+    }
+    app.preference(cx, key, value)
+}
+
+#[cfg(any(target_os = "android", target_family = "wasm"))]
+fn phone_choice(
+    app: App,
+    cx: &mut Context<'_>,
+    label: &'static str,
+    key: &'static str,
+    value: &str,
+    options: Vec<SelectOption>,
+) -> Div {
+    use crate::home::phone::{sheet, sheet_option};
+    let c = app.colors;
+    let glyph = if key == "language" {
+        "languages"
+    } else {
+        "palette"
+    };
+    let selected = options
+        .iter()
+        .position(|o| o.value.as_str() == value)
+        .unwrap_or(0);
+    let open = cx.signal(false);
+    let trigger = row()
+        .h(px(66.))
+        .px(px(12.))
+        .gap(px(13.))
+        .rounded(px(14.))
+        .cursor_pointer()
+        .child(icon(glyph, 21.).text_color(c.accent))
+        .child(text(t(label)).text_size(px(16.)).font_weight(550))
+        .child(
+            div().flex_1().min_w(px(0.)).items_end().child(
+                text(options[selected].label.clone())
+                    .text_size(px(14.))
+                    .text_color(c.muted)
+                    .truncate(),
+            ),
+        )
+        .child(icon("chevron-right", 17.).text_color(c.muted))
+        .on_click(move |cx| cx.set(open, true));
+    div()
+        .items_stretch()
+        .child(trigger)
+        .child(sheet(app, open).content(move |_| {
+            let mut list = div()
+                .max_h(
+                    app.panels
+                        .viewport_height
+                        .map(|h| px((h * 0.85 - 110.).max(60.))),
+                )
+                .overflow_y_scroll()
+                .items_stretch()
+                .gap(px(4.));
+            for (index, option) in options.iter().enumerate() {
+                let title = option.label.clone();
+                let value = option.value.clone();
+                list = list.child(sheet_option(app, glyph, title, index == selected).on_click(
+                    move |cx| {
+                        cx.set(open, false)?;
+                        apply_choice(app, cx, key, value.as_str())
+                    },
+                ));
+            }
+            div()
+                .items_stretch()
+                .gap(px(12.))
+                .child(
+                    text(t(label))
+                        .pl(px(13.))
+                        .font_weight(650)
+                        .text_size(px(19.)),
+                )
+                .child(list)
+        }))
 }
 
 fn language(app: App) -> Div {
@@ -387,26 +448,30 @@ fn section_view(app: App, cx: &mut Context<'_>, section: Section, mode: Mode) ->
         )
 }
 
-fn phone(app: App, cx: &mut Context<'_>) -> Div {
+#[cfg(any(target_os = "android", target_family = "wasm"))]
+fn phone(app: App, cx: &mut Context<'_>, wide: bool) -> Div {
     let c = app.colors;
-    let config = &cx
-        .read(app.state)
-        .expect("preferences")
-        .library
-        .config
-        .borrow();
+    let theme = theme(
+        app,
+        &cx.read(app.state)
+            .expect("preferences")
+            .library
+            .config
+            .borrow(),
+    );
     let heading = |key| {
         text(t(key))
             .font_weight(600)
             .text_size(px(15.))
             .text_color(c.muted)
     };
-    div()
+    let controls = div()
         .flex_1()
         .min_h(px(0.))
         .overflow_y_scroll()
         .items_center()
-        .p(px(18.))
+        .px(px(18.))
+        .py(px(12.))
         .child(
             div()
                 .items_stretch()
@@ -415,17 +480,33 @@ fn phone(app: App, cx: &mut Context<'_>) -> Div {
                 .gap(px(12.))
                 .flex_shrink(0.)
                 .text_size(px(15.))
+                .child(
+                    solor_widgets::AppBar::new(t("settings")).style_with(move |s, _| {
+                        s.bg = c.panel.into();
+                        s.padding_x = px(0.);
+                        s.title_color = c.text;
+                        s.title_size = px(if wide { 21. } else { 26. });
+                        s.height = px(if wide { 44. } else { 60. });
+                        s.title_weight = 650;
+                        s.border_width = px(0.);
+                    }),
+                )
                 .child(heading("settings-general"))
                 .child(
                     card(c)
-                        .p(px(17.))
-                        .gap(px(20.))
+                        .bg(c.input)
+                        .p(px(6.))
+                        .gap(px(0.))
+                        .rounded(px(18.))
+                        .border(px(0.))
                         .child(language(app))
-                        .child(theme(app, config)),
+                        .child(div().ml(px(46.)).mr(px(12.)).h(px(1.)).bg(c.border))
+                        .child(theme),
                 )
                 .child(heading("settings-about").mt(px(12.)))
-                .child(about(app)),
-        )
+                .child(about(app).bg(c.input).rounded(px(18.)).border(px(0.))),
+        );
+    crate::home::phone::navigation(app, cx, controls, wide)
 }
 
 fn sections(app: App, cx: &mut Context<'_>, mode: Mode) -> Div {
@@ -509,6 +590,16 @@ pub fn view(app: App, cx: &mut Context<'_>, frame: &Frame) -> Div {
             }
             Ok(())
         });
+    #[cfg(any(target_os = "android", target_family = "wasm"))]
+    if app.home.read_only() {
+        return root
+            .child(ui::error_banner(app))
+            .child_match(
+                app.panels.viewport_width.map(|w| *w >= 600.),
+                move |&wide| Some(component(move |cx| phone(app, cx, wide))),
+            )
+            .child(ui::overlay(app));
+    }
     let root = if app.home.mobile() {
         root.child(
             row()
@@ -538,10 +629,6 @@ pub fn view(app: App, cx: &mut Context<'_>, frame: &Frame) -> Div {
         root.child(frame.bar(c, row().pl(px(16.)).child(back)))
     };
     root.child(ui::error_banner(app))
-        .child(if app.home.read_only() {
-            phone(app, cx)
-        } else {
-            sections(app, cx, frame.mode)
-        })
+        .child(sections(app, cx, frame.mode))
         .child(ui::overlay(app))
 }

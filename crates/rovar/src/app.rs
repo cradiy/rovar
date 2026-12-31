@@ -458,7 +458,7 @@ impl App {
         page
     }
 
-    #[cfg(any(unix, windows))]
+    #[cfg(any(unix, windows, target_family = "wasm"))]
     pub(crate) fn settings_open(self, r: &solor::ReadContext<'_>) -> Result<bool> {
         Ok(r.read_prop(&self.pages.can_pop())?)
     }
@@ -1557,7 +1557,7 @@ fn workspace(
                     })
                 };
                 #[cfg(target_os = "android")]
-                let view = android::safe_area(cx, &frame.window, dark, view);
+                let view = android::safe_area(app, cx, &frame.window, dark, view);
                 solor_widgets::provide_widget_theme(theme, view)
             })
         };

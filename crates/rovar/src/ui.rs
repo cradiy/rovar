@@ -6,6 +6,8 @@ pub use icons::Icons;
 pub(crate) use menu::Choices;
 #[cfg(any(target_os = "linux", target_os = "macos", windows))]
 pub use menu::NativeMenu;
+#[cfg(any(target_os = "android", target_family = "wasm"))]
+pub(crate) use menu::server_action;
 pub use menu::{ContextKind, Menu, menu_button, shortcut_label};
 use rovar_i18n::t;
 use solor::{

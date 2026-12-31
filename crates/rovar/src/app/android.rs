@@ -24,6 +24,7 @@ pub(super) fn observe_lifecycle(cx: &mut Context<'_>, tx: async_channel::Sender<
 }
 
 pub(super) fn safe_area(
+    app: App,
     cx: &mut Context<'_>,
     window: &WindowHandle,
     dark: bool,
@@ -61,7 +62,11 @@ pub(super) fn safe_area(
         div()
             .w_full()
             .h_full()
-            .bg(ui::Palette::new(dark).workspace)
+            .bg(if app.home.read_only() {
+                app.colors.panel
+            } else {
+                app.colors.workspace
+            })
             .pt(insets.map(|i| i.effective().top))
             .pr(insets.map(|i| i.effective().right))
             .pb(insets.map(|i| i.effective().bottom))

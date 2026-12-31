@@ -100,9 +100,30 @@ struct Location {
     offset: Origin,
 }
 
+// Each top-level destination on a phone resumes independently. Folder
+// ancestors stay in Navigation so Back still goes up the same path.
+#[derive(Default)]
+struct PhoneTabs {
+    recent: Location,
+    frames: Location,
+    files: Location,
+    folder: Option<Uuid>,
+}
+
+impl PhoneTabs {
+    fn location(&mut self, section: Section) -> &mut Location {
+        match section {
+            Section::Recent => &mut self.recent,
+            Section::Frames => &mut self.frames,
+            Section::Files(_) => &mut self.files,
+        }
+    }
+}
+
 #[derive(Default)]
 struct Navigation {
     parents: BTreeMap<Option<Uuid>, Location>,
+    tabs: PhoneTabs,
     scroll: ScrollHandle,
 }
 
@@ -116,6 +137,19 @@ impl Navigation {
         device: Device,
     ) -> Location {
         let (Section::Files(from), Section::Files(to)) = (from, to) else {
+            if device == Device::Phone {
+                if let Section::Files(id) = from {
+                    self.tabs.folder = id;
+                }
+                *self.tabs.location(from) = current;
+                if let Section::Files(id) = to
+                    && id != self.tabs.folder
+                {
+                    self.parents.clear();
+                    self.tabs.files = Location::default();
+                }
+                return std::mem::take(self.tabs.location(to));
+            }
             self.parents.clear();
             return Location::default();
         };
@@ -271,7 +305,15 @@ impl Files {
     }
 
     pub(super) fn navigate(self, app: App, cx: &mut Context<'_>, section: Section) -> Result<()> {
-        self.navigate_to(app, cx, section, None)
+        let target = if self.read_only()
+            && section == Section::ROOT
+            && !matches!(cx.read(self.section)?, Section::Files(_))
+        {
+            Section::Files(cx.read(self.navigation)?.tabs.folder)
+        } else {
+            section
+        };
+        self.navigate_to(app, cx, target, None)
     }
 
     pub(super) fn navigate_to(
@@ -348,6 +390,7 @@ impl Files {
         cx.set(self.searching, false)?;
         cx.update_in_place(self.navigation, |nav| {
             nav.parents.clear();
+            nav.tabs = PhoneTabs::default();
             nav.scroll.scroll_to_percent(0.)
         })??;
         cx.update_in_place(self.query, |q| *q = TextInputState::new(""))
@@ -522,6 +565,30 @@ mod tests {
             assert_eq!(restored.offset.y, px(262.));
             assert!(nav.parents.is_empty());
         }
+    }
+
+    #[test]
+    fn phone_tabs_keep_their_page_and_folder_history() {
+        let id = Uuid::from_u128(7);
+        let folder = Section::Files(Some(id));
+        let mut nav = Navigation::default();
+        let at = |page| Location {
+            page,
+            ..Location::default()
+        };
+        let mut visit =
+            |from, to, location| nav.visit(from, to, location, &[id].into(), Device::Phone);
+        assert_eq!(visit(Section::Recent, Section::ROOT, at(2)).page, 0);
+        assert_eq!(visit(Section::ROOT, folder, at(1)).page, 0);
+        let mut inside = at(3);
+        inside.offset.y = px(65.);
+        assert_eq!(visit(folder, Section::Frames, inside).page, 0);
+        assert_eq!(visit(Section::Frames, Section::Recent, at(5)).page, 2);
+        assert_eq!(visit(Section::Recent, Section::Frames, at(0)).page, 5);
+        let resumed = visit(Section::Frames, folder, at(0));
+        assert_eq!(resumed.page, 3);
+        assert_eq!(resumed.offset.y, px(65.));
+        assert_eq!(visit(folder, Section::ROOT, resumed).page, 1);
     }
 
     #[test]

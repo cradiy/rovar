@@ -7,6 +7,8 @@ use rovar_i18n::{message, t};
 use solor::{Context, Div, SharedString, Signal, Styled, component, div, px, text};
 use solor_widgets::{Pagination, PaginationItemKind};
 
+pub(super) const PHONE_RAIL: f32 = 114.;
+
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(super) enum Layout {
     Bar,
@@ -40,7 +42,8 @@ impl Layout {
 
     fn width(self, window: f32) -> f32 {
         let padding = match self {
-            Self::Compact | Self::WidePhone | Self::Tablet => 32.,
+            Self::WidePhone => PHONE_RAIL + 32.,
+            Self::Compact | Self::Tablet => 32.,
             Self::Bar if window < 960. => 48.,
             _ => 104.,
         };
@@ -186,7 +189,7 @@ fn content(app: App, cx: &mut Context<'_>, mode: Layout) -> Div {
                         Layout::Tablet => 12.,
                         Layout::WidePhone => 5.,
                     }))
-                    .border_b(px(1.))
+                    .border_b(px(if files.read_only() { 0. } else { 1. }))
                     .border_color(c.border)
                     .child_match(files.section, move |&section| {
                         Some(component(move |cx| {
@@ -209,8 +212,9 @@ fn content(app: App, cx: &mut Context<'_>, mode: Layout) -> Div {
             body.child(pagination(app, cx, width, compact))
         });
     let root = div().flex_1().min_h(px(0.)).items_stretch();
+    #[cfg(any(target_os = "android", target_family = "wasm"))]
     if files.read_only() {
-        return root.child(body);
+        return super::phone::navigation(app, cx, body, mode == Layout::WidePhone);
     }
     root.child(navigation(app, cx, mode)).child(body)
 }
@@ -474,9 +478,12 @@ pub(super) fn search(app: App, cx: &mut Context<'_>) -> Div {
     .bg(c.panel)
     .border(px(1.))
     .border_color(c.border)
+    .when(files.read_only(), |input| {
+        input.rounded(px(22.)).border(px(0.)).bg(c.input)
+    })
     .child(
         ui::button(cx, c, "x", 14.)
-            .size(px(36.))
+            .size(px(if files.read_only() { 44. } else { 36. }))
             .label(t("home-clear-search"))
             .display(files.query.map(|q| show(!search_text(q).is_empty())))
             .on_click(move |cx| app.home.back(app, cx).map(|_| ())),
@@ -494,7 +501,8 @@ pub(super) fn breadcrumbs(app: App, cx: &mut Context<'_>, compact: bool) -> Div 
         .gap(px(6.))
         .child(
             ui::button(cx, c, "arrow-left", 17.)
-                .size(px(32.))
+                .size(px(if home.read_only() { 44. } else { 32. }))
+                .label(t("folder-up"))
                 .on_click(move |cx| home.back(app, cx).map(|_| ())),
         )
         .when(!compact, |d| {
