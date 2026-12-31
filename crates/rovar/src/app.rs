@@ -4,6 +4,7 @@ mod agent;
 mod android;
 #[cfg(target_os = "android")]
 pub(crate) use android::Preview;
+mod appearance;
 mod comparison;
 #[cfg(any(test, target_os = "android", target_family = "wasm"))]
 pub(crate) mod insets;
@@ -43,6 +44,7 @@ use crate::{
 
 pub struct Studio {
     pub(crate) window: windows::Window,
+    theme: appearance::Theme,
     pub library: Library,
     pub source: Option<crate::servers::Workspace>,
     comparison: Option<Box<comparison::Panel>>,
@@ -655,8 +657,12 @@ impl App {
             // The sign-in page translates its card without restarting authentication.
             return Ok(());
         }
-        cx.read(self.state)?.request(Request::Appearance);
-        Ok(())
+        let theme = cx.read(self.state)?.theme;
+        if name == "theme" {
+            theme.select(cx, self.home.is_phone())
+        } else {
+            theme.remount(cx)
+        }
     }
 
     pub fn save(self, cx: &mut Context<'_>) -> Result<()> {
@@ -868,7 +874,6 @@ enum SaveScope<'a> {
 #[derive(Clone)]
 struct Documents {
     window: windows::Window,
-    appearance: Signal<u64>,
     shaper: solor::TextShaper,
     home: home::Files,
     state: Signal<Studio>,
@@ -1205,7 +1210,7 @@ impl Documents {
                 })?;
                 Library::save_config(path, config).await
             }
-            Request::Appearance => cx.update_in_place(self.appearance, |version| *version += 1),
+            Request::Appearance => cx.read(self.state, |s| s.theme)?.sync(cx),
             Request::Assets(origin, task) => self.update_components(cx, origin, task).await,
             Request::RefreshAssets(origin) => cx.update_in_place(self.state, |s| {
                 if s.catalog.origin.as_ref() == Some(&origin) && s.catalog.ready {
@@ -1294,7 +1299,12 @@ fn workspace(
         let errors = cx.signal(warning);
         let open_failed = cx.signal(false);
         let playback = crate::media::Playback::new(cx, window.clone(), errors);
+        let transition = solor::SnapshotTransition::new(cx);
+        let dark = settings::dark_theme(&library.config.borrow(), window.color_scheme());
+        let theme = appearance::Theme::new(cx, dark, &transition);
+        let appearance = theme.current;
         let state = cx.signal(Studio {
+            theme,
             window: windows.clone(),
             library,
             source: None,
@@ -1313,10 +1323,8 @@ fn workspace(
             grid_guides: true,
         });
         let images = crate::media::Images::attach(cx);
-        let appearance = cx.signal(0_u64);
         let documents = Documents {
             window: windows.clone(),
-            appearance,
             home,
             open_failed,
             shaper: cx.text_shaper(),
@@ -1453,14 +1461,12 @@ fn workspace(
             }
             Ok(())
         });
+        let window = frame.window.clone();
         let routes = move |page: &Page| {
             let page = *page;
             let frame = frame.clone();
             component(move |cx| {
-                let dark = settings::dark_theme(
-                    &cx.read(state).expect("workspace").library.config.borrow(),
-                    frame.window.color_scheme(),
-                );
+                let dark = cx.read(appearance).expect("appearance").dark;
                 let (panels, viewport) = ui::panels::Controls::new(cx, state, home.mobile());
                 let app = App {
                     panels,
@@ -1538,7 +1544,7 @@ fn workspace(
                 {
                     endpoint.bind(cx, app);
                 }
-                let theme = solor_widgets::WidgetThemeRuntime::new(cx, app.colors);
+                let widgets = solor_widgets::WidgetThemeRuntime::new(cx, app.colors);
                 let document_view = || {
                     div()
                         .w_full()
@@ -1546,6 +1552,7 @@ fn workspace(
                         .overflow_x_auto()
                         .track_scroll(&viewport)
                         .items_stretch()
+                        .when(matches!(page, Page::Settings(_)), |view| theme.track(view))
                         .child(app.page(match page {
                             Page::Workspace(_) => workspace_page(app, frame.clone()),
                             Page::Settings(section) => settings_page(app, frame.clone(), section),
@@ -1579,8 +1586,8 @@ fn workspace(
                     })
                 };
                 #[cfg(target_os = "android")]
-                let view = android::safe_area(app, cx, &frame.window, dark, view);
-                solor_widgets::provide_widget_theme(theme, view)
+                let view = android::safe_area(app, cx, &frame.window, theme, view);
+                solor_widgets::provide_widget_theme(widgets, view)
             })
         };
         // Remount all page-local controls on a browser account boundary.
@@ -1588,13 +1595,14 @@ fn workspace(
         let appearance = cx
             .derived(move |r| Ok((*r.read(appearance)?, r.read(state)?.source.is_some())))
             .expect("browser workspace");
-        div()
+        let content = div()
             .w_full()
             .h_full()
             .inert(state.map(|s| s.quitting))
             .child_match(appearance, move |_| {
                 Some(pages.host(routes.clone()).w_full().h_full())
-            })
+            });
+        theme.host(transition, window, state, content)
     })
 }
 

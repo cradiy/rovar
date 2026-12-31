@@ -7,7 +7,7 @@ use solor::{
     BackEdge, BackEvent, Context, Div, NavigationAction, SnapshotTransition,
     SnapshotTransitionSpec, Styled, component, div, px, snapshot_transition,
 };
-use solor_platform::{AppLifecycle, SystemBarAppearance, SystemBarStyle, WindowHandle};
+use solor_platform::{AppLifecycle, SystemBarAppearance, WindowHandle};
 use std::{cell::Cell, time::Duration};
 
 pub(super) fn observe_lifecycle(cx: &mut Context<'_>, tx: async_channel::Sender<super::Request>) {
@@ -27,21 +27,27 @@ pub(super) fn safe_area(
     app: App,
     cx: &mut Context<'_>,
     window: &WindowHandle,
-    dark: bool,
+    theme: super::appearance::Theme,
     content: Div,
 ) -> impl solor::IntoElement {
-    let icons = if dark {
-        SystemBarStyle::Light
-    } else {
-        SystemBarStyle::Dark
-    };
-    if let Err(error) = window.set_system_bar_appearance(SystemBarAppearance {
-        status: icons,
-        navigation: icons,
-    }) {
-        log::warn!("Could not set Android system bar appearance: {error}");
-    }
     let insets = cx.signal(window.insets().unwrap_or_default());
+    let bars = cx
+        .derived(move |r| {
+            let safe = r.read(insets)?.safe_area;
+            let width = *r.read(app.panels.viewport_width)? + (safe.left + safe.right).get();
+            let height = *r.read(app.panels.viewport_height)? + (safe.top + safe.bottom).get();
+            Ok(r.read(theme.current)?
+                .system_bars(*r.read(theme.progress)?, width, height))
+        })
+        .expect("theme system bars");
+    let display = window.clone();
+    let update = move |&icons: &SystemBarAppearance| {
+        if let Err(error) = display.set_system_bar_appearance(icons) {
+            log::warn!("Could not set Android system bar appearance: {error}");
+        }
+    };
+    update(cx.read(bars).expect("system bars"));
+    cx.subscribe(bars, update).expect("system bar changes");
     let (tx, rx) = async_channel::bounded(1);
     window
         .observe_insets(move |value| {
