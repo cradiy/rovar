@@ -242,11 +242,6 @@ pub(super) fn header(app: App, cx: &mut Context<'_>, section: Section, wide: boo
                         .font_weight(650)
                         .truncate(),
                 )
-                .child(
-                    text(t("home-read-only"))
-                        .text_color(c.muted)
-                        .text_size(px(12.)),
-                )
                 .when(section != Section::Frames, |r| r.child(open))
                 .child(
                     button(cx, c, "search", 19.)

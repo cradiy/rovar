@@ -110,18 +110,14 @@ impl Reader {
             )
             .child(heading)
             .child(
-                row()
+                center()
                     .rounded(px(15.))
                     .px(px(10.))
                     .h(px(28.))
-                    .gap(px(5.))
                     .bg(c.selected)
                     .text_color(c.accent)
-                    .label(t("home-read-only"))
-                    .child(icon("eye", 14.))
-                    .when(!wide, |r| {
-                        r.child(text(t("home-read-only")).text_size(px(12.)))
-                    }),
+                    .label(t("home-document-preview"))
+                    .child(icon("eye", 14.)),
             );
         if wide {
             if frame.count > 1 {
