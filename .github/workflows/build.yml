@@ -17,6 +17,7 @@ on:
           - linux-arm64
           - windows-x64
           - macos-arm64
+          - android-arm64
           - web-server
 
 permissions:
@@ -54,14 +55,20 @@ jobs:
       - id: select
         env:
           PLATFORM: ${{ inputs.platform || 'all' }}
+          INCLUDE_ANDROID: ${{ github.event_name != 'push' || vars.ANDROID_CERT_SHA256 != '' }}
         run: |
+          if [[ "$INCLUDE_ANDROID" != true ]]; then
+            echo "::notice::Android release skipped. Set ANDROID_CERT_SHA256 after configuring the signing key."
+          fi
           matrix=$(jq -cn --arg platform "$PLATFORM" '{include: [
             {id: "linux-x64", os: "ubuntu-24.04", native: "true", web: "false"},
             {id: "linux-arm64", os: "ubuntu-24.04-arm", native: "true", web: "false"},
             {id: "windows-x64", os: "windows-2022", native: "true", web: "false"},
             {id: "macos-arm64", os: "macos-15", native: "true", web: "false"},
+            {id: "android-arm64", os: "ubuntu-24.04", native: "false", web: "false"},
             {id: "web-server", os: "ubuntu-24.04", native: "false", web: "true"}
-          ] | map(select($platform == "all" or .id == $platform))}')
+          ] | map(select($platform == "all" or .id == $platform))
+            | map(select(.id != "android-arm64" or env.INCLUDE_ANDROID == "true"))}')
           jq -e '.include | length > 0' <<< "$matrix" > /dev/null
           echo "matrix=$matrix" >> "$GITHUB_OUTPUT"
 
@@ -81,11 +88,14 @@ jobs:
         with:
           native: ${{ matrix.native }}
           web: ${{ matrix.web }}
+          android: ${{ matrix.id == 'android-arm64' }}
           cache-key: release-${{ matrix.id }}
       - uses: cargo-bins/cargo-binstall@307bd5ffcec9b16554d0e7dfc0f1a364b2ceb695
+        if: matrix.id != 'android-arm64'
         with:
           version: '1.25.0'
       - name: Install Nushell
+        if: matrix.id != 'android-arm64'
         run: cargo binstall --no-confirm --locked nu@0.99.1
       - name: Install Linux packaging tools
         if: startsWith(matrix.id, 'linux-')
@@ -118,6 +128,19 @@ jobs:
       - name: Package macOS
         if: runner.os == 'macOS'
         run: nu scripts/build.nu macos zip dmg
+      - name: Package Android
+        if: matrix.id == 'android-arm64'
+        shell: bash
+        run: |
+          args=(--abi arm64-v8a --compile-sdk 36 --version-code "$GITHUB_RUN_NUMBER" --out-dir dist)
+          if [[ "$GITHUB_EVENT_NAME" == push ]]; then
+            solor build android -p rovar --bin rovar --locked "${args[@]}" --release --app-name Rovar
+          else
+            solor build android -p rovar --bin rovar --locked "${args[@]}" --profile release \
+              --application-id com.cradiy.rovar.ci --app-name 'Rovar CI'
+            apksigner verify dist/rovar-arm64-v8a-debug.apk
+          fi
+          (cd dist && sha256sum *.apk > SHA256SUMS)
       - name: Build Web editor and embedded server
         if: matrix.id == 'web-server'
         run: nu scripts/server.nu
@@ -142,8 +165,76 @@ jobs:
             '{commit: $commit, ref: $ref, target: $target, rust: $rust}' > "dist/build-source-$BUILD_TARGET.json"
       - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7
         with:
-          name: rovar-${{ matrix.id }}-${{ github.sha }}
+          name: ${{ matrix.id == 'android-arm64' && github.event_name == 'push' && 'unsigned' || 'rovar' }}-${{ matrix.id }}-${{ github.sha }}
           path: dist/
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 14
+          overwrite: true
+
+  sign-android:
+    name: Sign Android release
+    if: github.event_name == 'push' && vars.ANDROID_CERT_SHA256 != ''
+    needs: build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    environment: android-release
+    steps:
+      - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8
+        with:
+          name: unsigned-android-arm64-${{ github.sha }}
+          path: unsigned
+      - name: Check Android release metadata
+        shell: bash
+        run: |
+          cd unsigned
+          jq -e --arg commit "$GITHUB_SHA" --arg ref "$GITHUB_REF" \
+            '.commit == $commit and .ref == $ref and .target == "android-arm64"' \
+            build-source-android-arm64.json > /dev/null
+          sha256sum --check --strict SHA256SUMS
+          tools="$ANDROID_HOME/build-tools/36.0.0"
+          echo "$tools" >> "$GITHUB_PATH"
+          apk=rovar-arm64-v8a-release-unsigned.apk
+          "$tools/zipalign" -c -P 16 4 "$apk"
+          "$tools/aapt2" dump badging "$apk" > badging.txt
+          grep -F "package: name='com.cradiy.rovar' versionCode='$GITHUB_RUN_NUMBER' versionName='${GITHUB_REF_NAME#v}'" badging.txt
+          grep -Fx "native-code: 'arm64-v8a'" badging.txt
+          if grep -q '^application-debuggable' badging.txt; then
+            echo "::error::Refusing to sign a debuggable APK"
+            exit 1
+          fi
+      - name: Sign and verify APK
+        shell: bash
+        env:
+          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          ANDROID_CERT_SHA256: ${{ vars.ANDROID_CERT_SHA256 }}
+        run: |
+          : "${ANDROID_KEYSTORE_BASE64:?Missing Android keystore}" "${ANDROID_KEYSTORE_PASSWORD:?Missing keystore password}"
+          umask 077
+          store=$(mktemp "$RUNNER_TEMP/rovar.XXXXXXXX")
+          trap 'rm -f "$store"' EXIT
+          printf '%s' "$ANDROID_KEYSTORE_BASE64" | base64 --decode > "$store"
+          unset ANDROID_KEYSTORE_BASE64
+          mkdir signed
+          apk="Rovar-${GITHUB_REF_NAME#v}-android-arm64.apk"
+          apksigner sign --ks "$store" --ks-pass env:ANDROID_KEYSTORE_PASSWORD \
+            --key-pass env:ANDROID_KEYSTORE_PASSWORD --v4-signing-enabled false \
+            --out "signed/$apk" unsigned/rovar-arm64-v8a-release-unsigned.apk
+          unset ANDROID_KEYSTORE_PASSWORD
+          cd signed
+          digest=$(apksigner verify --print-certs "$apk" | awk '/^Signer #1 certificate SHA-256 digest:/ {print $NF}')
+          expected=${ANDROID_CERT_SHA256//:/}
+          if [[ ! "$digest" =~ ^[0-9a-f]{64}$ || "$digest" != "${expected,,}" ]]; then
+            echo "::error::Android signing certificate does not match ANDROID_CERT_SHA256"
+            exit 1
+          fi
+          sha256sum "$apk" > "$apk.sha256"
+          cp ../unsigned/build-source-android-arm64.json .
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7
+        with:
+          name: rovar-android-arm64-${{ github.sha }}
+          path: signed/
           if-no-files-found: error
           compression-level: 0
           retention-days: 14
@@ -151,8 +242,8 @@ jobs:
 
   release:
     name: Prepare release draft
-    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
-    needs: [targets, build]
+    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v') && !failure() && !cancelled()
+    needs: [targets, build, sign-android]
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     permissions:
