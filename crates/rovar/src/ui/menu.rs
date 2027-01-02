@@ -5,7 +5,7 @@ pub(crate) use choices::Choices;
 #[cfg(any(target_os = "linux", target_os = "macos", windows))]
 pub use native::NativeMenu;
 
-use super::{Palette, alpha, center, icon, row};
+use super::{Palette, alpha, center, icon, icons, row};
 use crate::{
     app::{App, WorkspaceShortcut},
     canvas::ToolGroup,
@@ -93,10 +93,15 @@ impl ContextKind {
         open: Signal<bool>,
     ) -> DropdownMenu {
         let touch = app.home.mobile();
-        let trigger = super::button(cx, app.colors, "ellipsis", if touch { 19. } else { 16. })
-            .label(t("more-actions"))
-            .size(px(if touch { 44. } else { 32. }))
-            .when(touch, |b| b.text_color(app.colors.muted));
+        let trigger = super::button(
+            cx,
+            app.colors,
+            icons::ELLIPSIS,
+            if touch { 19. } else { 16. },
+        )
+        .label(t("more-actions"))
+        .size(px(if touch { 44. } else { 32. }))
+        .when(touch, |b| b.text_color(app.colors.muted));
         DropdownMenu::custom(items.to_vec(), move |menu| {
             trigger.on_click(move |cx| menu.toggle(cx))
         })
@@ -286,11 +291,9 @@ fn popup(app: App, menu: Menu, cx: &mut Context<'_>) -> Div {
             .px(px(8.))
             .gap(px(8.))
             .cursor_pointer()
-            .child(
-                center()
-                    .w(px(16.))
-                    .when(selected, |d| d.child(icon("check", 14.).text_color(c.text))),
-            )
+            .child(center().w(px(16.)).when(selected, |d| {
+                d.child(icon(icons::CHECK, 14.).text_color(c.text))
+            }))
             .child(text(label).flex_1().min_w(px(0.)).truncate())
     };
 
@@ -359,7 +362,7 @@ fn popup(app: App, menu: Menu, cx: &mut Context<'_>) -> Div {
                             .cursor_pointer()
                             .opacity(if enabled { 1. } else { 0.4 })
                             .child(text(t(label)).flex_1().min_w(px(0.)).truncate())
-                            .when(current == mode, |row| row.child(icon("check", 13.))),
+                            .when(current == mode, |row| row.child(icon(icons::CHECK, 13.))),
                         !enabled,
                         move |cx| {
                             app.edit(cx, |e| {
@@ -429,7 +432,7 @@ fn frame_presets(app: App, cx: &mut Context<'_>, popup: Div) -> Div {
                         .child(
                             center()
                                 .w(px(14.))
-                                .when(checked, |d| d.child(icon("check", 13.))),
+                                .when(checked, |d| d.child(icon(icons::CHECK, 13.))),
                         )
                         .child(text(preset.name.as_str()).min_w(px(0.)).flex_1().truncate())
                         .child(text(format!("{width} × {height}")).text_color(c.muted)),
@@ -454,19 +457,27 @@ pub fn shortcut_label(keys: solor::keyboard::Shortcut) -> String {
 
 type MenuCommand = (
     &'static str,
-    &'static str,
+    solor::EmbeddedSvg,
     Option<solor::keyboard::Shortcut>,
 );
 
 fn file_items() -> [MenuCommand; 4] {
     use solor::keyboard::Modifier::{Secondary, Shift};
     [
-        ("new-document", "file-plus", Some(Key::N.with(Secondary))),
-        ("open-document", "folder-open", Some(Key::O.with(Secondary))),
-        ("save-document", "save", Some(Key::S.with(Secondary))),
+        (
+            "new-document",
+            icons::FILE_PLUS,
+            Some(Key::N.with(Secondary)),
+        ),
+        (
+            "open-document",
+            icons::FOLDER_OPEN,
+            Some(Key::O.with(Secondary)),
+        ),
+        ("save-document", icons::SAVE, Some(Key::S.with(Secondary))),
         (
             "export-document",
-            "download",
+            icons::DOWNLOAD,
             Some(Key::E.with(Secondary).with(Shift)),
         ),
     ]
@@ -475,8 +486,12 @@ fn file_items() -> [MenuCommand; 4] {
 fn app_items() -> [MenuCommand; 2] {
     use solor::keyboard::Modifier::Secondary;
     [
-        ("settings", "settings", Some(Key::Comma.with(Secondary))),
-        (server_action(), "server", None),
+        (
+            "settings",
+            icons::SETTINGS,
+            Some(Key::Comma.with(Secondary)),
+        ),
+        (server_action(), icons::SERVER, None),
     ]
 }
 
@@ -578,7 +593,7 @@ fn source_menu(app: App, cx: &mut Context<'_>, selected: Option<crate::servers::
         .unwrap_or('•')
         .to_uppercase()
         .to_string();
-    let option = move |cx: &mut Context<'_>, glyph: &'static str, label: String, selected| {
+    let option = move |cx: &mut Context<'_>, glyph: solor::EmbeddedSvg, label: String, selected| {
         let hover = cx.signal(false);
         row()
             .h(px(38.))
@@ -600,7 +615,7 @@ fn source_menu(app: App, cx: &mut Context<'_>, selected: Option<crate::servers::
             .child(icon(glyph, 16.).text_color(if selected { c.accent } else { c.muted }))
             .child(div().min_w(px(0.)).flex_1().child(text(label).truncate()))
             .when(selected, |el| {
-                el.child(icon("check", 14.).text_color(c.accent))
+                el.child(icon(icons::CHECK, 14.).text_color(c.accent))
             })
     };
     let choices = div()
@@ -610,15 +625,24 @@ fn source_menu(app: App, cx: &mut Context<'_>, selected: Option<crate::servers::
         .overflow_y_scroll()
         .when(!cfg!(target_family = "wasm"), |el| {
             el.child(
-                option(cx, "laptop", t("server-local").into(), selected.is_none())
-                    .on_click(move |cx| app.select_source(cx, None)),
+                option(
+                    cx,
+                    icons::LAPTOP,
+                    t("server-local").into(),
+                    selected.is_none(),
+                )
+                .on_click(move |cx| app.select_source(cx, None)),
             )
         })
         .keyed_children(app.server_rows.workspaces, move |item| {
             component(move |cx| {
                 let workspace = cx.read(item).expect("workspace").clone();
                 let active = cx.read(app.state).expect("source").source_id() == Some(&workspace.id);
-                let glyph = if workspace.team { "users" } else { "house" };
+                let glyph = if workspace.team {
+                    icons::USERS
+                } else {
+                    icons::HOUSE
+                };
                 option(cx, glyph, workspace.label.clone(), active)
                     .when(!cfg!(target_family = "wasm"), |el| {
                         el.child(
@@ -668,12 +692,12 @@ fn source_menu(app: App, cx: &mut Context<'_>, selected: Option<crate::servers::
         .child(div().h(px(1.)).mt(px(8.)).mb(px(6.)).bg(c.border))
         .when_some(selected, |el, source| {
             el.child(
-                option(cx, "user", t("account-settings").into(), false).on_click(move |cx| {
+                option(cx, icons::USER, t("account-settings").into(), false).on_click(move |cx| {
                     app.open_servers(cx, crate::servers::Destination::Account(source.id.clone()))
                 }),
             )
             .child(
-                option(cx, "settings", t("space-manage").into(), false).on_click(move |cx| {
+                option(cx, icons::SETTINGS, t("space-manage").into(), false).on_click(move |cx| {
                     cx.set(app.menu, None)?;
                     cx.focus(app.focus)?;
                     cx.set(app.spaces_dialog, true)
@@ -681,7 +705,7 @@ fn source_menu(app: App, cx: &mut Context<'_>, selected: Option<crate::servers::
             )
         })
         .child(
-            option(cx, "server", t(server_action()).into(), false)
+            option(cx, icons::SERVER, t(server_action()).into(), false)
                 .on_click(move |cx| app.servers(cx)),
         )
 }

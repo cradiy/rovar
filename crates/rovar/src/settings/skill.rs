@@ -1,4 +1,4 @@
-use super::{App, action, card, center, footer, icon, row, t, ui};
+use super::{App, action, card, center, footer, icon, icons, row, t, ui};
 use crate::storage;
 use anyhow::{Context as _, Result};
 use rovar_client::skill::{self, Status};
@@ -164,7 +164,16 @@ pub fn panel(app: App, cx: &mut Context<'_>) -> Div {
         .child_match(
             info.map(|i| (i.status.current, i.verified)),
             move |(current, verified)| {
-                current.then(|| icon(if *verified { "check" } else { "rotate-cw" }, 14.))
+                current.then(|| {
+                    icon(
+                        if *verified {
+                            icons::CHECK
+                        } else {
+                            icons::ROTATE_CW
+                        },
+                        14.,
+                    )
+                })
             },
         )
         .child(text(info.map(|i| {
@@ -218,7 +227,7 @@ pub fn panel(app: App, cx: &mut Context<'_>) -> Div {
                         .size(px(42.))
                         .rounded(px(12.))
                         .bg(c.selected)
-                        .child(icon("sparkles", 22.).text_color(c.accent)),
+                        .child(icon(icons::SPARKLES, 22.).text_color(c.accent)),
                 )
                 .child(
                     div()
@@ -244,7 +253,7 @@ pub fn panel(app: App, cx: &mut Context<'_>) -> Div {
                         c.muted
                     }
                 }))
-                .child(icon("check", 14.).display(info.map(|i| ui::show(i.status.current))))
+                .child(icon(icons::CHECK, 14.).display(info.map(|i| ui::show(i.status.current))))
                 .child(text(label)),
         )
         .child(footer(c).child(details).child(action))

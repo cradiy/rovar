@@ -272,7 +272,7 @@ impl Importer {
                             .child(text(t("media-loading")))
                             .child(ui::hint(
                                 t("cancel"),
-                                ui::button(cx, c, "x", 13.)
+                                ui::button(cx, c, ui::icons::X, 13.)
                                     .size(px(24.))
                                     .on_click(move |cx| self.finish(app, cx, false)),
                             ))

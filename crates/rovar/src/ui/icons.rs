@@ -1,146 +1,142 @@
-use solor::AssetSource;
-use std::borrow::Cow;
+use solor_icons::{EmbeddedSvg, IconSet, svg};
 
-pub struct Icons;
-impl AssetSource for Icons {
-    fn svg(&self, name: &str) -> anyhow::Result<Option<Cow<'_, [u8]>>> {
-        macro_rules! icons {
-            ($($icon:literal),* $(,)?) => {
-                match name {
-                    "rovar-mark" => include_bytes!("../../../../assets/rovar-mark.svg").as_slice(),
-                    "loading/upper" => include_bytes!("../../../../assets/loading/upper.svg").as_slice(),
-                    "loading/bottom" => include_bytes!("../../../../assets/loading/bottom.svg").as_slice(),
-                    "loading/left" => include_bytes!("../../../../assets/loading/left.svg").as_slice(),
-                    $($icon => include_bytes!(concat!("../../assets/", $icon, ".svg")).as_slice(),)*
-                    _=>return Ok(None),
-                }
-            };
+pub(crate) use solor_icons::lucide::*;
+
+pub(crate) const MARK: EmbeddedSvg = svg!("../../../../assets/rovar-mark.svg");
+
+// These drawings have Rovar-specific paths or stroke widths.
+pub(crate) const CALENDAR_CLOCK: EmbeddedSvg = svg!("../../assets/calendar-clock.svg");
+pub(crate) const CALENDAR_PLUS: EmbeddedSvg = svg!("../../assets/calendar-plus.svg");
+pub(crate) const CASE_SENSITIVE: EmbeddedSvg = svg!("../../assets/case-sensitive.svg");
+#[cfg(any(target_os = "android", target_family = "wasm"))]
+pub(crate) const CHEVRON_LEFT: EmbeddedSvg = svg!("../../assets/chevron-left.svg");
+pub(crate) const CIRCLE_ALERT: EmbeddedSvg = svg!("../../assets/circle-alert.svg");
+pub(crate) const CROP: EmbeddedSvg = svg!("../../assets/crop.svg");
+pub(crate) const ELLIPSIS: EmbeddedSvg = svg!("../../assets/ellipsis.svg");
+pub(crate) const FOLDER: EmbeddedSvg = svg!("../../assets/folder.svg");
+pub(crate) const FOLDER_PLUS: EmbeddedSvg = svg!("../../assets/folder-plus.svg");
+pub(crate) const GRID_2X2: EmbeddedSvg = svg!("../../assets/grid-2x2.svg");
+pub(crate) const GRIP_VERTICAL: EmbeddedSvg = svg!("../../assets/grip-vertical.svg");
+pub(crate) const LIST_CHECKS: EmbeddedSvg = svg!("../../assets/list-checks.svg");
+pub(crate) const ROTATE_CCW: EmbeddedSvg = svg!("../../assets/rotate-ccw.svg");
+pub(crate) const SPLINE: EmbeddedSvg = svg!("../../assets/spline.svg");
+
+// Give local drawings used by signals stable names independent of the asset paths.
+solor_icons::icon_set! {
+    mod rovar {
+        ARROW_LEFT = svg!("../../assets/arrow-left.svg"),
+        ARROW_RIGHT = svg!("../../assets/arrow-right.svg"),
+        FILE_CODE = svg!("../../assets/file-code.svg"),
+        FILM = svg!("../../assets/film.svg"),
+        PAUSE = svg!("../../assets/pause.svg"),
+        VOLUME_2 = svg!("../../assets/volume-2.svg"),
+        VOLUME_X = svg!("../../assets/volume-x.svg"),
+    }
+}
+pub(crate) use rovar::{ARROW_LEFT, ARROW_RIGHT, FILE_CODE, FILM, PAUSE, VOLUME_2, VOLUME_X};
+
+pub(crate) fn disclosure(expanded: bool) -> &'static str {
+    if expanded {
+        CHEVRON_DOWN
+    } else {
+        CHEVRON_RIGHT
+    }
+    .name()
+}
+
+pub(crate) fn visibility(visible: bool) -> &'static str {
+    if visible { EYE } else { EYE_OFF }.name()
+}
+
+// The motion file selects individual ribbons by name.
+solor_icons::icon_set! {
+    mod loading {
+        UPPER = svg!("../../../../assets/loading/upper.svg"),
+        BOTTOM = svg!("../../../../assets/loading/bottom.svg"),
+        LEFT = svg!("../../../../assets/loading/left.svg"),
+    }
+}
+
+// Static controls use the Lucide handles directly. Register only reactive names.
+const LUCIDE: IconSet = IconSet::new(&[
+    &ALIGN_START_VERTICAL,
+    &ALIGN_CENTER_VERTICAL,
+    &ALIGN_END_VERTICAL,
+    &ALIGN_START_HORIZONTAL,
+    &ALIGN_CENTER_HORIZONTAL,
+    &ALIGN_END_HORIZONTAL,
+    &ARROW_DOWN_TO_LINE,
+    &ARROW_UP_RIGHT,
+    &CHECK,
+    &CHEVRON_DOWN,
+    &CHEVRON_RIGHT,
+    &CIRCLE,
+    &COMBINE,
+    &COMPONENT,
+    &COPY,
+    &DIAMOND,
+    &EYE,
+    &EYE_OFF,
+    &FRAME,
+    &GROUP,
+    &HAND,
+    &IMAGE,
+    &LAYERS,
+    &LINK,
+    &LOCK,
+    &LOCK_OPEN,
+    &MINUS,
+    &MOUSE_POINTER_2,
+    &MUSIC,
+    &PEN_TOOL,
+    &PENCIL,
+    &PLAY,
+    &PLUS,
+    &SCAN,
+    &SLIDERS_HORIZONTAL,
+    &SQUARE,
+    &STAR,
+    &TRIANGLE,
+    &TYPE,
+    &UNGROUP,
+    &UNLINK,
+    &X,
+]);
+
+pub(crate) const ASSETS: (IconSet, IconSet, IconSet) = (LUCIDE, rovar::ASSETS, loading::ASSETS);
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use solor::AssetSource;
+
+    #[test]
+    fn loading_motion_has_artwork_for_every_piece() -> anyhow::Result<()> {
+        for piece in &rovar_core::loading::MOTION.pieces {
+            let name = format!("loading/{}", piece.name);
+            let bytes = ASSETS.svg(&name)?.expect("loading artwork");
+            solor::SvgAsset::from_bytes(&bytes)?;
         }
-        Ok(Some(Cow::Borrowed(icons!(
-            "align-center-horizontal",
-            "align-center-vertical",
-            "align-end-horizontal",
-            "align-end-vertical",
-            "align-start-horizontal",
-            "align-start-vertical",
-            "arrow-down",
-            "arrow-left",
-            "arrow-right",
-            "arrow-down-to-line",
-            "arrow-left-right",
-            "arrow-up",
-            "arrow-up-down",
-            "arrow-up-from-line",
-            "arrow-up-right",
-            "baseline",
-            "blend",
-            "bold",
-            "box",
-            "calendar-clock",
-            "calendar-plus",
-            "case-sensitive",
-            "check",
-            "chevron-down",
-            "chevron-left",
-            "chevron-right",
-            "chevron-up",
-            "chevrons-left",
-            "chevrons-right",
-            "circle",
-            "circle-alert",
-            "clipboard",
-            "clipboard-paste",
-            "clock",
-            "cloud",
-            "columns-3",
-            "combine",
-            "component",
-            "copy",
-            "copy-plus",
-            "crop",
-            "corner-down-left",
-            "corner-down-right",
-            "corner-up-left",
-            "corner-up-right",
-            "diamond",
-            "download",
-            "ellipsis",
-            "eye",
-            "eye-off",
-            "file-plus",
-            "file-code",
-            "files",
-            "film",
-            "flip-horizontal-2",
-            "flip-vertical-2",
-            "folder",
-            "folder-open",
-            "folder-plus",
-            "frame",
-            "grid-2x2",
-            "grip-vertical",
-            "group",
-            "hand",
-            "hexagon",
-            "house",
-            "image",
-            "info",
-            "italic",
-            "languages",
-            "log-out",
-            "laptop",
-            "layers",
-            "link",
-            "list-checks",
-            "list-collapse",
-            "lock",
-            "lock-open",
-            "minus",
-            "monitor",
-            "mouse-pointer-2",
-            "music",
-            "paint-bucket",
-            "palette",
-            "pause",
-            "pen-tool",
-            "pencil",
-            "play",
-            "plus",
-            "radius",
-            "redo-2",
-            "refresh-cw",
-            "rotate-cw",
-            "rotate-ccw",
-            "rows-3",
-            "save",
-            "scan",
-            "scissors",
-            "search",
-            "server",
-            "settings",
-            "settings-2",
-            "sparkles",
-            "sliders-horizontal",
-            "smartphone",
-            "square",
-            "spline",
-            "star",
-            "strikethrough",
-            "text-align-center",
-            "text-align-end",
-            "text-align-start",
-            "triangle",
-            "trash-2",
-            "type",
-            "underline",
-            "undo-2",
-            "ungroup",
-            "unlink",
-            "user",
-            "users",
-            "volume-2",
-            "volume-x",
-            "x"
-        ))))
+        Ok(())
+    }
+
+    #[test]
+    fn reactive_controls_resolve_their_drawings() -> anyhow::Result<()> {
+        let states = [
+            visibility(true),
+            visibility(false),
+            disclosure(true),
+            disclosure(false),
+        ];
+        let alignments = crate::inspector::ALIGNMENTS[..6]
+            .iter()
+            .map(|(_, icon)| icon.name());
+        for name in states.into_iter().chain(alignments) {
+            let bytes = ASSETS
+                .svg(name)?
+                .unwrap_or_else(|| panic!("unregistered icon {name}"));
+            solor::SvgAsset::from_bytes(&bytes)?;
+        }
+        Ok(())
     }
 }

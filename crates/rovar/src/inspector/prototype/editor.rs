@@ -61,7 +61,7 @@ impl Step {
         p.open(cx, Popup::Action(next))
     }
 
-    fn header(self, cx: &mut Context<'_>, kind: Signal<(&'static str, &'static str)>) -> Div {
+    fn header(self, cx: &mut Context<'_>, kind: Signal<(&'static str, solor::EmbeddedSvg)>) -> Div {
         let p = self.panel;
         let app = p.app;
         let c = app.colors;
@@ -103,10 +103,10 @@ impl Step {
             .px(px(12.))
             .border_b(px(1.))
             .border_color(c.border)
-            .child(icon(kind.derived(cx, |k| k.1).expect("step icon"), 16.).text_color(c.accent))
+            .child(icon(kind.map(|k| k.1.name()), 16.).text_color(c.accent))
             .child(div().flex_1().min_w(px(0.)).child(select))
             .child(
-                button(cx, c, "x", 15.)
+                button(cx, c, icons::X, 15.)
                     .text_color(c.muted)
                     .on_click(move |cx| p.close(cx)),
             )
@@ -128,18 +128,18 @@ impl Step {
                     .cursor_pointer()
                     .h(px(30.))
                     .text_size(px(11.))
-                    .child(icon("trash-2", 14.))
+                    .child(icon(icons::TRASH_2, 14.))
                     .child(text(t("prototype-remove-action")).text_color(c.danger))
                     .on_click(move |cx| self.remove(cx)),
             )
             .child(div().flex_1());
         for (glyph, label, next) in [
             (
-                "arrow-up",
+                icons::ARROW_UP,
                 "prototype-move-up",
                 self.index.saturating_sub(1),
             ),
-            ("arrow-down", "prototype-move-down", self.index + 1),
+            (icons::ARROW_DOWN, "prototype-move-down", self.index + 1),
         ] {
             footer = footer.child(crate::ui::hint(
                 t(label),
@@ -313,7 +313,7 @@ pub(super) fn view(panel: Panel, cx: &mut Context<'_>, index: usize) -> Div {
         .derived(cx, move |s| {
             s.editor()
                 .and_then(|e| step.action(e))
-                .map_or(("prototype-none", "plus"), actions::label)
+                .map_or(("prototype-none", icons::PLUS), actions::label)
         })
         .expect("step type");
     ui::popup(c)

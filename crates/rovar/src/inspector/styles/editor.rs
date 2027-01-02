@@ -3,7 +3,7 @@ use crate::{
     app::Studio,
     canvas::render::color,
     layers,
-    ui::{self, button, center, row, show},
+    ui::{self, button, center, icons, row, show},
 };
 use anyhow::Result;
 use picker::gradient::{self, Target};
@@ -321,7 +321,7 @@ impl StyleEditor {
                 .derived(cx, move |g| g.kind == kind)
                 .expect("gradient kind");
             kinds = kinds.child(
-                ui::segment(cx, c, selected, "", t(super::gradient_name(kind)))
+                ui::segment(cx, c, selected, None, t(super::gradient_name(kind)))
                     .h(px(28.))
                     .text_size(px(11.))
                     .border(px(0.))
@@ -345,7 +345,7 @@ impl StyleEditor {
                     )
                     .child(ui::hint(
                         t("stop-add"),
-                        button(cx, c, "plus", 12.)
+                        button(cx, c, icons::PLUS, 12.)
                             .size(px(26.))
                             .on_click(move |cx| {
                                 if let Some(id) =
@@ -357,7 +357,7 @@ impl StyleEditor {
                             }),
                     ))
                     .child(
-                        button(cx, c, "minus", 12.)
+                        button(cx, c, icons::MINUS, 12.)
                             .size(px(26.))
                             .disabled(self.gradient.map(|g| g.stops().len() <= 2))
                             .opacity(
@@ -458,7 +458,7 @@ impl StyleEditor {
                 .derived(cx, move |id| id.is_some() == gradient)
                 .expect("color type");
             tabs = tabs.child(
-                ui::segment(cx, c, selected, "", t(label))
+                ui::segment(cx, c, selected, None, t(label))
                     .h(px(28.))
                     .text_size(px(11.))
                     .border(px(0.))

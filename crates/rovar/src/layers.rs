@@ -8,7 +8,7 @@ use crate::{
     app::App,
     canvas::{Edit, MenuTarget, context_menu, shape_symbol},
     document::Canvas,
-    ui::{self, alpha, button, center, empty, icon, row, segment},
+    ui::{self, alpha, button, center, empty, icon, icons, row, segment},
 };
 use rovar_core::scene_index::{Index, Kind};
 use rovar_core::tools::Tool;
@@ -79,31 +79,31 @@ fn text_label(editor: &Canvas, id: usize, content: &str) -> String {
     }
 }
 
-pub fn symbol(editor: &Canvas, id: usize) -> &'static str {
+pub fn symbol(editor: &Canvas, id: usize) -> solor::EmbeddedSvg {
     if let Some(binding) = editor.hierarchy.components.get(&id) {
         if binding.master {
-            "component"
+            icons::COMPONENT
         } else {
-            "diamond"
+            icons::DIAMOND
         }
     } else if editor.board_by_id(id).is_some() {
-        "frame"
+        icons::FRAME
     } else if let Some(g) = editor.hierarchy.groups.get(&id) {
         group_symbol(g)
     } else if let Some(s) = editor.shapes.iter().find(|s| s.id == id) {
         shape_symbol(s.kind)
     } else {
-        "type"
+        icons::TYPE
     }
 }
 
-fn group_symbol(group: &rovar_core::layer::LayerGroup) -> &'static str {
+fn group_symbol(group: &rovar_core::layer::LayerGroup) -> solor::EmbeddedSvg {
     if group.boolean.is_some() {
-        "combine"
+        icons::COMBINE
     } else if group.mask.is_some() {
-        "scan"
+        icons::SCAN
     } else {
-        "group"
+        icons::GROUP
     }
 }
 
@@ -128,7 +128,7 @@ struct Layer {
     parent_locked: bool,
     board: bool,
     mask: bool,
-    symbol: &'static str,
+    symbol: Option<solor::EmbeddedSvg>,
     label: String,
 }
 
@@ -182,10 +182,9 @@ fn control(app: App, cx: &mut Context<'_>, model: Signal<Layer>, visibility: boo
         .expect("layer control");
     let icon_name = state
         .derived(cx, move |s| match (visibility, s.active) {
-            (true, true) => "eye-off",
-            (true, false) => "eye",
-            (false, true) => "lock",
-            (false, false) => "lock-open",
+            (true, hidden) => icons::visibility(!hidden),
+            (false, true) => icons::LOCK.name(),
+            (false, false) => icons::LOCK_OPEN.name(),
         })
         .expect("layer state icon");
     let opacity: Signal<f32> = cx
@@ -274,7 +273,7 @@ fn layer(
             let (label, symbol, state) = match item.kind {
                 Kind::Board => {
                     let b = &editor.boards[item.index];
-                    (b.name.clone(), "frame", b.layer)
+                    (b.name.clone(), icons::FRAME, b.layer)
                 }
                 Kind::Group => {
                     let g = &editor.hierarchy.groups[&id];
@@ -286,7 +285,11 @@ fn layer(
                 }
                 Kind::Text => {
                     let t = &editor.texts[item.index];
-                    (text_label(editor, id, &t.editor.content), "type", t.layer)
+                    (
+                        text_label(editor, id, &t.editor.content),
+                        icons::TYPE,
+                        t.layer,
+                    )
                 }
             };
             let inherited = editor.effective_layer(Default::default(), editor.layer_parent(id));
@@ -307,17 +310,19 @@ fn layer(
                     .get(&id)
                     .and_then(|p| editor.hierarchy.groups.get(p))
                     .is_some_and(|g| g.mask == Some(id)),
-                symbol: editor
-                    .hierarchy
-                    .components
-                    .get(&id)
-                    .map_or(symbol, |binding| {
-                        if binding.master {
-                            "component"
-                        } else {
-                            "diamond"
-                        }
-                    }),
+                symbol: Some(
+                    editor
+                        .hierarchy
+                        .components
+                        .get(&id)
+                        .map_or(symbol, |binding| {
+                            if binding.master {
+                                icons::COMPONENT
+                            } else {
+                                icons::DIAMOND
+                            }
+                        }),
+                ),
                 label: editor.hierarchy.names.get(&id).cloned().unwrap_or(label),
             })
         })
@@ -334,22 +339,10 @@ fn layer(
         })
         .expect("layer background");
     let picture = model
-        .derived(cx, |m| {
-            if m.symbol.is_empty() {
-                "square"
-            } else {
-                m.symbol
-            }
-        })
+        .derived(cx, |m| m.symbol.unwrap_or(icons::SQUARE).name())
         .expect("layer icon");
     let fold = model
-        .derived(cx, |m| {
-            if m.folded {
-                "chevron-right"
-            } else {
-                "chevron-down"
-            }
-        })
+        .derived(cx, |m| icons::disclosure(!m.folded))
         .expect("layer toggle");
     let picture = ui::icon(picture, 16.)
         .text_color(model.map(move |m| if m.selected { c.accent } else { c.muted }));
@@ -434,7 +427,7 @@ fn layer(
                         .h_full()
                         .w(px(32.))
                         .flex_shrink(0.)
-                        .child(icon("grip-vertical", 18.));
+                        .child(icon(icons::GRIP_VERTICAL, 18.));
                     let row = row
                         .child(
                             app.layers
@@ -536,11 +529,11 @@ fn list(app: App, cx: &mut Context<'_>, cache: Rc<ui::panels::Cache>) -> Div {
         .rounded(px(10.))
         .bg(alpha(c.text, 6));
     for (name, label, command) in [
-        ("group", "group-hint", Edit::Group),
-        ("ungroup", "ungroup-hint", Edit::Ungroup),
-        ("arrow-up", "raise-hint", Edit::Raise),
-        ("arrow-down", "lower-hint", Edit::Lower),
-        ("pencil", "rename-hint", Edit::Rename),
+        (icons::GROUP, "group-hint", Edit::Group),
+        (icons::UNGROUP, "ungroup-hint", Edit::Ungroup),
+        (icons::ARROW_UP, "raise-hint", Edit::Raise),
+        (icons::ARROW_DOWN, "lower-hint", Edit::Lower),
+        (icons::PENCIL, "rename-hint", Edit::Rename),
     ] {
         let action = button(cx, c, name, if touch { 17. } else { 15. })
             .rounded(px(8.))
@@ -577,7 +570,7 @@ fn list(app: App, cx: &mut Context<'_>, cache: Rc<ui::panels::Cache>) -> Div {
                 .text_size(px(11.))
                 .flex_shrink(0.)
                 .gap(px(6.))
-                .child(icon("frame", 14.))
+                .child(icon(icons::FRAME, 14.))
                 .child(
                     text(app.state.map(|s| {
                         SharedString::from(count(
@@ -591,7 +584,7 @@ fn list(app: App, cx: &mut Context<'_>, cache: Rc<ui::panels::Cache>) -> Div {
                 .when(touch, |row| {
                     row.child(ui::hint(
                         t("layer-multi-select"),
-                        button(cx, c, "list-checks", 18.)
+                        button(cx, c, icons::LIST_CHECKS, 18.)
                             .label(t("layer-multi-select"))
                             .size(px(40.))
                             .bg(multiple.map(move |on| if *on { c.selected } else { rgba(0) }))
@@ -611,7 +604,7 @@ fn list(app: App, cx: &mut Context<'_>, cache: Rc<ui::panels::Cache>) -> Div {
                             },
                         ))
                     }),
-                    button(cx, c, "list-collapse", 16.)
+                    button(cx, c, icons::LIST_COLLAPSE, 16.)
                         .when(touch, |b| b.size(px(40.)))
                         .text_color(c.muted)
                         .on_click(move |cx| {
@@ -632,7 +625,7 @@ fn list(app: App, cx: &mut Context<'_>, cache: Rc<ui::panels::Cache>) -> Div {
                         }),
                 )),
         )
-        .child(empty(c, "layers", t("layers-empty")).display(rows.map(|n| ui::show(*n == 0))))
+        .child(empty(c, icons::LAYERS, t("layers-empty")).display(rows.map(|n| ui::show(*n == 0))))
         .child(
             context_menu(app, cx, list, MenuTarget::Layers(menu))
                 .display(rows.map(|n| ui::show(*n > 0)))
@@ -677,19 +670,19 @@ pub fn sidebar(app: App, cx: &mut Context<'_>) -> Div {
                         .bg(alpha(c.workspace, 128))
                         .rounded(px(12.))
                         .child(
-                            segment(cx, c, layers, "layers", t("layers"))
+                            segment(cx, c, layers, Some(icons::LAYERS), t("layers"))
                                 .when(app.home.mobile(), |b| b.h(px(40.)))
                                 .on_click(move |cx| app.show_assets(cx, false)),
                         )
                         .child(
-                            segment(cx, c, assets, "box", t("assets"))
+                            segment(cx, c, assets, Some(icons::BOX), t("assets"))
                                 .when(app.home.mobile(), |b| b.h(px(40.)))
                                 .on_click(move |cx| app.show_assets(cx, true)),
                         ),
                 )
                 .child(ui::hint(
                     t("collapse-sidebar"),
-                    button(cx, c, "chevrons-left", 16.)
+                    button(cx, c, icons::CHEVRONS_LEFT, 16.)
                         .when(app.home.mobile(), |b| b.size(px(42.)))
                         .text_color(c.muted)
                         .on_click(move |cx| app.toggle_panel(Side::Left, cx)),

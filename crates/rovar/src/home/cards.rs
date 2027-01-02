@@ -8,7 +8,7 @@ use super::{
 };
 use crate::{
     app::{App, records},
-    ui::{Palette, alpha, center, icon, row},
+    ui::{Palette, alpha, center, icon, icons, row},
 };
 use rovar_core::session::{Recent, folders::Folder};
 use rovar_i18n::{count, t};
@@ -163,7 +163,7 @@ pub(super) fn view(
                         .h_full()
                         .object_fit(solor::style::ObjectFit::Contain),
                 ),
-                None => thumbnail(w, h).child(icon("frame", 21.).text_color(c.muted)),
+                None => thumbnail(w, h).child(icon(icons::FRAME, 21.).text_color(c.muted)),
             };
             let play = play_button(app, cx, file.clone(), Some(board.clone()));
             tile.child(
@@ -236,7 +236,7 @@ fn play_button(app: App, cx: &mut Context<'_>, file: Recent, board: Option<Board
         .bg(hover.map(move |v| if *v { c.selected } else { c.input }))
         .cursor_pointer()
         .label(t("play"))
-        .child(icon("play", 17.).text_color(c.accent))
+        .child(icon(icons::PLAY, 17.).text_color(c.accent))
         .on_click(move |cx| app.play_from_home(cx, file.clone(), board.clone()))
 }
 

@@ -10,7 +10,7 @@ pub(crate) use reader::view;
 use super::reading::visible;
 use crate::{
     app::App,
-    ui::{alpha, button, center, icon, row},
+    ui::{alpha, button, center, icon, icons, row},
 };
 use anyhow::Result;
 use rovar_i18n::t;
@@ -114,7 +114,7 @@ pub(crate) fn sheet_list(app: App, title: impl Into<solor::TextContent>) -> Div 
 
 pub(crate) fn sheet_option(
     app: App,
-    glyph: &'static str,
+    glyph: solor::EmbeddedSvg,
     label: impl Into<solor::TextContent>,
     selected: bool,
 ) -> Div {
@@ -122,13 +122,13 @@ pub(crate) fn sheet_option(
     sheet_row(app, glyph, label, if selected { c.accent } else { c.muted }).when(selected, |r| {
         r.bg(c.selected)
             .text_color(c.on_selected)
-            .child(icon("check", 18.).text_color(c.accent))
+            .child(icon(icons::CHECK, 18.).text_color(c.accent))
     })
 }
 
 fn sheet_row(
     app: App,
-    glyph: &'static str,
+    glyph: solor::EmbeddedSvg,
     label: impl Into<solor::TextContent>,
     tint: solor::Rgba,
 ) -> Div {
@@ -153,7 +153,7 @@ fn sheet_row(
 }
 
 pub(super) fn more_button(app: App, cx: &mut Context<'_>, open: Signal<bool>) -> Div {
-    button(cx, app.colors, "ellipsis", 20.)
+    button(cx, app.colors, icons::ELLIPSIS, 20.)
         .size(px(44.))
         .rounded(px(22.))
         .text_color(app.colors.muted)
@@ -307,9 +307,9 @@ pub(super) fn pagination(app: App, cx: &mut Context<'_>, footer: Option<Signal<f
             .cursor_pointer()
             .disabled(disabled)
             .text_color(disabled.map(move |off| if *off { alpha(c.muted, 105) } else { c.text }))
-            .when(!next, |r| r.child(icon("chevron-left", 16.)))
+            .when(!next, |r| r.child(icon(icons::CHEVRON_LEFT, 16.)))
             .when(!inline, |r| r.child(text(label).text_size(px(13.))))
-            .when(next, |r| r.child(icon("chevron-right", 16.)))
+            .when(next, |r| r.child(icon(icons::CHEVRON_RIGHT, 16.)))
             .on_click(move |cx| {
                 let current = *cx.read(files.page)?;
                 select(
@@ -345,7 +345,7 @@ pub(super) fn pagination(app: App, cx: &mut Context<'_>, footer: Option<Signal<f
                         .bg(c.input)
                         .cursor_pointer()
                         .child(text(position).font_weight(550).text_size(px(14.)))
-                        .child(icon("chevron-down", 15.).text_color(c.muted))
+                        .child(icon(icons::CHEVRON_DOWN, 15.).text_color(c.muted))
                         .on_click(move |cx| cx.set(open, true)),
                 )
                 .child(step(true)),
@@ -458,7 +458,7 @@ fn choices(
             .bg(if selected { c.selected } else { c.surface })
             .text_color(if selected { c.accent } else { c.text })
             .child(text(title(index)).flex_1().min_w(px(0.)).truncate())
-            .when(selected, |r| r.child(icon("check", 16.)))
+            .when(selected, |r| r.child(icon(icons::CHECK, 16.)))
     };
     let list = solor::uniform_list(rows, px(51.), move |line| {
         let mut cells = row().gap(px(6.)).w_full();
@@ -484,7 +484,7 @@ fn choices(
                 .justify_between()
                 .child(text(t(heading)).text_size(px(17.)).font_weight(600))
                 .child(
-                    button(cx, c, "x", 17.)
+                    button(cx, c, icons::X, 17.)
                         .size(px(36.))
                         .on_click(move |cx| cx.set(open, false)),
                 ),

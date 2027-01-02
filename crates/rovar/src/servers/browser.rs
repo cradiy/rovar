@@ -97,7 +97,7 @@ fn card(
         .child(
             row()
                 .gap(px(12.))
-                .child(icon("rovar-mark", 32.).preserve_colors())
+                .child(icon(ui::icons::MARK, 32.).preserve_colors())
                 .child(
                     div()
                         .flex_1()

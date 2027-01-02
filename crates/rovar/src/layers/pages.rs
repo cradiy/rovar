@@ -2,7 +2,7 @@ use crate::{
     app::App,
     canvas::measure,
     document::Canvas,
-    ui::{self, alpha, button, icon, row},
+    ui::{self, alpha, button, icon, icons, row},
 };
 use anyhow::Result;
 use rovar_core::document::Page;
@@ -62,7 +62,7 @@ pub fn destinations(app: App, e: &Canvas) -> MenuItem {
         })
         .collect();
     MenuItem::submenu(t("page-move-selection"), pages)
-        .icon("files")
+        .icon(icons::FILES)
         .disabled(app.state.map(|s| !super::Edit::Copy.enabled(s)))
 }
 
@@ -356,18 +356,18 @@ impl Panel {
                 }
                 Ok(())
             })
-            .icon("pencil"),
+            .icon(icons::PENCIL),
             MenuItem::action(t("page-duplicate"), move |cx| {
                 add_page(app, cx, Some(index))
             })
-            .icon("copy"),
+            .icon(icons::COPY),
             MenuItem::action(t("page-delete"), move |cx| {
                 if let Some(id) = self.page(cx, index)? {
                     app.records.delete_page(app, id, cx)?;
                 }
                 Ok(())
             })
-            .icon("trash-2")
+            .icon(icons::TRASH_2)
             .destructive(true)
             .disabled(self.count.map(|n| *n <= 1)),
         ];
@@ -378,7 +378,7 @@ impl Panel {
                 .h_full()
                 .display(self.count.map(|n| ui::show(*n > 1)))
                 .text_color(c.muted)
-                .child(icon("grip-vertical", 17.));
+                .child(icon(icons::GRIP_VERTICAL, 17.));
             let open = cx.signal(false);
             let item = item
                 .on_click(move |cx| {
@@ -438,7 +438,7 @@ pub(super) fn panel(app: App, cx: &mut Context<'_>) -> Div {
         .derived(cx, |s| !s.pages_collapsed)
         .expect("pages expanded");
     let disclosure = open
-        .derived(cx, |v| if *v { "chevron-down" } else { "chevron-right" })
+        .derived(cx, |v| icons::disclosure(*v))
         .expect("pages disclosure");
     let heading = app.state.map(|s| {
         if s.tab().is_some_and(|tab| tab.panels.pages_collapsed)
@@ -497,7 +497,7 @@ pub(super) fn panel(app: App, cx: &mut Context<'_>) -> Div {
                 )
                 .child(ui::hint(
                     t("page-new"),
-                    button(cx, c, "plus", 16.)
+                    button(cx, c, icons::PLUS, 16.)
                         .size(px(if touch { 42. } else { 26. }))
                         .rounded(px(6.))
                         .text_color(c.muted)

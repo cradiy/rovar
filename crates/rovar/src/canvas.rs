@@ -24,7 +24,10 @@ pub use picking::LayerPicker;
 pub use toolbar::{ToolGroup, shape_label, shape_symbol, toolbar};
 pub use typography::{Cache, font_families, measure};
 
-use crate::{app::App, ui::icon};
+use crate::{
+    app::App,
+    ui::{icon, icons},
+};
 use anyhow::Result;
 use rovar_core::{geometry::Point, tools::Tool};
 use rovar_i18n::t;
@@ -123,7 +126,7 @@ fn surface(app: App, cx: &mut Context<'_>) -> Div {
                 .justify_center()
                 .gap(px(12.))
                 .text_color(c.muted)
-                .child(icon("frame", 32.))
+                .child(icon(icons::FRAME, 32.))
                 .child(text(t("canvas-empty")).text_size(px(13.))),
         );
     interaction::bind(app, cx, canvas)

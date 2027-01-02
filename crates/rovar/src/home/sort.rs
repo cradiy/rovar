@@ -1,6 +1,6 @@
 use crate::{
     app::App,
-    ui::{self, Menu, alpha, icon, row},
+    ui::{self, Menu, alpha, icon, icons, row},
 };
 use rovar_core::session::FileSort::{self, *};
 use rovar_i18n::t;
@@ -11,13 +11,11 @@ use solor::{
     semantics::{Checked, Role},
     text,
 };
-use solor_widgets::{
-    IconSource, Interactive, Pressable, RovingFocus, RovingOrientation, Segment, Segmented,
-};
+use solor_widgets::{Interactive, Pressable, RovingFocus, RovingOrientation, Segment, Segmented};
 
 struct Field {
     label: &'static str,
-    icon: &'static str,
+    icon: solor::EmbeddedSvg,
     ascending: FileSort,
     descending: FileSort,
 }
@@ -25,19 +23,19 @@ struct Field {
 const FIELDS: [Field; 3] = [
     Field {
         label: "name",
-        icon: "case-sensitive",
+        icon: icons::CASE_SENSITIVE,
         ascending: NameAscending,
         descending: NameDescending,
     },
     Field {
         label: "sort-date-created",
-        icon: "calendar-plus",
+        icon: icons::CALENDAR_PLUS,
         ascending: CreatedOldest,
         descending: CreatedNewest,
     },
     Field {
         label: "sort-date-modified",
-        icon: "calendar-clock",
+        icon: icons::CALENDAR_CLOCK,
         ascending: ModifiedOldest,
         descending: ModifiedNewest,
     },
@@ -54,7 +52,7 @@ impl Field {
 }
 
 fn trigger(app: App, cx: &mut Context<'_>, size: f32) -> Div {
-    ui::button(cx, app.colors, "arrow-up-down", 18.)
+    ui::button(cx, app.colors, icons::ARROW_UP_DOWN, 18.)
         .size(px(size))
         .label(t("sort-by"))
         .text_color(app.colors.muted)
@@ -181,7 +179,7 @@ fn controls(app: App, cx: &mut Context<'_>, panel: Div, wide: bool) -> Div {
                 )
                 .child(text(t(option.label)).flex_1().truncate())
                 .child(
-                    icon("check", 15.)
+                    icon(icons::CHECK, 15.)
                         .text_color(c.accent)
                         .opacity(selected.map(|&on| if on { 1. } else { 0. })),
                 ),
@@ -189,8 +187,8 @@ fn controls(app: App, cx: &mut Context<'_>, panel: Div, wide: bool) -> Div {
     }
     let order = Segmented::new(
         [
-            Segment::new("asc", t("sort-ascending")).icon(IconSource::svg("arrow-up")),
-            Segment::new("desc", t("sort-descending")).icon(IconSource::svg("arrow-down")),
+            Segment::new("asc", t("sort-ascending")).icon(icons::ARROW_UP),
+            Segment::new("desc", t("sort-descending")).icon(icons::ARROW_DOWN),
         ],
         ascending.map(|&up| SharedString::from(if up { "asc" } else { "desc" })),
     )

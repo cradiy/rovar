@@ -3,7 +3,7 @@ use crate::{
     app::App,
     document::Asset,
     inspector::{self, Field},
-    ui::{self, center, icon, row},
+    ui::{self, center, icon, icons, row},
 };
 use anyhow::Result;
 use rovar_core::{
@@ -19,7 +19,7 @@ use solor::{
 pub(super) type State = Crop<Asset>;
 
 pub(crate) fn button(app: App, cx: &mut Context<'_>, field: Option<Field>) -> Div {
-    ui::button(cx, app.colors, "crop", 16.)
+    ui::button(cx, app.colors, icons::CROP, 16.)
         .text_color(app.colors.muted)
         .on_click(move |cx| {
             app.paint.dismiss(app, cx)?;
@@ -114,19 +114,21 @@ fn zoom_input(app: App, cx: &mut Context<'_>) -> Div {
 fn toolbar(app: App, cx: &mut Context<'_>) -> Div {
     let c = app.colors;
     let size = px(if app.home.mobile() { 44. } else { 30. });
-    let adjust = |cx: &mut Context<'_>, name: &'static str, factor: f32| {
-        ui::button(cx, c, name, 14.).size(size).on_click(move |cx| {
-            cx.focus(app.focus)?;
-            update(app, cx, |crop| crop.zoom(factor, None))
-        })
+    let adjust = |cx: &mut Context<'_>, glyph: solor::EmbeddedSvg, factor: f32| {
+        ui::button(cx, c, glyph, 14.)
+            .size(size)
+            .on_click(move |cx| {
+                cx.focus(app.focus)?;
+                update(app, cx, |crop| crop.zoom(factor, None))
+            })
     };
     let group = row()
         .bg(c.workspace)
         .rounded(px(8.))
-        .child(adjust(cx, "minus", 1. / 1.1))
+        .child(adjust(cx, icons::MINUS, 1. / 1.1))
         .child(zoom_input(app, cx))
-        .child(adjust(cx, "plus", 1.1));
-    let reset = ui::button(cx, c, "rotate-ccw", 15.)
+        .child(adjust(cx, icons::PLUS, 1.1));
+    let reset = ui::button(cx, c, icons::ROTATE_CCW, 15.)
         .size(size)
         .on_click(move |cx| {
             cx.focus(app.focus)?;
@@ -146,7 +148,7 @@ fn toolbar(app: App, cx: &mut Context<'_>) -> Div {
                 .size(px(30.))
                 .rounded(px(8.))
                 .bg(c.selected)
-                .child(icon("crop", 16.).text_color(c.accent)),
+                .child(icon(icons::CROP, 16.).text_color(c.accent)),
         ))
         .child(group)
         .child(ui::hint(t("image-crop-reset"), reset))
@@ -171,7 +173,7 @@ fn toolbar(app: App, cx: &mut Context<'_>) -> Div {
                     }
                 }))
                 .when(commit, |el| {
-                    el.text_color(c.on_accent).child(icon("check", 14.))
+                    el.text_color(c.on_accent).child(icon(icons::CHECK, 14.))
                 })
                 .child(text(t(label)))
                 .on_click(move |cx| finish(app, cx, commit)),

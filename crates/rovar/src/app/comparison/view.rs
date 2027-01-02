@@ -1,7 +1,7 @@
 use super::{App, Panel, Request, Resolution, Studio};
 use crate::{
     canvas,
-    ui::{self, button, center, icon, row, show},
+    ui::{self, button, center, icon, icons, row, show},
 };
 use anyhow::Result;
 use rovar_i18n::{message, t};
@@ -119,11 +119,11 @@ fn switch(app: App, cx: &mut Context<'_>, server: Signal<bool>) -> Div {
         .rounded(px(9.))
         .bg(c.surface)
         .child(
-            ui::segment(cx, c, local, "", t("compare-local"))
+            ui::segment(cx, c, local, None, t("compare-local"))
                 .on_click(move |cx| navigate(app, cx, Some(false), 0)),
         )
         .child(
-            ui::segment(cx, c, server, "", t("compare-server"))
+            ui::segment(cx, c, server, None, t("compare-server"))
                 .on_click(move |cx| navigate(app, cx, Some(true), 0)),
         )
 }
@@ -177,7 +177,7 @@ fn header(
                 .min_w(px(0.))
                 .flex_1()
                 .gap(px(10.))
-                .child(button(cx, c, "arrow-left", 16.).on_click(move |cx| back(app, cx)))
+                .child(button(cx, c, icons::ARROW_LEFT, 16.).on_click(move |cx| back(app, cx)))
                 .child(
                     text(app.state.map(|s| {
                         SharedString::from(
@@ -295,7 +295,7 @@ pub(crate) fn view(app: App, cx: &mut Context<'_>) -> Div {
                     Some(
                         row()
                             .gap(px(6.))
-                            .child(icon(if sv { "lock" } else { "pencil" }, 12.))
+                            .child(icon(if sv { icons::LOCK } else { icons::PENCIL }, 12.))
                             .child(text(t(if sv {
                                 "compare-copy-only"
                             } else {
@@ -321,7 +321,7 @@ pub(crate) fn view(app: App, cx: &mut Context<'_>) -> Div {
                             show(s.comparison.as_ref().is_some_and(|p| p.pages.len() > 1))
                         }))
                         .child(
-                            button(cx, c, "arrow-left", 14.)
+                            button(cx, c, icons::ARROW_LEFT, 14.)
                                 .on_click(move |cx| navigate(app, cx, None, -1)),
                         )
                         .child(
@@ -336,7 +336,7 @@ pub(crate) fn view(app: App, cx: &mut Context<'_>) -> Div {
                             .truncate(),
                         )
                         .child(
-                            button(cx, c, "arrow-right", 14.)
+                            button(cx, c, icons::ARROW_RIGHT, 14.)
                                 .on_click(move |cx| navigate(app, cx, None, 1)),
                         ),
                 ),

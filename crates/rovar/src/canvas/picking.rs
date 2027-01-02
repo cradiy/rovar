@@ -1,7 +1,7 @@
 use crate::{
     app::App,
     layers,
-    ui::{ContextKind, alpha, icon, row},
+    ui::{ContextKind, alpha, icon, icons, row},
 };
 use anyhow::Result;
 use rovar_i18n::t;
@@ -65,7 +65,7 @@ impl LayerPicker {
                     bounds.center.set(Some(center));
                     Ok(())
                 })
-                .child(IconSource::from("layers").render(icon, cx))
+                .child(IconSource::from(icons::LAYERS).render(icon, cx))
         });
         let item = MenuItem::action(t("select-layer"), move |cx| cx.set(self.open, true))
             .icon(glyph)
@@ -279,7 +279,7 @@ impl LayerPicker {
                     }),
             );
         if locked || selected {
-            body = body.child(icon(if locked { "lock" } else { "check" }, 13.));
+            body = body.child(icon(if locked { icons::LOCK } else { icons::CHECK }, 13.));
         }
         if !locked {
             body = body

@@ -2,7 +2,7 @@ use super::{sheet, sheet_option};
 use crate::{
     app::App,
     home::refresh_button,
-    ui::{icon, row},
+    ui::{icon, icons, row},
 };
 use rovar_i18n::t;
 use solor::{Context, Div, SharedString, Signal, Styled, component, div, px, text};
@@ -14,7 +14,7 @@ pub(super) fn trigger(app: App, cx: &mut Context<'_>, compact: bool) -> Div {
         .min_w(px(0.))
         .gap(px(9.))
         .when(compact, |r| r.justify_center())
-        .child(solor::svg("rovar-mark").size(px(28.)).preserve_colors());
+        .child(icon(icons::MARK, 28.).preserve_colors());
     if crate::LOCAL_WEB {
         return mark.when(!compact, |r| {
             r.flex_1()
@@ -38,7 +38,7 @@ pub(super) fn trigger(app: App, cx: &mut Context<'_>, compact: bool) -> Div {
                             .truncate(),
                     )
                 })
-                .child(icon("chevron-down", 16.).text_color(c.muted))
+                .child(icon(icons::CHEVRON_DOWN, 16.).text_color(c.muted))
                 .on_click(move |cx| cx.set(open, true)),
         )
         .child(sheet(app, open).content(move |cx| options(app, cx, open)))
@@ -62,7 +62,7 @@ fn options(app: App, cx: &mut Context<'_>, open: Signal<bool>) -> Div {
         .flex_shrink(0.)
         .when(!cfg!(target_family = "wasm"), |d| {
             d.child(
-                sheet_option(app, "smartphone", t("server-local"), current.is_none())
+                sheet_option(app, icons::SMARTPHONE, t("server-local"), current.is_none())
                     .on_click(move |cx| select(None, cx)),
             )
         })
@@ -70,7 +70,11 @@ fn options(app: App, cx: &mut Context<'_>, open: Signal<bool>) -> Div {
             component(move |cx| {
                 let workspace = cx.read(item).expect("workspace").clone();
                 let active = cx.read(app.state).expect("source").source_id() == Some(&workspace.id);
-                let glyph = if workspace.team { "users" } else { "house" };
+                let glyph = if workspace.team {
+                    icons::USERS
+                } else {
+                    icons::HOUSE
+                };
                 let label = if cfg!(target_family = "wasm") {
                     workspace.label.clone()
                 } else {
@@ -86,13 +90,13 @@ fn options(app: App, cx: &mut Context<'_>, open: Signal<bool>) -> Div {
         .child(div().flex_shrink(0.).h(px(1.)).my(px(6.)).bg(c.border))
         .when_some(current, |d, source| {
             d.child(
-                sheet_option(app, "user", t("account-settings"), false).on_click(move |cx| {
+                sheet_option(app, icons::USER, t("account-settings"), false).on_click(move |cx| {
                     cx.set(open, false)?;
                     app.open_servers(cx, crate::servers::Destination::Account(source.id.clone()))
                 }),
             )
             .child(
-                sheet_option(app, "settings", t("space-manage"), false).on_click(move |cx| {
+                sheet_option(app, icons::SETTINGS, t("space-manage"), false).on_click(move |cx| {
                     cx.set(open, false)?;
                     cx.focus(app.focus)?;
                     cx.set(app.spaces_dialog, true)
@@ -100,10 +104,12 @@ fn options(app: App, cx: &mut Context<'_>, open: Signal<bool>) -> Div {
             )
         })
         .child(
-            sheet_option(app, "server", t(crate::ui::server_action()), false).on_click(move |cx| {
-                cx.set(open, false)?;
-                app.servers(cx)
-            }),
+            sheet_option(app, icons::SERVER, t(crate::ui::server_action()), false).on_click(
+                move |cx| {
+                    cx.set(open, false)?;
+                    app.servers(cx)
+                },
+            ),
         );
     div()
         .items_stretch()

@@ -4,7 +4,7 @@ use super::{
 };
 use crate::{
     app::App,
-    ui::{self, Menu, center, icon, menu_button, row, show},
+    ui::{self, Menu, center, icon, icons, menu_button, row, show},
 };
 use rovar_i18n::t;
 use solor::{
@@ -65,13 +65,13 @@ fn tools(app: App, cx: &mut Context<'_>, mode: Layout) -> Div {
         .flex_shrink(0.)
         .child(ui::hint(
             t("open-document"),
-            workspace::action(app, cx, "folder-open", "phone-open", compact, false)
+            workspace::action(app, cx, icons::FOLDER_OPEN, "phone-open", compact, false)
                 .text_color(c.text)
                 .on_click(move |cx| app.choose_file(cx)),
         ))
         .child(ui::hint(
             t("new-document"),
-            workspace::action(app, cx, "plus", "new-document", split, true)
+            workspace::action(app, cx, icons::PLUS, "new-document", split, true)
                 .on_click(move |cx| app.new_tab(cx)),
         ));
     let placeholder = if compact {
@@ -108,7 +108,7 @@ fn folder_actions(app: App, cx: &mut Context<'_>, split: bool) -> Div {
         )
         .child(ui::hint(
             t("folder-new"),
-            ui::button(cx, c, "folder-plus", 18.)
+            ui::button(cx, c, icons::FOLDER_PLUS, 18.)
                 .h(px(44.))
                 .w(px(44.))
                 .label(t("folder-new"))
@@ -139,7 +139,7 @@ fn identity(app: App, cx: &mut Context<'_>, compact: bool) -> Div {
                     .h(px(44.))
                     .label("Rovar")
                     .gap(px(9.))
-                    .child(solor::svg("rovar-mark").size(px(28.)).preserve_colors())
+                    .child(icon(icons::MARK, 28.).preserve_colors())
                     .when(compact, |d| d.w(px(44.)))
                     .when(!compact, |d| {
                         d.child(text("Rovar").text_size(px(20.)).font_weight(650))
@@ -161,7 +161,7 @@ fn source(app: App, cx: &mut Context<'_>, compact: bool) -> Div {
     let source = row().h(px(44.)).gap(px(8.)).font_weight(600);
     if crate::LOCAL_WEB {
         return source
-            .child(icon("cloud", 17.).text_color(c.muted))
+            .child(icon(icons::CLOUD, 17.).text_color(c.muted))
             .child(text(t("home-web")).text_size(size));
     }
     let hovered = cx.signal(false);
@@ -181,7 +181,10 @@ fn source(app: App, cx: &mut Context<'_>, compact: bool) -> Div {
             .child_match(
                 app.state.map(|s| s.source.as_ref().is_some_and(|w| w.team)),
                 move |&team| {
-                    Some(icon(if team { "users" } else { "monitor" }, 17.).text_color(c.muted))
+                    Some(
+                        icon(if team { icons::USERS } else { icons::MONITOR }, 17.)
+                            .text_color(c.muted),
+                    )
                 },
             )
             .child(
@@ -189,7 +192,7 @@ fn source(app: App, cx: &mut Context<'_>, compact: bool) -> Div {
                     .text_size(size)
                     .truncate(),
             )
-            .child(icon("chevron-down", 13.).text_color(c.muted)),
+            .child(icon(icons::CHEVRON_DOWN, 13.).text_color(c.muted)),
     );
     row()
         .min_w(px(0.))
@@ -214,9 +217,9 @@ fn sections(app: App, cx: &mut Context<'_>, mode: Layout) -> Div {
         "home-from-frames"
     };
     let items = [
-        (Section::Recent, "clock", recent),
-        (Section::ROOT, "folder", "my-files"),
-        (Section::Frames, "play", frames),
+        (Section::Recent, icons::CLOCK, recent),
+        (Section::ROOT, icons::FOLDER, "my-files"),
+        (Section::Frames, icons::PLAY, frames),
     ];
     let active = app
         .home

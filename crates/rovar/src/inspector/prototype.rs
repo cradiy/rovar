@@ -4,7 +4,9 @@ mod media;
 mod property;
 mod transition;
 
-use super::{App, Canvas, button, field, heading, icon, properties::selected, row, show, ui};
+use super::{
+    App, Canvas, button, field, heading, icon, icons, properties::selected, row, show, ui,
+};
 use crate::{document::Asset, layers};
 use anyhow::Result;
 use rovar_core::presentation::{self, ScrollAxis, Trigger};
@@ -356,7 +358,7 @@ fn interaction(app: App, cx: &mut Context<'_>, source: usize, trigger: Signal<Tr
             .derived(cx, move |current| *current == kind)
             .expect("active trigger");
         tabs = tabs.child(
-            ui::segment(cx, c, active, "", t(label))
+            ui::segment(cx, c, active, None, t(label))
                 .rounded(px(5.))
                 .h(px(25.))
                 .border(px(0.))
@@ -394,9 +396,9 @@ fn interaction(app: App, cx: &mut Context<'_>, source: usize, trigger: Signal<Tr
                             icon(
                                 master.map(|m| {
                                     if m.is_some() {
-                                        "diamond"
+                                        icons::DIAMOND.name()
                                     } else {
-                                        "mouse-pointer-2"
+                                        icons::MOUSE_POINTER_2.name()
                                     }
                                 }),
                                 15.,
@@ -483,7 +485,7 @@ pub fn view(app: App, cx: &mut Context<'_>) -> Div {
                 Some(id) => interaction(app, cx, id, trigger),
                 None => section(app).child(ui::empty(
                     app.colors,
-                    "mouse-pointer-2",
+                    icons::MOUSE_POINTER_2,
                     t("prototype-select"),
                 )),
             }))

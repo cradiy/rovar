@@ -100,6 +100,7 @@ serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 solor = { workspace = true, features = ["image-full"] }
 solor-effects.workspace = true
+solor-icons = { workspace = true, features = ["lucide"] }
 solor-io = { workspace = true, features = ["wait-for-capacity"] }
 solor-media = { workspace = true, features = ["audio", "video"] }
 solor-media-backend = { workspace = true, features = ["audio", "video"] }

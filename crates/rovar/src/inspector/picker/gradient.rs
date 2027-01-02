@@ -1,6 +1,6 @@
 mod track;
 use super::{App, Field, field, paints, styles};
-use crate::ui::{button, center, hint, row, show};
+use crate::ui::{button, center, hint, icons, row, show};
 use anyhow::Result;
 use rovar_core::{
     paint::{GradientKind, LinearGradient},
@@ -100,14 +100,14 @@ fn kind(app: App, cx: &mut Context<'_>, field: Field) -> Div {
         )
         .child(hint(
             t("gradient-reverse"),
-            button(cx, c, "arrow-left-right", 16.)
+            button(cx, c, icons::ARROW_LEFT_RIGHT, 16.)
                 .text_color(c.muted)
                 .on_click(move |cx| edit(app, cx, field, LinearGradient::reverse)),
         ))
         .child(
             div().display(kind.map(|k| show(*k != Radial))).child(hint(
                 t("rotate-quarter"),
-                button(cx, c, "rotate-cw", 16.)
+                button(cx, c, icons::ROTATE_CW, 16.)
                     .text_color(c.muted)
                     .on_click(move |cx| {
                         edit(app, cx, field, |g| {
@@ -150,7 +150,7 @@ fn stop_row(app: App, cx: &mut Context<'_>, field: Field, id: usize) -> Div {
         )))
         .child(paints::inline_values(app, target))
         .child(
-            button(cx, c, "minus", 14.)
+            button(cx, c, icons::MINUS, 14.)
                 .text_color(c.muted)
                 .opacity(removable.map(|v| if *v { 1. } else { 0.35 }))
                 .disabled(removable.map(|v| !*v))
@@ -178,7 +178,7 @@ pub(super) fn view(app: App, cx: &mut Context<'_>, field: Field) -> Div {
                 .child(text(t("stops")).text_size(px(11.)))
                 .child(hint(
                     t("stop-add"),
-                    button(cx, c, "plus", 16.).on_click(move |cx| {
+                    button(cx, c, icons::PLUS, 16.).on_click(move |cx| {
                         let mut id = None;
                         edit(app, cx, field, |g| id = g.add_stop())?;
                         app.paint.select(app, cx, id)

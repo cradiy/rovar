@@ -25,6 +25,7 @@ authors = ["cradiy <cradiy.rs@gmail.com>"]
 solor-base = { git = "https://github.com/cradiy/solor.git", rev = "f4df827f375788cf3af12533f243638b9fe2bde9" }
 solor = { git = "https://github.com/cradiy/solor.git", rev = "f4df827f375788cf3af12533f243638b9fe2bde9" }
 solor-effects = { git = "https://github.com/cradiy/solor.git", rev = "f4df827f375788cf3af12533f243638b9fe2bde9" }
+solor-icons = { git = "https://github.com/cradiy/solor.git", rev = "f4df827f375788cf3af12533f243638b9fe2bde9" }
 solor-io = { git = "https://github.com/cradiy/solor.git", rev = "f4df827f375788cf3af12533f243638b9fe2bde9" }
 solor-media = { git = "https://github.com/cradiy/solor.git", rev = "f4df827f375788cf3af12533f243638b9fe2bde9" }
 solor-media-backend = { git = "https://github.com/cradiy/solor.git", rev = "f4df827f375788cf3af12533f243638b9fe2bde9" }

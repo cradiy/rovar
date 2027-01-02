@@ -1,4 +1,4 @@
-use super::{App, Canvas, button, field, heading, icon, layers, row, show, ui};
+use super::{App, Canvas, button, field, heading, icon, icons, layers, row, show, ui};
 use crate::assets;
 use anyhow::Result;
 use rovar_core::{document::ComponentSet, editor::Placement, geometry::point};
@@ -132,7 +132,14 @@ fn view(app: App, cx: &mut Context<'_>, controls: Controls) -> Div {
                 .h(px(28.))
                 .cursor_pointer()
                 .text_color(c.accent)
-                .child(icon(if combine { "component" } else { "plus" }, 14.))
+                .child(icon(
+                    if combine {
+                        icons::COMPONENT
+                    } else {
+                        icons::PLUS
+                    },
+                    14.,
+                ))
                 .child(text(t(if combine {
                     "variant-combine"
                 } else {
@@ -196,7 +203,7 @@ fn view(app: App, cx: &mut Context<'_>, controls: Controls) -> Div {
     panel
         .child(header.when(master, |h| {
             h.child(
-                button(cx, c, "plus", 14.)
+                button(cx, c, icons::PLUS, 14.)
                     .size(px(24.))
                     .on_click(move |cx| add(app, cx)),
             )
@@ -206,7 +213,7 @@ fn view(app: App, cx: &mut Context<'_>, controls: Controls) -> Div {
                 .gap(px(8.))
                 .h(px(24.))
                 .display(renaming.map(|v| show(*v != Some(true))))
-                .child(icon("component", 15.).text_color(c.accent))
+                .child(icon(icons::COMPONENT, 15.).text_color(c.accent))
                 .child(text(set.name).truncate().flex_1())
                 .child(text(options.len().to_string()).text_color(c.muted))
                 .when(master, |d| {
@@ -234,7 +241,7 @@ fn view(app: App, cx: &mut Context<'_>, controls: Controls) -> Div {
                 .child(div().flex_1().min_w(px(0.)).child(select))
                 .when(master, |d| {
                     d.child(
-                        button(cx, c, "pencil", 14.)
+                        button(cx, c, icons::PENCIL, 14.)
                             .size(px(24.))
                             .on_click(move |cx| cx.set(renaming, Some(false))),
                     )

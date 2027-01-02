@@ -1,7 +1,7 @@
 use super::{App, Field, Scope, fill, matches_color, paints, selected};
 use crate::{
     layers,
-    ui::{alpha, button, center, icon, row, show},
+    ui::{alpha, button, center, icon, icons, row, show},
 };
 use rovar_core::paint::ColorStyle;
 use rovar_i18n::t;
@@ -75,7 +75,7 @@ impl Colors {
                     .child(
                         center()
                             .display(active.map(|on| show(*on)))
-                            .child(icon("check", 12.).text_color(c.accent)),
+                            .child(icon(icons::CHECK, 12.).text_color(c.accent)),
                     )
                     .on_click(move |cx| {
                         let Some(field) = *cx.read(target)? else {
@@ -95,7 +95,7 @@ impl Colors {
             )
             .when(scope == Scope::Library, |d| {
                 d.child(
-                    button(cx, c, "plus", 14.)
+                    button(cx, c, icons::PLUS, 14.)
                         .size(px(24.))
                         .text_color(c.muted)
                         .on_click(move |cx| {
@@ -109,7 +109,7 @@ impl Colors {
                 )
             })
             .child(
-                button(cx, c, "pencil", 13.)
+                button(cx, c, icons::PENCIL, 13.)
                     .size(px(24.))
                     .text_color(c.text)
                     .on_click(move |cx| editor.begin(app, cx, scope, Some(id.clone()), None)),

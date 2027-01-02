@@ -2,7 +2,7 @@ use super::{App, Documents, Request, Studio};
 use crate::{
     home::FileAction,
     storage,
-    ui::{self, dialog, icon, row},
+    ui::{self, dialog, icon, icons, row},
 };
 use anyhow::{Result, ensure};
 use rovar_i18n::t;
@@ -314,7 +314,7 @@ impl Prompts {
                     .child(
                         row()
                             .gap(px(10.))
-                            .child(icon("trash-2", 18.).text_color(c.danger))
+                            .child(icon(icons::TRASH_2, 18.).text_color(c.danger))
                             .child(
                                 text(t(title))
                                     .text_size(px(if phone { 17. } else { 15. }))
@@ -384,14 +384,14 @@ pub fn menu(app: App, target: Div, path: PathBuf, source: Source) -> impl solor:
 
 pub(crate) fn file_actions(app: App, path: PathBuf, source: Source) -> Vec<FileAction> {
     let rename_path = path.clone();
-    let mut items = vec![FileAction::new("rename", "pencil", move |cx| {
+    let mut items = vec![FileAction::new("rename", icons::PENCIL, move |cx| {
         app.records.begin_rename(app, &rename_path, cx)
     })];
     if !matches!(source, Source::Tab) {
         let moving = path.clone();
         items.push(FileAction::new(
             "folder-move-to",
-            "folder-open",
+            icons::FOLDER_OPEN,
             move |cx| app.home.prompts.move_file(app, cx, moving.clone()),
         ));
     }
@@ -399,7 +399,7 @@ pub(crate) fn file_actions(app: App, path: PathBuf, source: Source) -> Vec<FileA
         Source::Tab => {}
         #[cfg(any(target_os = "android", target_family = "wasm"))]
         Source::Reader => {}
-        Source::Recent => items.push(FileAction::new("remove-recent", "x", move |cx| {
+        Source::Recent => items.push(FileAction::new("remove-recent", icons::X, move |cx| {
             cx.read(app.state)?.request(Request::Recent {
                 path: path.clone(),
                 visible: false,
@@ -409,7 +409,7 @@ pub(crate) fn file_actions(app: App, path: PathBuf, source: Source) -> Vec<FileA
         Source::All => {
             let busy_path = path.clone();
             items.push(
-                FileAction::new("delete-document", "trash-2", move |cx| {
+                FileAction::new("delete-document", icons::TRASH_2, move |cx| {
                     cx.set(app.records.target, Target::Document(path.clone()))?;
                     cx.set(app.records.delete, true)
                 })

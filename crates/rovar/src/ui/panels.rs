@@ -1,4 +1,4 @@
-use super::{alpha, button, hint, show};
+use super::{alpha, button, hint, icons, show};
 use crate::{
     app::{App, Studio},
     assets::Scope,
@@ -342,14 +342,18 @@ pub fn expand(app: App, cx: &mut Context<'_>, side: Side) -> Div {
     let touch = app.home.mobile();
     let (icon, label) = match side {
         Side::Left => (
-            if touch { "layers" } else { "chevrons-right" },
+            if touch {
+                icons::LAYERS
+            } else {
+                icons::CHEVRONS_RIGHT
+            },
             "expand-sidebar",
         ),
         Side::Right => (
             if touch {
-                "sliders-horizontal"
+                icons::SLIDERS_HORIZONTAL
             } else {
-                "chevrons-left"
+                icons::CHEVRONS_LEFT
             },
             "expand-properties",
         ),

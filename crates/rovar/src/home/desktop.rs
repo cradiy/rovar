@@ -1,7 +1,7 @@
 use super::{Files, Section, cards, catalog::Card, elapsed, preview, refresh_button, workspace};
 use crate::{
     app::{App, records},
-    ui::{self, Menu, Palette, alpha, center, icon, menu_button, row, show},
+    ui::{self, Menu, Palette, alpha, center, icon, icons, menu_button, row, show},
 };
 use rovar_core::session::PAGE_SIZE;
 use rovar_i18n::{count, message, t};
@@ -40,7 +40,7 @@ fn art(primary: bool, c: Palette) -> Div {
                     .border_color(alpha(c.accent, 36))
                     .rounded(px(8.))
                     .when(x == 75., |node| {
-                        node.child(icon("plus", 30.).text_color(alpha(c.accent, 85)))
+                        node.child(icon(icons::PLUS, 30.).text_color(alpha(c.accent, 85)))
                     }),
             );
         }
@@ -99,9 +99,9 @@ fn start(app: App, cx: &mut Context<'_>, primary: bool) -> Div {
     let c = app.colors;
     let hovered = cx.signal(false);
     let (name, title, hint, key) = if primary {
-        ("plus", "new-document", "home-new-detail", "N")
+        (icons::PLUS, "new-document", "home-new-detail", "N")
     } else {
-        ("folder-open", "open-document", "home-open-detail", "O")
+        (icons::FOLDER_OPEN, "open-document", "home-open-detail", "O")
     };
     let modifier = if solor::keyboard::uses_command_modifier() {
         "⌘"
@@ -221,7 +221,7 @@ fn card(
                 alpha(c.text, 18)
             }
         }));
-    let footer = |glyph: &'static str, title: String, detail: String| {
+    let footer = |glyph: solor::EmbeddedSvg, title: String, detail: String| {
         row()
             .p(px(16.))
             .gap(px(12.))
@@ -271,7 +271,7 @@ fn card(
                 .child(grid(c, width).child(folder_art))
                 .child(
                     footer(
-                        "folder",
+                        icons::FOLDER,
                         folder.folder.name,
                         count("folder-items", folder.count),
                     )
@@ -284,7 +284,7 @@ fn card(
         }
         Card::Project(file, _) => {
             let path = file.path.clone();
-            let details = footer("pen-tool", file.title.clone(), elapsed(file.modified));
+            let details = footer(icons::PEN_TOOL, file.title.clone(), elapsed(file.modified));
             let key = cx.signal(file);
             let target = target
                 .child(preview(app, cx, key, grid(c, width), true))
@@ -521,8 +521,11 @@ pub fn view(app: App, cx: &mut Context<'_>) -> Div {
                                             .map(|s| s.source.as_ref().is_some_and(|w| w.team)),
                                         move |&team| {
                                             Some(
-                                                icon(if team { "users" } else { "house" }, 16.)
-                                                    .text_color(c.accent),
+                                                icon(
+                                                    if team { icons::USERS } else { icons::HOUSE },
+                                                    16.,
+                                                )
+                                                .text_color(c.accent),
                                             )
                                         },
                                     )
@@ -533,7 +536,7 @@ pub fn view(app: App, cx: &mut Context<'_>) -> Div {
                                         .text_size(px(13.))
                                         .truncate(),
                                     )
-                                    .child(icon("chevron-down", 13.).text_color(c.muted)),
+                                    .child(icon(icons::CHEVRON_DOWN, 13.).text_color(c.muted)),
                             ))
                             .child(refresh_button(app, cx)),
                     )
@@ -559,7 +562,7 @@ pub fn view(app: App, cx: &mut Context<'_>) -> Div {
                         .child(div().flex_1())
                         .child(ui::hint(
                             t("folder-new"),
-                            ui::button(cx, c, "folder-plus", 17.)
+                            ui::button(cx, c, icons::FOLDER_PLUS, 17.)
                                 .size(px(32.))
                                 .display(all.map(|v| show(*v)))
                                 .on_click(move |cx| app.home.prompts.create(app, cx)),
@@ -571,9 +574,9 @@ pub fn view(app: App, cx: &mut Context<'_>) -> Div {
                                 .display(all.map(|v| crate::ui::show(*v)))
                                 .gap(px(6.))
                                 .label(sort.map(|s| SharedString::from(s.description)))
-                                .child(icon("arrow-up-down", 14.))
+                                .child(icon(icons::ARROW_UP_DOWN, 14.))
                                 .child(text(sort.map(|s| SharedString::from(s.field))))
-                                .child(icon("chevron-down", 12.)),
+                                .child(icon(icons::CHEVRON_DOWN, 12.)),
                         ))
                         .child(search),
                 )
@@ -585,7 +588,7 @@ pub fn view(app: App, cx: &mut Context<'_>) -> Div {
                             .child(workspace::breadcrumbs(app, cx, false))
                             .child(ui::hint(
                                 t("folder-bring"),
-                                ui::button(cx, c, "folder-open", 17.)
+                                ui::button(cx, c, icons::FOLDER_OPEN, 17.)
                                     .size(px(32.))
                                     .on_click(move |cx| app.home.prompts.choose(app, cx, id)),
                             ))
@@ -604,7 +607,7 @@ pub fn view(app: App, cx: &mut Context<'_>) -> Div {
                                 .size(px(48.))
                                 .rounded(px(15.))
                                 .bg(alpha(c.muted, 13))
-                                .child(icon("files", 20.)),
+                                .child(icon(icons::FILES, 20.)),
                         )
                         .child(
                             text(

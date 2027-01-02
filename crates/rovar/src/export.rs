@@ -7,6 +7,7 @@ use crate::{
     canvas,
     document::Canvas,
     media::{self, Picture, Source},
+    ui::icons,
 };
 use anyhow::{Context as _, Result};
 use base64::Engine as _;
@@ -121,17 +122,17 @@ pub fn menu(app: App, e: &Canvas) -> MenuItem {
     let export = move |cx: &mut Context<'_>| start(app, cx, Some(Format::Png));
     if media {
         return MenuItem::action(t("export-video"), export)
-            .icon("download")
+            .icon(icons::DOWNLOAD)
             .disabled(app.state.map(disabled));
     }
     MenuItem::submenu(
         t("export-selection"),
         vec![
             MenuItem::action("PNG", export)
-                .icon("download")
+                .icon(icons::DOWNLOAD)
                 .disabled(app.state.map(disabled)),
             MenuItem::action("SVG", move |cx| start(app, cx, Some(Format::Svg)))
-                .icon("download")
+                .icon(icons::DOWNLOAD)
                 .disabled(app.state.map(disabled)),
         ],
     )

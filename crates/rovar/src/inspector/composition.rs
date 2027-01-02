@@ -1,4 +1,4 @@
-use super::{App, Canvas, Menu, center, icon, menu_button, row, section, show};
+use super::{App, Canvas, Menu, center, icon, icons, menu_button, row, section, show};
 use crate::canvas::Edit;
 use rovar_core::boolean::Operation;
 use rovar_i18n::t;
@@ -72,7 +72,7 @@ pub fn boolean_button(app: App, cx: &mut Context<'_>, toolbar: bool) -> Div {
             .label(label.clone())
             .when(compact, |b| b.h(px(46.)).px(px(6.)).gap(px(4.)))
             .when(!toolbar, |b| b.flex_1())
-            .child(icon("combine", 16.))
+            .child(icon(icons::COMBINE, 16.))
             .when(!compact, |b| {
                 b.child(
                     text(label)
@@ -81,7 +81,7 @@ pub fn boolean_button(app: App, cx: &mut Context<'_>, toolbar: bool) -> Div {
                         .when(!toolbar, |label| label.flex_1()),
                 )
             })
-            .child(icon("chevron-down", 12.)),
+            .child(icon(icons::CHEVRON_DOWN, 12.)),
     )
 }
 
@@ -103,9 +103,12 @@ pub fn boolean_menu(app: App, cx: &mut Context<'_>, popup: Div) -> Div {
                     .cursor_pointer()
                     .bg(selected.map(move |&on| if on { c.selected } else { rgba(0) }))
                     .text_color(selected.map(move |&on| if on { c.accent } else { c.text }))
-                    .child(center().w(px(14.)).child(
-                        icon("check", 13.).opacity(selected.map(|&on| if on { 1. } else { 0. })),
-                    ))
+                    .child(
+                        center().w(px(14.)).child(
+                            icon(icons::CHECK, 13.)
+                                .opacity(selected.map(|&on| if on { 1. } else { 0. })),
+                        ),
+                    )
                     .child(text(t(op.key()))),
                 false,
                 move |cx| Edit::Boolean(op).run(app, cx),
@@ -118,7 +121,14 @@ pub fn boolean_menu(app: App, cx: &mut Context<'_>, popup: Div) -> Div {
 pub(super) fn controls(app: App, cx: &mut Context<'_>) -> Div {
     let state = app.composition;
     let mask_icon = state
-        .derived(cx, |s| if s.masked { "ungroup" } else { "scan" })
+        .derived(cx, |s| {
+            if s.masked {
+                icons::UNGROUP
+            } else {
+                icons::SCAN
+            }
+            .name()
+        })
         .expect("mask icon");
     let mask = action(app, cx, false)
         .flex_1()
@@ -134,7 +144,7 @@ pub(super) fn controls(app: App, cx: &mut Context<'_>) -> Div {
     let release = action(app, cx, false)
         .flex_shrink(0.)
         .display(state.map(|s| show(s.operation.is_some() && s.boolean)))
-        .child(icon("ungroup", 16.))
+        .child(icon(icons::UNGROUP, 16.))
         .child(text(t("boolean-release")))
         .on_click(move |cx| Edit::Ungroup.run(app, cx));
     section(app)

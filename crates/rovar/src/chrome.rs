@@ -1,7 +1,7 @@
 use crate::{
     app::{App, records},
     home,
-    ui::{Menu, Palette, alpha, button, center, icon, menu_button, row},
+    ui::{Menu, Palette, alpha, button, center, icon, icons, menu_button, row},
 };
 use rovar_i18n::t;
 use solor::{
@@ -11,7 +11,7 @@ use solor::{
     px, rgba, svg, text,
 };
 use solor_platform::WindowHandle;
-use solor_widgets::{IconSource, TabStrip, TitleBar, TitleBarWindowControls, WidgetIcons};
+use solor_widgets::{TabStrip, TitleBar, TitleBarWindowControls, WidgetIcons};
 use std::{cell::Cell, path::PathBuf, time::Duration};
 
 pub const HEIGHT: f32 = 46.;
@@ -78,10 +78,10 @@ impl Frame {
             .flex_shrink(0.)
             .icons(
                 WidgetIcons::default()
-                    .window_minimize(IconSource::svg("minus"))
-                    .window_maximize(IconSource::svg("square"))
-                    .window_restore(IconSource::svg("copy"))
-                    .window_close(IconSource::svg("x")),
+                    .window_minimize(icons::MINUS)
+                    .window_maximize(icons::SQUARE)
+                    .window_restore(icons::COPY)
+                    .window_close(icons::X),
             )
             .style_with(move |s| {
                 s.height = px(HEIGHT);
@@ -124,8 +124,8 @@ pub fn language_button(app: App) -> Div {
             .h(px(if app.home.mobile() { 42. } else { 30. }))
             .px(px(8.))
             .gap(px(8.))
-            .child(icon("languages", 16.))
-            .child(icon("chevron-down", 12.)),
+            .child(icon(icons::LANGUAGES, 16.))
+            .child(icon(icons::CHEVRON_DOWN, 12.)),
     )
 }
 
@@ -216,7 +216,7 @@ pub fn titlebar(app: App, cx: &mut Context<'_>) -> Div {
                         .selected
                         .map(move |active| if *active { c.text } else { c.muted }),
                 )
-                .child(icon("pen-tool", 13.))
+                .child(icon(icons::PEN_TOOL, 13.))
                 .child(
                     div().flex_1().min_w(px(0.)).child(
                         text(header.map(|h| h.title.clone()))
@@ -226,7 +226,7 @@ pub fn titlebar(app: App, cx: &mut Context<'_>) -> Div {
                 )
                 .child(tab_marker(app, state.index, cx))
                 .child(
-                    button(cx, c, "x", if touch { 15. } else { 12. })
+                    button(cx, c, icons::X, if touch { 15. } else { 12. })
                         .size(px(if touch { 36. } else { 20. }))
                         .label(t("close"))
                         .rounded(px(4.))
@@ -330,7 +330,7 @@ pub fn titlebar(app: App, cx: &mut Context<'_>) -> Div {
         .bg(home_background)
         .on_hover(move |over, cx| cx.set(home_hover, over))
         .text_color(active.map(move |a| if a.is_none() { c.accent } else { c.muted }))
-        .child(icon("house", 17.))
+        .child(icon(icons::HOUSE, 17.))
         .on_click(move |cx| app.select_tab(cx, None));
     row()
         .pl(px(10.))
@@ -345,7 +345,7 @@ pub fn titlebar(app: App, cx: &mut Context<'_>) -> Div {
                 .rounded(px(8.))
                 .bg(logo_hover.map(move |over| if *over { alpha(c.text, 8) } else { rgba(0) }))
                 .on_hover(move |over, cx| cx.set(logo_hover, over))
-                .child(svg("rovar-mark").w(px(26.)).h(px(25.)).preserve_colors()),
+                .child(svg(icons::MARK).w(px(26.)).h(px(25.)).preserve_colors()),
         ))
         .child(home)
         .child(
@@ -379,7 +379,7 @@ pub fn titlebar(app: App, cx: &mut Context<'_>) -> Div {
                 button(
                     cx,
                     c,
-                    if redo { "redo-2" } else { "undo-2" },
+                    if redo { icons::REDO_2 } else { icons::UNDO_2 },
                     if touch { 18. } else { 14. },
                 )
                 .label(t(if redo { "redo" } else { "undo" }))

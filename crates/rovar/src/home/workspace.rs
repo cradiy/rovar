@@ -1,7 +1,7 @@
 use super::{Section, cards, frames, state::search_text, tablet};
 use crate::{
     app::App,
-    ui::{self, alpha, center, icon, row, show},
+    ui::{self, alpha, center, icon, icons, row, show},
 };
 use rovar_i18n::{message, t};
 use solor::{Context, Div, SharedString, Signal, Styled, component, div, px, text};
@@ -273,7 +273,7 @@ fn controls(app: App, cx: &mut Context<'_>, mode: Layout) -> Div {
 pub(super) fn action(
     app: App,
     cx: &mut Context<'_>,
-    glyph: &'static str,
+    glyph: solor::EmbeddedSvg,
     label: &'static str,
     small: bool,
     primary: bool,
@@ -324,7 +324,7 @@ pub(super) fn search(app: App, cx: &mut Context<'_>, placeholder: &'static str) 
         input.rounded(px(22.)).border(px(0.)).bg(c.input)
     })
     .child(
-        ui::button(cx, c, "x", 14.)
+        ui::button(cx, c, icons::X, 14.)
             .size(px(if files.is_phone() { 44. } else { 36. }))
             .label(t("home-clear-search"))
             .display(files.query.map(|q| show(!search_text(q).is_empty())))
@@ -342,7 +342,7 @@ pub(super) fn breadcrumbs(app: App, cx: &mut Context<'_>, compact: bool) -> Div 
         .min_w(px(0.))
         .gap(px(6.))
         .child(
-            ui::button(cx, c, "arrow-left", 17.)
+            ui::button(cx, c, icons::ARROW_LEFT, 17.)
                 .size(px(if home.mobile() { 44. } else { 32. }))
                 .label(t("folder-up"))
                 .on_click(move |cx| home.back(app, cx).map(|_| ())),
@@ -353,7 +353,7 @@ pub(super) fn breadcrumbs(app: App, cx: &mut Context<'_>, compact: bool) -> Div 
                     .cursor_pointer()
                     .gap(px(6.))
                     .text_color(c.muted)
-                    .child(icon("folder", 16.))
+                    .child(icon(icons::FOLDER, 16.))
                     .child(text(t(home.root_label())).text_size(px(14.)))
                     .on_click(move |cx| home.navigate(app, cx, Section::ROOT)),
             )
@@ -374,7 +374,7 @@ pub(super) fn breadcrumbs(app: App, cx: &mut Context<'_>, compact: bool) -> Div 
                             .min_w(px(0.))
                             .gap(px(6.))
                             .when(!compact, |d| {
-                                d.child(icon("chevron-right", 14.).text_color(c.muted))
+                                d.child(icon(icons::CHEVRON_RIGHT, 14.).text_color(c.muted))
                             })
                             .child(
                                 text(crumb.name)
@@ -436,7 +436,7 @@ fn empty(app: App, cx: &mut Context<'_>, height: Signal<f32>) -> Div {
                 .size(px(60.))
                 .rounded(px(17.))
                 .bg(alpha(c.accent, 26))
-                .child(icon("folder-open", 27.).text_color(c.accent)),
+                .child(icon(icons::FOLDER_OPEN, 27.).text_color(c.accent)),
         )
         .child(text(label).text_size(px(15.)).font_weight(550))
         .child(
@@ -445,7 +445,7 @@ fn empty(app: App, cx: &mut Context<'_>, height: Signal<f32>) -> Div {
                 .display(can_add.map(|v| show(*v))),
         )
         .child(
-            action(app, cx, "folder-plus", "folder-bring", false, true)
+            action(app, cx, icons::FOLDER_PLUS, "folder-bring", false, true)
                 .when(files.is_phone(), |d| d.rounded(px(22.)))
                 .display(can_add.map(|v| show(*v)))
                 .on_click(move |cx| {
@@ -470,7 +470,7 @@ fn empty(app: App, cx: &mut Context<'_>, height: Signal<f32>) -> Div {
     empty
         .h(height.map(|h| px((h - 16.).clamp(190., 460.))))
         .child(
-            action(app, cx, "folder-open", "phone-open", false, true)
+            action(app, cx, icons::FOLDER_OPEN, "phone-open", false, true)
                 .display(can_open.map(|v| show(*v)))
                 .rounded(px(22.))
                 .on_click(move |cx| app.choose_file(cx)),

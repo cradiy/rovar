@@ -103,7 +103,7 @@ impl Desktop {
         // On Windows, let Solor select its native renderer. Forcing DX12 can select WARP.
         #[cfg(not(windows))]
         let options = options.renderer(solor_platform::Renderer::Gpu);
-        let ui = ui.with_assets(ui::Icons);
+        let ui = ui.with_assets(ui::icons::ASSETS);
         let key = Window {
             desktop: self.clone(),
             id,

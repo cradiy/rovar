@@ -351,7 +351,7 @@ impl Surface<'_> {
         }
         cx.fill_rounded_rect(offset, bounds, radius, self.colors.selected)?;
         let icon = self.images.note.get_or_init(|| {
-            SvgAsset::from_bytes(include_bytes!("../assets/music.svg")).expect("music icon")
+            SvgAsset::from_bytes(crate::ui::icons::MUSIC.bytes()).expect("music icon")
         });
         let side = (24. * zoom).min(rect.width).min(rect.height);
         let xy = rovar_core::geometry::center(rect) - rovar_core::geometry::point(side, side) * 0.5;

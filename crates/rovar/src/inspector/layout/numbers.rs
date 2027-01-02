@@ -211,7 +211,7 @@ fn limit_field(
                 .border_color(border)
                 .child(div().flex_1().min_w(px(0.)).child(control))
                 .child(
-                    button(cx, c, "x", 11.)
+                    button(cx, c, icons::X, 11.)
                         .w(px(19.))
                         .text_color(c.muted)
                         .display(active.map(|&on| show(on)))
@@ -257,7 +257,7 @@ fn limit_section(app: App, cx: &mut Context<'_>, expanded: Signal<bool>) -> Div 
     let invalid = cx.signal(None::<usize>);
     let c = app.colors;
     let glyph = expanded
-        .derived(cx, |&on| if on { "chevron-down" } else { "chevron-right" })
+        .derived(cx, |&on| icons::disclosure(on))
         .expect("size limit icon");
     let nonempty = app
         .state
@@ -286,7 +286,7 @@ fn limit_section(app: App, cx: &mut Context<'_>, expanded: Signal<bool>) -> Div 
                 }),
         )
         .child(
-            button(cx, c, "minus", 14.)
+            button(cx, c, icons::MINUS, 14.)
                 .size(px(24.))
                 .display(nonempty.map(|&v| show(v)))
                 .on_click(move |cx| {

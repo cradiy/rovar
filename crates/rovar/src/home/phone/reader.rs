@@ -3,7 +3,7 @@ use crate::{
     app::{App, records},
     canvas::{self, render},
     home::reading::Preview,
-    ui::{button, center, icon, row, show},
+    ui::{button, center, icon, icons, row, show},
 };
 use anyhow::Result;
 use rovar_core::{geometry::point, presentation::scroll::State, viewport::Viewport};
@@ -104,7 +104,7 @@ impl Reader {
             .gap(px(8.))
             .flex_shrink(0.)
             .child(
-                button(cx, c, "arrow-left", 19.)
+                button(cx, c, icons::ARROW_LEFT, 19.)
                     .size(px(44.))
                     .label(t("close"))
                     .on_click(move |cx| app.close_current(cx, false)),
@@ -180,18 +180,18 @@ impl Reader {
                     .rounded(px(17.))
                     .p(px(6.))
             })
-            .child(tool("files", "pages").on_click(move |cx| cx.set(self.pages, true)));
+            .child(tool(icons::FILES, "pages").on_click(move |cx| cx.set(self.pages, true)));
         let Some(board) = frame.playback() else {
             return tools;
         };
         tools
             .child(div().w(px(1.)).h(px(20.)).bg(c.border))
             .child(
-                tool("frame", "prototype-frame-target")
+                tool(icons::FRAME, "prototype-frame-target")
                     .on_click(move |cx| cx.set(self.boards, true)),
             )
             .child(
-                tool("play", "play")
+                tool(icons::PLAY, "play")
                     .rounded(px(12.))
                     .text_color(c.on_accent)
                     .bg(c.accent)
@@ -238,7 +238,7 @@ impl Reader {
             .h(px(44.))
             .gap(px(if wide { 2. } else { 12. }))
             .child(arrow(
-                "chevron-left",
+                icons::CHEVRON_LEFT,
                 "home-page-previous",
                 i.saturating_sub(1),
             ))
@@ -250,7 +250,7 @@ impl Reader {
                     .on_click(move |cx| cx.set(self.boards, true)),
             )
             .child(arrow(
-                "chevron-right",
+                icons::CHEVRON_RIGHT,
                 "home-page-next",
                 (i + 1).min(count - 1),
             ))
@@ -317,7 +317,7 @@ impl Reader {
                 ),
             )
             .child(
-                button(cx, app.colors, "scan", 18.)
+                button(cx, app.colors, icons::SCAN, 18.)
                     .size(px(44.))
                     .absolute()
                     .top(px(10.))

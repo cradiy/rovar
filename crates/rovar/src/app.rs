@@ -447,7 +447,7 @@ impl App {
             let colors = self.colors;
             page.loading(move || component(move |cx| ui::loading(colors, cx)))
                 .on_load_error(move |_, retry| {
-                    ui::empty(colors, "circle-alert", t("assets-load-failed"))
+                    ui::empty(colors, ui::icons::CIRCLE_ALERT, t("assets-load-failed"))
                         .bg(colors.workspace)
                         .when_some(retry, |el, retry| {
                             el.child(

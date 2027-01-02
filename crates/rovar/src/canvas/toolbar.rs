@@ -1,7 +1,7 @@
 use super::choose;
 use crate::{
     app::App,
-    ui::{self, Menu, center, icon, menu_button, row, shortcut_label},
+    ui::{self, Menu, center, icon, icons, menu_button, row, shortcut_label},
 };
 use rovar_core::{shape::ShapeKind, tools::Tool};
 use rovar_i18n::t;
@@ -17,7 +17,7 @@ use solor::{
 
 #[derive(Clone, PartialEq)]
 pub(super) struct ToolInfo {
-    pub icon: &'static str,
+    pub icon: solor::EmbeddedSvg,
     pub label: &'static str,
     shortcut: Option<Shortcut>,
 }
@@ -34,26 +34,30 @@ impl ToolInfo {
 
 pub(super) fn info(tool: Tool) -> ToolInfo {
     let (icon, label, shortcut) = match tool {
-        Tool::Move => ("mouse-pointer-2", "tool-move", Some(Key::V.into())),
-        Tool::Hand => ("hand", "tool-hand", Some(Key::H.into())),
-        Tool::Board => ("frame", "artboard", Some(Key::F.into())),
-        Tool::Rectangle => ("square", "shape-rectangle", Some(Key::R.into())),
-        Tool::Line => ("minus", "shape-line", Some(Key::L.into())),
-        Tool::Arrow => ("arrow-up-right", "shape-arrow", Some(Key::L.with(Shift))),
-        Tool::Ellipse => ("circle", "shape-ellipse", Some(Key::O.into())),
-        Tool::Polygon => ("triangle", "shape-polygon", None),
-        Tool::Star => ("star", "shape-star", None),
-        Tool::Svg => ("file-code", "svg-import", None),
+        Tool::Move => (icons::MOUSE_POINTER_2, "tool-move", Some(Key::V.into())),
+        Tool::Hand => (icons::HAND, "tool-hand", Some(Key::H.into())),
+        Tool::Board => (icons::FRAME, "artboard", Some(Key::F.into())),
+        Tool::Rectangle => (icons::SQUARE, "shape-rectangle", Some(Key::R.into())),
+        Tool::Line => (icons::MINUS, "shape-line", Some(Key::L.into())),
+        Tool::Arrow => (
+            icons::ARROW_UP_RIGHT,
+            "shape-arrow",
+            Some(Key::L.with(Shift)),
+        ),
+        Tool::Ellipse => (icons::CIRCLE, "shape-ellipse", Some(Key::O.into())),
+        Tool::Polygon => (icons::TRIANGLE, "shape-polygon", None),
+        Tool::Star => (icons::STAR, "shape-star", None),
+        Tool::Svg => (icons::FILE_CODE, "svg-import", None),
         Tool::Image => (
-            "image",
+            icons::IMAGE,
             "shape-image",
             Some(Key::K.with(Secondary).with(Shift)),
         ),
-        Tool::Video => ("film", "shape-video", None),
-        Tool::Audio => ("music", "shape-audio", None),
-        Tool::Bezier => ("pen-tool", "tool-pen", Some(Key::P.into())),
-        Tool::Pencil => ("pencil", "tool-pencil", Some(Key::P.with(Shift))),
-        Tool::Text => ("type", "text-box", Some(Key::T.into())),
+        Tool::Video => (icons::FILM, "shape-video", None),
+        Tool::Audio => (icons::MUSIC, "shape-audio", None),
+        Tool::Bezier => (icons::PEN_TOOL, "tool-pen", Some(Key::P.into())),
+        Tool::Pencil => (icons::PENCIL, "tool-pencil", Some(Key::P.with(Shift))),
+        Tool::Text => (icons::TYPE, "text-box", Some(Key::T.into())),
     };
     ToolInfo {
         icon,
@@ -83,7 +87,7 @@ pub fn shape_label(kind: ShapeKind) -> &'static str {
     shape_info(kind).title()
 }
 
-pub fn shape_symbol(kind: ShapeKind) -> &'static str {
+pub fn shape_symbol(kind: ShapeKind) -> solor::EmbeddedSvg {
     shape_info(kind).icon
 }
 
@@ -143,7 +147,7 @@ impl ToolGroup {
         let mut choices = ui::Choices::new(app, cx, 36., None);
         for &tool in self.items() {
             let item = info(tool);
-            let check = icon("check", 15.)
+            let check = icon(icons::CHECK, 15.)
                 .opacity(selected.map(move |value| if *value == tool { 1. } else { 0. }));
             popup = popup.child(
                 choices.item(
@@ -204,7 +208,7 @@ pub fn toolbar(app: App, cx: &mut Context<'_>) -> Div {
             .text_color(state.map(move |(active, _)| if *active { c.on_accent } else { c.text }))
             .on_hover(move |v, cx| cx.set(hover, v))
             .on_click(move |cx| choose(app, cx, *cx.read(current)?))
-            .child(icon(item.map(|i| i.icon), 23.));
+            .child(icon(item.map(|i| i.icon.name()), 23.));
         ui::hint(item.map(|i| SharedString::from(i.title())), target)
             .whitespace_nowrap()
             .shortcut(item.map(|i| {
@@ -229,7 +233,7 @@ pub fn toolbar(app: App, cx: &mut Context<'_>) -> Div {
             .bg(highlighted.map(move |on| if *on { c.hover } else { rgba(0) }))
             .on_hover(move |over, cx| cx.set(hover, over))
             .text_color(c.muted)
-            .child(icon("chevron-down", if touch { 15. } else { 12. }));
+            .child(icon(icons::CHEVRON_DOWN, if touch { 15. } else { 12. }));
         row()
             .gap(px(2.))
             .child(button(group.selection(app, cx), cx))
@@ -260,4 +264,26 @@ pub fn toolbar(app: App, cx: &mut Context<'_>) -> Div {
             .map(|i| ui::show(i.ime.bottom <= i.safe_area.bottom)),
     );
     bar
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use solor::AssetSource;
+
+    #[test]
+    fn active_tool_resolves_the_same_icon_as_its_menu_item() -> anyhow::Result<()> {
+        let groups = [ToolGroup::Navigation, ToolGroup::Shapes, ToolGroup::Pen];
+        for tool in groups
+            .into_iter()
+            .flat_map(ToolGroup::items)
+            .copied()
+            .chain([Tool::Board, Tool::Text])
+        {
+            let glyph = info(tool).icon;
+            let named = icons::ASSETS.svg(glyph.name())?;
+            assert_eq!(named.as_deref(), Some(glyph.bytes()), "{tool:?}");
+        }
+        Ok(())
+    }
 }

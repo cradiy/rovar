@@ -5,7 +5,7 @@ pub(crate) use family::{family_name, family_picker, font_menu};
 use super::{App, field, heading, properties, section};
 use crate::{
     document::Canvas,
-    ui::{self, row},
+    ui::{self, icons, row},
 };
 use rovar_core::{
     property::{Property::*, TextProperty},
@@ -17,7 +17,7 @@ use solor::{Context, Div, SharedString, Styled, div, px, text};
 fn style_options<T: Copy + 'static>(
     app: App,
     cx: &mut Context<'_>,
-    items: impl IntoIterator<Item = (&'static str, &'static str, T)>,
+    items: impl IntoIterator<Item = (solor::EmbeddedSvg, &'static str, T)>,
     selected: fn(&TextBuffer, T) -> bool,
     apply: fn(&mut Canvas, T),
 ) -> Div {
@@ -56,11 +56,11 @@ pub(super) fn view(app: App, cx: &mut Context<'_>) -> Div {
         app,
         cx,
         [
-            ("bold", "text-bold", TextFormat::Bold),
-            ("italic", "text-italic", TextFormat::Italic),
-            ("underline", "text-underline", TextFormat::Underline),
+            (icons::BOLD, "text-bold", TextFormat::Bold),
+            (icons::ITALIC, "text-italic", TextFormat::Italic),
+            (icons::UNDERLINE, "text-underline", TextFormat::Underline),
             (
-                "strikethrough",
+                icons::STRIKETHROUGH,
                 "text-strikethrough",
                 TextFormat::Strikethrough,
             ),
@@ -72,9 +72,13 @@ pub(super) fn view(app: App, cx: &mut Context<'_>) -> Div {
         app,
         cx,
         [
-            ("text-align-start", "text-align-left", TextAlign::Left),
-            ("text-align-center", "text-align-center", TextAlign::Center),
-            ("text-align-end", "text-align-right", TextAlign::Right),
+            (icons::TEXT_ALIGN_START, "text-align-left", TextAlign::Left),
+            (
+                icons::TEXT_ALIGN_CENTER,
+                "text-align-center",
+                TextAlign::Center,
+            ),
+            (icons::TEXT_ALIGN_END, "text-align-right", TextAlign::Right),
         ],
         |text, value| text.effective_style().align == value && !text.mixed(TextProperty::Align),
         |e, value| properties::style(e, StyleChange::Align(value)),
@@ -83,15 +87,19 @@ pub(super) fn view(app: App, cx: &mut Context<'_>) -> Div {
         app,
         cx,
         [
-            ("baseline", "align-baseline", VerticalAlign::Baseline),
-            ("align-start-horizontal", "inline-top", VerticalAlign::Top),
+            (icons::BASELINE, "align-baseline", VerticalAlign::Baseline),
             (
-                "align-center-horizontal",
+                icons::ALIGN_START_HORIZONTAL,
+                "inline-top",
+                VerticalAlign::Top,
+            ),
+            (
+                icons::ALIGN_CENTER_HORIZONTAL,
                 "inline-center",
                 VerticalAlign::Center,
             ),
             (
-                "align-end-horizontal",
+                icons::ALIGN_END_HORIZONTAL,
                 "inline-bottom",
                 VerticalAlign::Bottom,
             ),

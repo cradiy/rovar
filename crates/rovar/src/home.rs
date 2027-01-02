@@ -19,7 +19,7 @@ pub(super) use state::Section;
 
 use crate::{
     app::App,
-    ui::{self, Palette, alpha, center, icon, row, show},
+    ui::{self, Palette, alpha, center, icon, icons, row, show},
 };
 use rovar_core::session::{FileSort, Recent};
 use rovar_i18n::{count, t};
@@ -125,7 +125,7 @@ fn preview(app: App, cx: &mut Context<'_>, key: Signal<Recent>, container: Div, 
             return if card {
                 blank_canvas(c)
             } else {
-                center().child(icon("frame", 30.).text_color(c.muted))
+                center().child(icon(icons::FRAME, 30.).text_color(c.muted))
             };
         };
         let framed = card && !app.home.mobile();
@@ -234,9 +234,9 @@ pub fn tab_preview(app: App, cx: &mut Context<'_>, id: &str) -> Div {
             && let Some(account) = remote.connection(&link.connection)
         {
             let space = if account.space.kind == "team" {
-                "users"
+                icons::USERS
             } else {
-                "house"
+                icons::HOUSE
             };
             card = card.child(
                 row()
@@ -244,7 +244,7 @@ pub fn tab_preview(app: App, cx: &mut Context<'_>, id: &str) -> Div {
                     .gap(px(7.))
                     .text_size(px(11.))
                     .text_color(c.muted)
-                    .child(icon("user", 12.))
+                    .child(icon(icons::USER, 12.))
                     .child(
                         div()
                             .max_w(px(90.))
@@ -285,7 +285,7 @@ fn blank_canvas(c: Palette) -> Div {
             solor::rgba(0x00000038),
         )
         .blur(px(20.))]))
-        .child(icon("frame", 22.).text_color(alpha(c.accent, 128)));
+        .child(icon(icons::FRAME, 22.).text_color(alpha(c.accent, 128)));
     for (x, y) in [(0., 0.), (0., 88.), (124., 0.), (124., 88.)] {
         canvas = canvas.child(
             div()
@@ -327,7 +327,7 @@ fn refresh_button(app: App, cx: &mut Context<'_>) -> Div {
                 .map(|id| s.library.servers.read().connection_busy(id)))
         })
         .expect("remote workspace activity");
-    let button = ui::button(cx, c, "refresh-cw", 16.)
+    let button = ui::button(cx, c, icons::REFRESH_CW, 16.)
         .size(px(36.))
         .rounded(px(9.))
         .border(px(1.))

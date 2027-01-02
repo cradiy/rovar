@@ -1,7 +1,8 @@
 use super::{clipboard, select};
 use crate::{
     app::{App, Studio},
-    inspector, layers, ui,
+    inspector, layers,
+    ui::{self, icons},
 };
 use anyhow::Result;
 use rovar_core::{
@@ -221,10 +222,10 @@ fn flags(studio: &Studio, visibility: bool) -> Option<(Vec<usize>, bool)> {
 fn toggle(app: App, studio: &Studio, visibility: bool) -> MenuItem {
     let active = flags(studio, visibility).is_some_and(|(_, active)| active);
     let (label, icon) = match (visibility, active) {
-        (true, true) => ("show", "eye"),
-        (true, false) => ("hide", "eye-off"),
-        (false, true) => ("unlock", "lock-open"),
-        (false, false) => ("lock", "lock"),
+        (true, true) => ("show", icons::EYE),
+        (true, false) => ("hide", icons::EYE_OFF),
+        (false, true) => ("unlock", icons::LOCK_OPEN),
+        (false, false) => ("lock", icons::LOCK),
     };
     MenuItem::action(t(label), move |cx| {
         let Some((ids, active)) = flags(cx.read(app.state)?, visibility) else {
@@ -256,7 +257,7 @@ fn items(
     let Some(e) = studio.editor() else {
         return (ui::ContextKind::editor(0, 0), Vec::new());
     };
-    let item = |id, icon: &'static str, command: Edit| {
+    let item = |id, icon: solor::EmbeddedSvg, command: Edit| {
         MenuItem::action(t(id), move |cx| command.run(app, cx))
             .disabled(app.state.map(move |s| !command.enabled(s)))
             .icon(icon)
@@ -282,9 +283,9 @@ fn items(
         items.push(separator());
         if touch && !selected && studio.gesture.inactive_layer.is_none() {
             items.extend([
-                item("paste", "clipboard", Paste),
-                item("paste-in-place", "clipboard-paste", PasteInPlace),
-                item("menu-select-all", "layers", SelectAll),
+                item("paste", icons::CLIPBOARD, Paste),
+                item("paste-in-place", icons::CLIPBOARD_PASTE, PasteInPlace),
+                item("menu-select-all", icons::LAYERS, SelectAll),
             ]);
             return (ui::ContextKind::editor(items.len(), separators), items);
         }
@@ -292,25 +293,25 @@ fn items(
     let order = vec![
         shortcut(
             "bring-front",
-            "arrow-up-from-line",
+            icons::ARROW_UP_FROM_LINE,
             Front,
             Key::BracketRight.with(Secondary).with(Shift),
         ),
         shortcut(
             "bring-forward",
-            "arrow-up",
+            icons::ARROW_UP,
             Raise,
             Key::BracketRight.with(Secondary),
         ),
         shortcut(
             "send-backward",
-            "arrow-down",
+            icons::ARROW_DOWN,
             Lower,
             Key::BracketLeft.with(Secondary),
         ),
         shortcut(
             "send-back",
-            "arrow-down-to-line",
+            icons::ARROW_DOWN_TO_LINE,
             Back,
             Key::BracketLeft.with(Secondary).with(Shift),
         ),
@@ -323,13 +324,13 @@ fn items(
     let flips = vec![
         shortcut(
             "flip-horizontal",
-            "flip-horizontal-2",
+            icons::FLIP_HORIZONTAL_2,
             FlipHorizontal,
             Key::H.with(Shift),
         ),
         shortcut(
             "flip-vertical",
-            "flip-vertical-2",
+            icons::FLIP_VERTICAL_2,
             FlipVertical,
             Key::V.with(Shift),
         ),
@@ -354,31 +355,41 @@ fn items(
         } else {
             "mask-create"
         };
-        items.push(item(label, "scan", Mask));
+        items.push(item(label, icons::SCAN, Mask));
     }
     if !touch {
         items.extend([
-            shortcut("undo", "undo-2", Undo, Key::Z.with(Secondary)),
-            shortcut("redo", "redo-2", Redo, Key::Z.with(Secondary).with(Shift)),
+            shortcut("undo", icons::UNDO_2, Undo, Key::Z.with(Secondary)),
+            shortcut(
+                "redo",
+                icons::REDO_2,
+                Redo,
+                Key::Z.with(Secondary).with(Shift),
+            ),
             separator(),
         ]);
     }
     items.extend([
-        shortcut("cut", "scissors", Cut, Key::X.with(Secondary)),
-        shortcut("copy", "copy", Copy, Key::C.with(Secondary)),
-        shortcut("paste", "clipboard", Paste, Key::V.with(Secondary)),
+        shortcut("cut", icons::SCISSORS, Cut, Key::X.with(Secondary)),
+        shortcut("copy", icons::COPY, Copy, Key::C.with(Secondary)),
+        shortcut("paste", icons::CLIPBOARD, Paste, Key::V.with(Secondary)),
         shortcut(
             "paste-in-place",
-            "clipboard-paste",
+            icons::CLIPBOARD_PASTE,
             PasteInPlace,
             Key::V.with(Secondary).with(Shift),
         ),
-        shortcut("duplicate", "copy-plus", Duplicate, Key::D.with(Secondary)),
-        shortcut("rename", "pencil", Rename, Key::F2.into()),
+        shortcut(
+            "duplicate",
+            icons::COPY_PLUS,
+            Duplicate,
+            Key::D.with(Secondary),
+        ),
+        shortcut("rename", icons::PENCIL, Rename, Key::F2.into()),
         MenuItem::action(t("component-save-local"), move |cx| {
             crate::assets::save_selection(app, cx)
         })
-        .icon("component")
+        .icon(icons::COMPONENT)
         .disabled(app.assets.can_save.map(|enabled| !enabled)),
         separator(),
     ]);
@@ -389,13 +400,18 @@ fn items(
         } else {
             "layout-enable"
         };
-        items.push(shortcut(label, "columns-3", AutoLayout, Key::A.with(Shift)));
+        items.push(shortcut(
+            label,
+            icons::COLUMNS_3,
+            AutoLayout,
+            Key::A.with(Shift),
+        ));
     }
     items.extend([
-        shortcut("group", "group", Group, Key::G.with(Secondary)),
+        shortcut("group", icons::GROUP, Group, Key::G.with(Secondary)),
         shortcut(
             "ungroup",
-            "ungroup",
+            icons::UNGROUP,
             Ungroup,
             Key::G.with(Secondary).with(Shift),
         ),
@@ -412,7 +428,7 @@ fn items(
             separator(),
             toggle(app, studio, false),
             toggle(app, studio, true),
-            shortcut("delete", "trash-2", Delete, Key::Delete.into()).destructive(true),
+            shortcut("delete", icons::TRASH_2, Delete, Key::Delete.into()).destructive(true),
         ]);
     }
     if selected && e.pages.entries.len() > 1 {

@@ -3,7 +3,7 @@ mod picker;
 use super::{FileAction, Section, catalog::Target};
 use crate::{
     app::App,
-    ui::{self, row},
+    ui::{self, icons, row},
 };
 use anyhow::Result;
 use rovar_core::session::folders::FolderError;
@@ -275,7 +275,7 @@ impl Prompts {
                         .text_size(px(16.)),
                 )
                 .child(
-                    ui::button(cx, c, "x", 17.)
+                    ui::button(cx, c, icons::X, 17.)
                         .size(px(if app.home.mobile() { 44. } else { 32. }))
                         .on_click(move |cx| self.close(app, cx)),
                 ),
@@ -364,14 +364,14 @@ impl Prompts {
     }
 }
 
-fn folder_actions(id: Uuid) -> [(&'static str, &'static str, Mode); 3] {
+fn folder_actions(id: Uuid) -> [(&'static str, solor::EmbeddedSvg, Mode); 3] {
     [
-        ("rename", "pencil", Mode::Rename(id)),
+        ("rename", icons::PENCIL, Mode::Rename(id)),
         (
             "folder-move-to",
-            "folder-open",
+            icons::FOLDER_OPEN,
             Mode::Move(Target::Folder(id), None),
         ),
-        ("folder-delete", "trash-2", Mode::Remove(id)),
+        ("folder-delete", icons::TRASH_2, Mode::Remove(id)),
     ]
 }

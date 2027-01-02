@@ -2,7 +2,7 @@ use super::{Mode, Prompts, Target};
 use crate::{
     app::App,
     home::{cards::tone, cover_image, picker_viewport},
-    ui::{self, center, icon, row},
+    ui::{self, center, icon, icons, row},
 };
 use anyhow::Result;
 use rovar_core::session::{Recent, folders::Folders};
@@ -77,7 +77,7 @@ impl Prompts {
             let item = target.clone();
             bar = bar.child(ui::hint(
                 t("folder-up"),
-                ui::button(cx, c, "arrow-left", 17.)
+                ui::button(cx, c, icons::ARROW_LEFT, 17.)
                     .size(px(size))
                     .on_click(move |cx| self.begin(app, cx, Mode::Move(item.clone(), parent))),
             ));
@@ -85,27 +85,27 @@ impl Prompts {
             bar = bar
                 .child(ui::hint(
                     t(app.home.root_label()),
-                    ui::button(cx, c, "house", 16.)
+                    ui::button(cx, c, icons::HOUSE, 16.)
                         .size(px(size))
                         .text_color(c.muted)
                         .on_click(move |cx| self.begin(app, cx, Mode::Move(item.clone(), None))),
                 ))
                 .when(trail.len() > 1, |r| r.child(text("…").text_color(c.muted)))
-                .child(icon("chevron-right", 14.).text_color(c.muted))
+                .child(icon(icons::CHEVRON_RIGHT, 14.).text_color(c.muted))
                 .child(label(folder.name.clone()).font_weight(600));
         } else {
             bar = bar
                 .child(
                     center()
                         .size(px(size))
-                        .child(icon("house", 16.).text_color(c.muted)),
+                        .child(icon(icons::HOUSE, 16.).text_color(c.muted)),
                 )
                 .child(label(t(app.home.root_label()).to_owned()).font_weight(600));
         }
         let item = target.clone();
         bar = bar.child(ui::hint(
             t("folder-new"),
-            ui::button(cx, c, "folder-plus", 18.)
+            ui::button(cx, c, icons::FOLDER_PLUS, 18.)
                 .size(px(size))
                 .text_color(c.accent)
                 .on_click(move |cx| self.begin(app, cx, Mode::Create(current, Some(item.clone())))),
@@ -128,7 +128,7 @@ impl Prompts {
                 let (id, name, color) = children[index].clone();
                 let item = item.clone();
                 entry(app, cx)
-                    .child(icon("folder", 18.).text_color(color))
+                    .child(icon(icons::FOLDER, 18.).text_color(color))
                     .child(label(name))
                     .when(Some(id) == origin, |r| {
                         r.child(
@@ -137,7 +137,7 @@ impl Prompts {
                                 .text_color(c.muted),
                         )
                     })
-                    .child(icon("chevron-right", 15.).text_color(c.muted))
+                    .child(icon(icons::CHEVRON_RIGHT, 15.).text_color(c.muted))
                     .on_click(move |cx| self.begin(app, cx, Mode::Move(item.clone(), Some(id))))
             },
         );
@@ -214,14 +214,14 @@ impl Prompts {
                     .overflow_hidden();
                 let art = match preview {
                     Some(name) => art.child(cover_image(previews.join(name))),
-                    None => art.child(icon("pen-tool", 15.).text_color(c.accent)),
+                    None => art.child(icon(icons::PEN_TOOL, 15.).text_color(c.accent)),
                 };
                 let key = path.clone();
                 entry(app, cx)
                     .child(art)
                     .child(label(name))
                     .child(
-                        icon("check", 17.)
+                        icon(icons::CHECK, 17.)
                             .text_color(c.accent)
                             .display(selected.map(move |s| ui::show(s.as_ref() == Some(&key)))),
                     )

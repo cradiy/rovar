@@ -1,7 +1,7 @@
 use crate::{
     app::{App, Studio},
     document::{Asset, Canvas},
-    ui::{self, icon, row},
+    ui::{self, icon, icons, row},
 };
 use anyhow::Result;
 use rovar_core::{
@@ -250,12 +250,12 @@ impl Controls {
     }
 }
 
-pub const ACTIONS: [(NodeAction, &str, &str); 5] = [
-    (NodeAction::Insert, "insert-node", "plus"),
-    (NodeAction::Delete, "delete-node", "trash-2"),
-    (NodeAction::Corner, "corner-node", "diamond"),
-    (NodeAction::Smooth, "smooth-node", "circle"),
-    (NodeAction::ToggleClosed, "close-path", "unlink"),
+pub const ACTIONS: [(NodeAction, &str, solor::EmbeddedSvg); 5] = [
+    (NodeAction::Insert, "insert-node", icons::PLUS),
+    (NodeAction::Delete, "delete-node", icons::TRASH_2),
+    (NodeAction::Corner, "corner-node", icons::DIAMOND),
+    (NodeAction::Smooth, "smooth-node", icons::CIRCLE),
+    (NodeAction::ToggleClosed, "close-path", icons::UNLINK),
 ];
 
 pub fn label(action: NodeAction, key: &'static str, c: Option<Controls>) -> SharedString {
@@ -282,16 +282,16 @@ pub(super) fn menu(app: App) -> MenuItem {
             )
         })
         .collect();
-    MenuItem::submenu(t("path-nodes"), items).icon("pen-tool")
+    MenuItem::submenu(t("path-nodes"), items).icon(icons::PEN_TOOL)
 }
 
 pub fn toolbar(app: App, cx: &mut Context<'_>) -> Div {
     let c = app.colors;
     let mut bar = row().p(px(6.));
     for (mode, title, glyph, hint) in [
-        (Some(false), "nodes", "mouse-pointer-2", "nodes-hint"),
-        (Some(true), "bend", "spline", "bend-hint"),
-        (None, "done", "check", "done"),
+        (Some(false), "nodes", icons::MOUSE_POINTER_2, "nodes-hint"),
+        (Some(true), "bend", icons::SPLINE, "bend-hint"),
+        (None, "done", icons::CHECK, "done"),
     ] {
         if mode.is_none() {
             bar = bar.child(div().w(px(1.)).h(px(20.)).bg(c.border));

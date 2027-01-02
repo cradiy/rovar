@@ -1,6 +1,6 @@
 use super::{
-    App, Canvas, Menu, alpha, button, center, field, heading, icon, layers, menu_button, row,
-    section, show, ui,
+    App, Canvas, Menu, alpha, button, center, field, heading, icon, icons, layers, menu_button,
+    row, section, show, ui,
 };
 use crate::export;
 use rovar_core::{
@@ -86,7 +86,7 @@ fn panel(app: App, cx: &mut Context<'_>, ids: &BTreeSet<usize>, scroll: ScrollHa
                 .child(heading("export-action").flex_1())
                 .child(ui::hint(
                     t("export-add"),
-                    button(cx, c, "plus", 15.)
+                    button(cx, c, icons::PLUS, 15.)
                         .size(px(26.))
                         .text_color(c.muted)
                         .on_click(move |cx| {
@@ -239,7 +239,7 @@ fn preset_row(app: App, cx: &mut Context<'_>, i: usize, media: Option<&str>) -> 
     ))
     .child(ui::hint(
         t("export-remove"),
-        button(cx, c, "minus", 15.)
+        button(cx, c, icons::MINUS, 15.)
             .size(px(24.))
             .text_color(c.muted)
             .on_click(move |cx| {
@@ -306,13 +306,7 @@ fn preview_control(app: App, cx: &mut Context<'_>, scroll: ScrollHandle) -> Div 
                 .h(px(24.))
                 .gap(px(6.))
                 .cursor_pointer()
-                .child(
-                    icon(
-                        open.map(|v| if *v { "chevron-down" } else { "chevron-right" }),
-                        12.,
-                    )
-                    .text_color(app.colors.muted),
-                )
+                .child(icon(open.map(|v| icons::disclosure(*v)), 12.).text_color(app.colors.muted))
                 .child(text(t("export-preview")))
                 .on_click(move |cx| {
                     let next = !*cx.read(open)?;

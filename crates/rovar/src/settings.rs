@@ -2,7 +2,7 @@ use crate::{
     app::App,
     chrome::{Frame, Mode},
     inspector::{field, typography},
-    ui::{self, Menu, Palette, alpha, center, icon, row},
+    ui::{self, Menu, Palette, alpha, center, icon, icons, row},
 };
 use rovar_core::text::SYSTEM_FONT;
 use rovar_i18n::{Language, t};
@@ -27,25 +27,25 @@ pub enum Section {
 }
 
 impl Section {
-    fn labels(self) -> (&'static str, &'static str, &'static str) {
+    fn labels(self) -> (solor::EmbeddedSvg, &'static str, &'static str) {
         match self {
             Self::General => (
-                "settings-2",
+                icons::SETTINGS_2,
                 "settings-general",
                 "settings-general-description",
             ),
             Self::Appearance => (
-                "palette",
+                icons::PALETTE,
                 "settings-appearance",
                 "settings-appearance-description",
             ),
             #[cfg(any(unix, windows))]
             Self::Ai => (
-                "sparkles",
+                icons::SPARKLES,
                 "settings-skill-title",
                 "settings-ai-description",
             ),
-            Self::About => ("info", "settings-about", "settings-about-description"),
+            Self::About => (icons::INFO, "settings-about", "settings-about-description"),
         }
     }
 }
@@ -172,7 +172,7 @@ fn apply_choice(app: App, cx: &mut Context<'_>, key: &str, value: &str) -> anyho
 #[cfg(any(target_os = "android", target_family = "wasm"))]
 fn phone_row(
     c: Palette,
-    glyph: &'static str,
+    glyph: solor::EmbeddedSvg,
     label: &'static str,
     value: impl Into<solor::TextContent>,
 ) -> Div {
@@ -192,7 +192,7 @@ fn phone_row(
                     .truncate(),
             ),
         )
-        .child(icon("chevron-right", 17.).text_color(c.muted))
+        .child(icon(icons::CHEVRON_RIGHT, 17.).text_color(c.muted))
 }
 
 #[cfg(any(target_os = "android", target_family = "wasm"))]
@@ -207,9 +207,9 @@ fn phone_choice(
     use crate::home::phone::{sheet, sheet_list, sheet_option};
     let c = app.colors;
     let glyph = if key == "language" {
-        "languages"
+        icons::LANGUAGES
     } else {
-        "palette"
+        icons::PALETTE
     };
     let selected = options
         .iter()
@@ -286,7 +286,7 @@ fn appearance(app: App, cx: &mut Context<'_>, window_mode: Mode) -> Div {
             .h(px(32.))
             .gap(px(8.))
             .child(text(family).flex_1().truncate())
-            .child(icon("chevron-down", 12.).text_color(c.muted));
+            .child(icon(icons::CHEVRON_DOWN, 12.).text_color(c.muted));
         content = content
             .child(
                 card(c)
@@ -379,7 +379,7 @@ fn about(app: App) -> Div {
             .child(
                 row()
                     .gap(px(13.))
-                    .child(solor::svg("rovar-mark").size(px(36.)).preserve_colors())
+                    .child(icon(icons::MARK, 36.).preserve_colors())
                     .child(info),
             )
             .child(
@@ -486,7 +486,7 @@ fn phone_preferences(app: App, cx: &Context<'_>) -> Div {
                 .child(theme)
                 .child(separator())
                 .child(
-                    phone_row(c, "info", "settings-about", env!("CARGO_PKG_VERSION"))
+                    phone_row(c, icons::INFO, "settings-about", env!("CARGO_PKG_VERSION"))
                         .on_click(move |cx| app.settings(cx, Section::About)),
                 ),
         )
@@ -508,7 +508,7 @@ pub(crate) fn phone(app: App, cx: &mut Context<'_>, wide: bool, page: Option<Sec
     });
     if page.is_some() {
         bar = bar.leading(
-            ui::button(cx, c, "arrow-left", 20.)
+            ui::button(cx, c, icons::ARROW_LEFT, 20.)
                 .size(px(44.))
                 .label(t("settings-back"))
                 .on_click(move |cx| app.back(cx)),
@@ -641,7 +641,7 @@ pub fn view(app: App, cx: &mut Context<'_>, frame: &Frame, _page: Section) -> Di
                 .border_b(px(1.))
                 .border_color(c.border)
                 .child(
-                    ui::button(cx, c, "arrow-left", 20.)
+                    ui::button(cx, c, icons::ARROW_LEFT, 20.)
                         .size(px(48.))
                         .label(t("settings-back"))
                         .on_click(move |cx| app.back(cx)),
@@ -653,7 +653,7 @@ pub fn view(app: App, cx: &mut Context<'_>, frame: &Frame, _page: Section) -> Di
             .gap(px(8.))
             .px(px(10.))
             .h(px(32.))
-            .child(icon("arrow-left", 16.))
+            .child(icon(icons::ARROW_LEFT, 16.))
             .child(text(t("settings-back")))
             .on_click(move |cx| app.back(cx));
         root.child(frame.bar(c, row().pl(px(16.)).child(back)))

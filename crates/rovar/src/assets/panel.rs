@@ -6,7 +6,7 @@ use super::{
 use crate::{
     app::{App, Studio},
     canvas, chrome, document, inspector,
-    ui::{self, alpha, button, center, icon, row, show},
+    ui::{self, alpha, button, center, icon, icons, row, show},
 };
 use rovar_core::{document::METADATA_LIMIT, geometry::point};
 use rovar_i18n::t;
@@ -59,23 +59,23 @@ impl Card {
             MenuItem::action(t("assets-insert"), move |cx| {
                 insert(app, cx, scope, &id, None)
             })
-            .icon("plus"),
+            .icon(icons::PLUS),
         ];
         if scope == Scope::Document {
             let id = self.id.clone();
             items.push(
                 MenuItem::action(t("component-edit-main"), move |cx| edit_main(app, cx, &id))
-                    .icon("pencil"),
+                    .icon(icons::PENCIL),
             );
             items.push(
-                prompt("component-save-local", "save", |_, id| {
+                prompt("component-save-local", icons::SAVE, |_, id| {
                     Prompt::Save(Some(id))
                 })
                 .disabled(app.state.map(|s| s.catalog.busy)),
             );
         }
-        items.push(prompt("rename", "pencil", Prompt::Rename));
-        items.push(prompt("delete", "trash-2", Prompt::Delete).destructive(true));
+        items.push(prompt("rename", icons::PENCIL, Prompt::Rename));
+        items.push(prompt("delete", icons::TRASH_2, Prompt::Delete).destructive(true));
         items
     }
 }
@@ -262,7 +262,7 @@ fn thumbnail(
         .rounded(px(6.))
         .overflow_hidden()
         .child(
-            icon("component", 21.)
+            icon(icons::COMPONENT, 21.)
                 .text_color(c.muted)
                 .display(image.map(|image| show(image.is_none()))),
         );
@@ -369,7 +369,7 @@ fn tile(app: App, cx: &mut Context<'_>, card: Card) -> Div {
             )
             .child(label)
             .child(
-                button(cx, c, "pencil", 14.)
+                button(cx, c, icons::PENCIL, 14.)
                     .size(px(24.))
                     .text_color(c.text)
                     .on_pointer_down(|_, _| Ok(()))
@@ -382,7 +382,7 @@ fn tile(app: App, cx: &mut Context<'_>, card: Card) -> Div {
             .justify_center()
             .gap(px(8.))
             .text_size(px(11.))
-            .child(icon("box", 20.).text_color(c.muted))
+            .child(icon(icons::BOX, 20.).text_color(c.muted))
             .child(text(t("assets-load-failed")).text_color(c.muted))
             .child(
                 center()
@@ -542,7 +542,7 @@ fn list(app: App, cx: &mut Context<'_>, query: Signal<String>, scope: Scope) -> 
                         .cursor_pointer()
                         .display(active.map(move |v| show(local || *v)))
                         .opacity(active.map(|v| if *v { 1. } else { 0.35 }))
-                        .child(icon("plus", 13.))
+                        .child(icon(icons::PLUS, 13.))
                         .child(text(t(if local {
                             "assets-save-selection"
                         } else {
@@ -596,7 +596,7 @@ fn list(app: App, cx: &mut Context<'_>, query: Signal<String>, scope: Scope) -> 
                 .gap(px(10.))
                 .display(count.map(|n| show(*n == 0)))
                 .when(local, |d| {
-                    d.child(icon("component", 30.).text_color(c.muted))
+                    d.child(icon(icons::COMPONENT, 30.).text_color(c.muted))
                 })
                 .child(
                     text(empty)
@@ -679,7 +679,7 @@ pub fn view(app: App, cx: &mut Context<'_>, cache: Rc<ui::panels::Cache>) -> Div
             .derived(cx, move |s| s.scope == scope)
             .expect("asset scope");
         scopes = scopes.child(
-            ui::segment(cx, c, selected, "", t(scope.key()))
+            ui::segment(cx, c, selected, None, t(scope.key()))
                 .text_size(px(11.))
                 .border(px(0.))
                 .h(px(28.))

@@ -1,6 +1,6 @@
 use crate::{
     app::{App, Studio},
-    ui::{self, Menu, Palette, alpha, center, icon, menu_button, row, show},
+    ui::{self, Menu, Palette, alpha, center, icon, icons, menu_button, row, show},
 };
 use rovar_i18n::t;
 use solor::{Context, Div, Rgba, Styled, component, div, px, text};
@@ -73,13 +73,13 @@ impl Stage {
         })
     }
 
-    fn mark(self) -> &'static str {
+    fn mark(self) -> solor::EmbeddedSvg {
         match self {
-            Self::Offline => "log-out",
-            Self::Removed | Self::Deleted | Self::Conflict | Self::Failed => "circle-alert",
-            Self::Syncing => "refresh-cw",
-            Self::Pending => "clock",
-            Self::Synced => "check",
+            Self::Offline => icons::LOG_OUT,
+            Self::Removed | Self::Deleted | Self::Conflict | Self::Failed => icons::CIRCLE_ALERT,
+            Self::Syncing => icons::REFRESH_CW,
+            Self::Pending => icons::CLOCK,
+            Self::Synced => icons::CHECK,
         }
     }
 
@@ -107,7 +107,7 @@ pub fn badge(app: App, cx: &mut Context<'_>) -> Div {
             .bg(hover.map(move |over| if *over { c.hover } else { c.surface }))
             .border_color(hover.map(move |over| alpha(c.accent, if *over { 136 } else { 64 })))
             .on_hover(move |v, cx| cx.set(hover, v))
-            .child(icon("cloud", 19.).text_color(c.accent))
+            .child(icon(icons::CLOUD, 19.).text_color(c.accent))
             .child(
                 center()
                     .absolute()
@@ -171,7 +171,7 @@ fn panel(app: App, status: Status, cx: &mut Context<'_>) -> Div {
                         .size(px(32.))
                         .bg(c.selected)
                         .rounded(px(9.))
-                        .child(icon("server", 17.).text_color(c.accent)),
+                        .child(icon(icons::SERVER, 17.).text_color(c.accent)),
                 )
                 .child(
                     div()

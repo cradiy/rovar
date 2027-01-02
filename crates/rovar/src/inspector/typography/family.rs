@@ -1,5 +1,5 @@
 use super::{App, field, properties};
-use crate::ui::{self, Menu, alpha, center, icon, menu_button, row};
+use crate::ui::{self, Menu, alpha, center, icon, icons, menu_button, row};
 use anyhow::Result;
 use rovar_core::{
     property::TextProperty,
@@ -82,7 +82,7 @@ fn font_item(
                 }),
         )
         .when(active, |el| {
-            el.child(icon("check", 14.).text_color(c.accent))
+            el.child(icon(icons::CHECK, 14.).text_color(c.accent))
         })
         .on_click(move |cx| choose(&family, cx))
 }
@@ -259,6 +259,6 @@ pub(super) fn font(app: App, cx: &mut Context<'_>) -> Div {
             .px(px(9.))
             .gap(px(6.))
             .child(text(label).font_family(family).truncate().flex_1())
-            .child(icon("chevron-down", 14.).text_color(c.muted)),
+            .child(icon(icons::CHEVRON_DOWN, 14.).text_color(c.muted)),
     )
 }

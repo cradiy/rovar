@@ -2,7 +2,7 @@ mod numbers;
 pub(super) use numbers::Value;
 
 use super::{
-    App, Canvas, Menu, button, canvas::Edit, center, field, heading, icon, menu_button, row,
+    App, Canvas, Menu, button, canvas::Edit, center, field, heading, icon, icons, menu_button, row,
     section, show, ui,
 };
 use rovar_core::{
@@ -38,7 +38,7 @@ pub(super) fn dimension(app: App, cx: &mut Context<'_>, axis: usize) -> Div {
         .child(menu_button(
             app,
             Menu::Sizing(axis),
-            button(cx, c, "chevron-down", 12.)
+            button(cx, c, icons::CHEVRON_DOWN, 12.)
                 .w(px(22.))
                 .display(mode.map(|m| show(m.is_some())))
                 .text_color(mode.map(move |v| {
@@ -80,7 +80,7 @@ fn toggle(app: App, enabled: bool) -> Div {
         .cursor_pointer()
         .text_size(px(11.))
         .text_color(app.colors.muted)
-        .child(icon(if enabled { "minus" } else { "plus" }, 13.))
+        .child(icon(if enabled { icons::MINUS } else { icons::PLUS }, 13.))
         .child(text(t(if enabled {
             "layout-disable"
         } else {
@@ -92,15 +92,15 @@ fn toggle(app: App, enabled: bool) -> Div {
 fn directions(app: App, cx: &mut Context<'_>, axis: Signal<Axis>) -> Div {
     let mut buttons = row().gap(px(6.));
     for (value, glyph, key) in [
-        (Axis::Horizontal, "arrow-right", "layout-horizontal"),
-        (Axis::Vertical, "arrow-down", "layout-vertical"),
-        (Axis::Grid, "grid-2x2", "layout-grid"),
+        (Axis::Horizontal, icons::ARROW_RIGHT, "layout-horizontal"),
+        (Axis::Vertical, icons::ARROW_DOWN, "layout-vertical"),
+        (Axis::Grid, icons::GRID_2X2, "layout-grid"),
     ] {
         let active = axis
             .derived(cx, move |a| *a == value)
             .expect("layout direction");
         buttons = buttons.child(
-            ui::segment(cx, app.colors, active, glyph, t(key))
+            ui::segment(cx, app.colors, active, Some(glyph), t(key))
                 .rounded(px(6.))
                 .h(px(28.))
                 .gap(px(4.))
@@ -130,7 +130,7 @@ fn alignment(app: App, cx: &mut Context<'_>, axis: Signal<Axis>, cross: bool) ->
         let glyph = axis
             .derived(cx, move |axis| {
                 let direction = usize::from((*axis == Axis::Vertical) != cross);
-                super::ALIGNMENTS[3 * direction + index].1
+                super::ALIGNMENTS[3 * direction + index].1.name()
             })
             .expect("alignment axis");
         let c = app.colors;
@@ -184,7 +184,7 @@ fn grid(app: App, cx: &mut Context<'_>) -> Div {
             .derived(cx, move |&v| v == value)
             .expect("column mode");
         widths = widths.child(
-            ui::segment(cx, c, active, "", t(key))
+            ui::segment(cx, c, active, None, t(key))
                 .flex_grow(0.)
                 .flex_basis(px(50.))
                 .h(px(26.))
@@ -215,7 +215,7 @@ fn grid(app: App, cx: &mut Context<'_>) -> Div {
         .derived(cx, |s| s.grid_guides)
         .expect("grid guides");
     let glyph = guides
-        .derived(cx, |&on| if on { "eye" } else { "eye-off" })
+        .derived(cx, |&on| icons::visibility(on))
         .expect("guide icon");
     div()
         .items_stretch()
@@ -259,7 +259,7 @@ fn panel(app: App, cx: &mut Context<'_>) -> Div {
         .expect("wrap lines");
     let c = app.colors;
     let glyph = wrap
-        .derived(cx, |&v| if v { "check" } else { "plus" })
+        .derived(cx, |&v| if v { icons::CHECK } else { icons::PLUS }.name())
         .expect("wrap icon");
     let body = section(app)
         .child(heading("auto-layout"))

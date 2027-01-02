@@ -165,7 +165,7 @@ impl Updates {
                             .size(px(44.))
                             .rounded(px(12.))
                             .bg(c.selected)
-                            .child(icon("download", 22.).text_color(c.accent)),
+                            .child(icon(ui::icons::DOWNLOAD, 22.).text_color(c.accent)),
                     )
                     .child(
                         text(self.status.map(Status::label))

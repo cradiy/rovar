@@ -245,7 +245,7 @@ fn midpoint(controls: Controls, cx: &mut Context<'_>, width: Rc<Cell<f32>>, inde
             .h(px(16.))
             .cursor(Cursor::EwResize)
             .on_hover(move |over, cx| cx.set(hover, over))
-            .child(icon("diamond", 11.).text_color(tint))
+            .child(icon(ui::icons::DIAMOND, 11.).text_color(tint))
             .on_pointer_down(move |event, cx| {
                 if !event.is_primary_action() || cx.read(drag)?.is_some() || width.get() <= 0. {
                     return Ok(());

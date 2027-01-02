@@ -4,7 +4,7 @@ use super::{App, Field, field, paints, picker, properties::selected};
 use crate::assets::Scope;
 use crate::{
     canvas::render::color,
-    ui::{self, alpha, button, center, icon, row, show},
+    ui::{self, alpha, button, center, icon, icons, row, show},
 };
 use anyhow::Result;
 pub(crate) use assets::color_assets;
@@ -266,7 +266,7 @@ fn card(browser: Browser, cx: &mut Context<'_>, id: String) -> Div {
                     .display(linked.map(|on| show(*on)))
                     .bg(c.panel)
                     .text_color(c.accent)
-                    .child(icon("check", 13.)),
+                    .child(icon(icons::CHECK, 13.)),
             ),
         )
         .child(text(label).truncate().text_size(px(11.)))
@@ -401,7 +401,7 @@ fn current(browser: Browser, cx: &mut Context<'_>) -> Div {
                 .on_click(move |cx| browser.begin(cx)),
         )
         .child(
-            button(cx, c, "x", 15.)
+            button(cx, c, icons::X, 15.)
                 .text_color(c.muted)
                 .display(browser.draft.map(|d| show(d.is_some())))
                 .on_click(move |cx| browser.cancel(cx)),

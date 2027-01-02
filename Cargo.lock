@@ -4508,6 +4508,7 @@ dependencies = [
  "serde_json",
  "solor",
  "solor-effects",
+ "solor-icons",
  "solor-io",
  "solor-media",
  "solor-media-backend",
@@ -5462,6 +5463,8 @@ version = "0.1.0"
 source = "git+https://github.com/cradiy/solor.git?rev=f4df827f375788cf3af12533f243638b9fe2bde9#f4df827f375788cf3af12533f243638b9fe2bde9"
 dependencies = [
  "anyhow",
+ "flate2",
+ "serde_json",
  "solor",
 ]
 

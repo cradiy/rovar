@@ -18,7 +18,7 @@ pub use status::{Status, badge, details};
 
 use crate::{
     app::App,
-    ui::{self, center, icon, row, show},
+    ui::{self, center, icon, icons, row, show},
 };
 use anyhow::Result;
 use rovar_i18n::t;
@@ -62,7 +62,7 @@ fn tabs<T: Copy + PartialEq + 'static>(
             let active = cx
                 .derived(move |r| Ok(*r.read(current)? == tab))
                 .expect("selected tab");
-            ui::segment(cx, app.colors, active, "", t(label)).on_click(move |cx| select(tab, cx))
+            ui::segment(cx, app.colors, active, None, t(label)).on_click(move |cx| select(tab, cx))
         }))
 }
 
@@ -378,7 +378,7 @@ impl Panel {
                 screen.parent().filter(|_| !cfg!(target_family = "wasm")),
                 |bar, back| {
                     bar.child(
-                        ui::button(cx, c, "arrow-left", 18.)
+                        ui::button(cx, c, icons::ARROW_LEFT, 18.)
                             .when(phone, |b| b.size(px(44.)))
                             .inert(self.busy)
                             .on_click(move |cx| self.show(cx, back.clone())),
@@ -412,7 +412,7 @@ impl Panel {
                     ),
             )
             .child(
-                ui::button(cx, c, "x", 17.)
+                ui::button(cx, c, icons::X, 17.)
                     .when(phone, |b| b.size(px(44.)))
                     .text_color(c.muted)
                     .on_click(move |cx| {
@@ -604,7 +604,7 @@ impl Panel {
                         .bg(hover.map(move |h| if *h { c.hover } else { c.panel }))
                         .on_hover(move |value, cx| cx.set(hover, value))
                         .cursor_pointer()
-                        .child(icon("plus", 16.).text_color(c.accent))
+                        .child(icon(icons::PLUS, 16.).text_color(c.accent))
                         .child(text(t("server-add")))
                         .on_click(move |cx| cx.set(add, true))
                 }))
@@ -621,7 +621,7 @@ impl Panel {
                                 .map(|h| show(*h >= PHONE_HINTS_HEIGHT)),
                         )
                     })
-                    .child(icon("laptop", 15.))
+                    .child(icon(icons::LAPTOP, 15.))
                     .child(text(t("server-local-available"))),
             )
     }
@@ -650,7 +650,7 @@ impl Panel {
                             .size(px(32.))
                             .rounded(px(9.))
                             .bg(c.selected)
-                            .child(icon("server", 16.).text_color(c.accent)),
+                            .child(icon(icons::SERVER, 16.).text_color(c.accent)),
                     )
                     .child(
                         div()
@@ -675,14 +675,14 @@ impl Panel {
                 row()
                     .gap(px(2.))
                     .child(
-                        ui::button(cx, c, "pencil", 15.)
+                        ui::button(cx, c, icons::PENCIL, 15.)
                             .text_color(c.muted)
                             .on_click(move |cx| {
                                 self.show(cx, Screen::Rename(cx.read(item)?.clone()))
                             }),
                     )
                     .child(
-                        ui::button(cx, c, "trash-2", 15.)
+                        ui::button(cx, c, icons::TRASH_2, 15.)
                             .text_color(c.muted)
                             .on_click(move |cx| {
                                 self.show(cx, Screen::Remove(cx.read(item)?.clone()))

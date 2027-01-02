@@ -91,7 +91,7 @@ pub(super) fn deleted_view(app: App, cx: &mut Context<'_>) -> Div {
                         .border(px(1.))
                         .border_color(c.border)
                         .bg(c.panel)
-                        .child(ui::icon("circle-alert", 16.).text_color(c.warning))
+                        .child(ui::icon(ui::icons::CIRCLE_ALERT, 16.).text_color(c.warning))
                         .child(text(t("server-document-deleted")).line_height(px(18.)))
                         .child(
                             ui::dialog_button("export-document")

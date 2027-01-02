@@ -27,7 +27,7 @@ use crate::{
     canvas,
     document::Canvas,
     layers,
-    ui::{self, Menu, alpha, button, center, empty, icon, menu_button, row, show},
+    ui::{self, Menu, alpha, button, center, empty, icon, icons, menu_button, row, show},
 };
 use field::number;
 pub(crate) use properties::{Field, Source};
@@ -63,10 +63,10 @@ fn title(app: App, cx: &mut Context<'_>, count: solor::Signal<usize>) -> Div {
         .state
         .derived(cx, |s| {
             let Some(e) = s.editor() else {
-                return ("layers", "", false);
+                return (icons::LAYERS, "", false);
             };
             let Some(id) = selected(e) else {
-                return ("layers", t("multi-selection"), false);
+                return (icons::LAYERS, t("multi-selection"), false);
             };
             if !e.multi_selection.is_empty() {
                 let label = match e.hierarchy.groups.get(&id).and_then(|g| g.boolean) {
@@ -74,7 +74,7 @@ fn title(app: App, cx: &mut Context<'_>, count: solor::Signal<usize>) -> Div {
                     None if e.selected_mask().is_some() => t("mask-group"),
                     None => t("group-selection"),
                 };
-                return ("layers", label, false);
+                return (icons::LAYERS, label, false);
             }
             let kind = if let Some(shape) = e.selected_shape() {
                 if shape.kind == ShapeKind::Bezier {
@@ -102,7 +102,7 @@ fn title(app: App, cx: &mut Context<'_>, count: solor::Signal<usize>) -> Div {
                 .bg(alpha(c.accent, 20))
                 .rounded(px(10.))
                 .text_color(c.accent)
-                .child(icon(selection.map(|s| s.0), 15.)),
+                .child(icon(selection.map(|s| s.0.name()), 15.)),
         )
         .child(
             text(selection.map(|s| SharedString::from(s.1)))
@@ -127,7 +127,7 @@ fn title(app: App, cx: &mut Context<'_>, count: solor::Signal<usize>) -> Div {
                         .on_hover(move |v, cx| cx.set(hover, v))
                         .bg(hover.map(move |&over| if over { c.border } else { solor::rgba(0) }))
                         .child(text(t("artboard")).text_size(px(13.)).font_weight(600))
-                        .child(icon("chevron-down", 12.).text_color(c.muted)),
+                        .child(icon(icons::CHEVRON_DOWN, 12.).text_color(c.muted)),
                 )),
         )
         .child(
@@ -138,7 +138,7 @@ fn title(app: App, cx: &mut Context<'_>, count: solor::Signal<usize>) -> Div {
         )
         .child(ui::hint(
             t("component-create"),
-            button(cx, c, "component", 16.)
+            button(cx, c, icons::COMPONENT, 16.)
                 .display(app.assets.can_create.map(|v| show(*v)))
                 .on_click(move |cx| crate::assets::create(app, cx)),
         ))
@@ -155,15 +155,15 @@ pub(crate) fn arrange(e: &mut Canvas, action: LayoutAction) {
     }
 }
 
-pub(crate) const ALIGNMENTS: [(&str, &str); 8] = [
-    ("align-left", "align-start-vertical"),
-    ("align-center-x", "align-center-vertical"),
-    ("align-right", "align-end-vertical"),
-    ("align-top", "align-start-horizontal"),
-    ("align-center-y", "align-center-horizontal"),
-    ("align-bottom", "align-end-horizontal"),
-    ("distribute-x", "columns-3"),
-    ("distribute-y", "rows-3"),
+pub(crate) const ALIGNMENTS: [(&str, solor::EmbeddedSvg); 8] = [
+    ("align-left", icons::ALIGN_START_VERTICAL),
+    ("align-center-x", icons::ALIGN_CENTER_VERTICAL),
+    ("align-right", icons::ALIGN_END_VERTICAL),
+    ("align-top", icons::ALIGN_START_HORIZONTAL),
+    ("align-center-y", icons::ALIGN_CENTER_HORIZONTAL),
+    ("align-bottom", icons::ALIGN_END_HORIZONTAL),
+    ("distribute-x", icons::COLUMNS_3),
+    ("distribute-y", icons::ROWS_3),
 ];
 
 fn alignments(app: App, cx: &mut Context<'_>) -> Div {
@@ -222,7 +222,7 @@ fn size_fields(app: App, cx: &mut Context<'_>) -> Div {
                     style.when(over, |s| s.bg(alpha(c.accent, 51)))
                 })
                 .child(icon(
-                    locked.map(|&on| if on { "link" } else { "unlink" }),
+                    locked.map(|&on| if on { icons::LINK } else { icons::UNLINK }.name()),
                     14.,
                 ))
                 .on_click(move |cx| {
@@ -314,7 +314,7 @@ fn corners(app: App, cx: &mut Context<'_>) -> Div {
                         .bg(c.workspace)
                         .rounded(px(6.))
                         .flex_shrink(0.);
-                    for (value, glyph) in [(false, "link"), (true, "scan")] {
+                    for (value, glyph) in [(false, icons::LINK), (true, icons::SCAN)] {
                         options = options.child(ui::hint(
                             t(if value {
                                 "corners-independent"
@@ -491,9 +491,9 @@ fn nodes(app: App, cx: &mut Context<'_>) -> Div {
                 cx,
                 app.nodes.map(|p| {
                     if p.is_some_and(|v| v.closed) {
-                        "link"
+                        icons::LINK.name()
                     } else {
-                        "unlink"
+                        icons::UNLINK.name()
                     }
                 }),
                 active,
@@ -539,7 +539,7 @@ fn design(app: App, cx: &mut Context<'_>) -> Div {
         .child_match(selection, move |&grouped| {
             Some(component(move |cx| match grouped {
                 Some((_, grouped)) => properties(app, cx, grouped),
-                None => empty(app.colors, "sliders-horizontal", t("inspector-empty")),
+                None => empty(app.colors, icons::SLIDERS_HORIZONTAL, t("inspector-empty")),
             }))
         })
 }
@@ -603,7 +603,7 @@ fn properties(app: App, cx: &mut Context<'_>, grouped: bool) -> Div {
                     .mb(px(6.))
                     .px(px(8.))
                     .gap(px(10.))
-                    .child(icon("pencil", 14.).text_color(c.muted))
+                    .child(icon(icons::PENCIL, 14.).text_color(c.muted))
                     .child(field::string(app, Name)),
             )
             .child(layout(app, cx))
@@ -652,7 +652,7 @@ pub fn sidebar(app: App, cx: &mut Context<'_>) -> Div {
     let mode_tab = |cx: &mut Context<'_>, is_proto| {
         let active = if is_proto { proto } else { designing };
         let label = t(if is_proto { "prototype" } else { "design" });
-        ui::segment(cx, c, active, "", label)
+        ui::segment(cx, c, active, None, label)
             .when(app.home.mobile(), |b| b.h(px(40.)))
             .bind_style(proto, true, move |&on, style| {
                 style.when(on, |s| {
@@ -705,7 +705,7 @@ pub fn sidebar(app: App, cx: &mut Context<'_>) -> Div {
                         )
                         .child(ui::hint(
                             t("collapse-properties"),
-                            button(cx, c, "chevrons-right", 16.)
+                            button(cx, c, icons::CHEVRONS_RIGHT, 16.)
                                 .size(px(if app.home.mobile() { 42. } else { 28. }))
                                 .text_color(c.muted)
                                 .on_click(move |cx| app.toggle_panel(Side::Right, cx)),
@@ -733,7 +733,7 @@ pub fn sidebar(app: App, cx: &mut Context<'_>) -> Div {
                                     .map(move |&over| alpha(c.accent, if over { 38 } else { 20 })))
                                 .text_color(c.accent)
                                 .opacity(presentable.map(|&ready| if ready { 1. } else { 0.4 }))
-                                .child(icon("play", 13.))
+                                .child(icon(icons::PLAY, 13.))
                                 .child(text(t("present")).text_size(px(11.)))
                                 .on_click(move |cx| crate::present::start(app, cx)),
                         ),

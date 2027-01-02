@@ -49,7 +49,7 @@ pub(super) fn menu(app: App) -> MenuItem {
         action(Tool::Video),
         action(Tool::Audio),
     ];
-    MenuItem::submenu(t("context-create"), items).icon("plus")
+    MenuItem::submenu(t("context-create"), items).icon(crate::ui::icons::PLUS)
 }
 
 fn insert(app: App, cx: &mut Context<'_>, tool: Tool) -> Result<()> {

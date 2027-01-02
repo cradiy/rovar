@@ -174,7 +174,7 @@ impl Spaces {
                             ),
                     )
                     .child(
-                        ui::button(cx, c, "x", 18.)
+                        ui::button(cx, c, ui::icons::X, 18.)
                             .text_color(c.muted)
                             .on_click(close),
                     )

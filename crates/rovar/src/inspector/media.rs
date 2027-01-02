@@ -1,4 +1,4 @@
-use super::{App, button, heading, row, section, selected, ui};
+use super::{App, button, heading, icons, row, section, selected, ui};
 use crate::{
     app::Studio,
     canvas::render::{origin, size},
@@ -151,23 +151,11 @@ pub(super) fn source(app: App, cx: &mut Context<'_>, id: usize, asset: &Asset) -
             })))
         })
         .expect("playback position");
-    let play = current
-        .derived(cx, |s| {
-            if s.is_some_and(|v| v.playing) {
-                "pause"
-            } else {
-                "play"
-            }
-        })
+    let playing = current
+        .derived(cx, |s| s.is_some_and(|v| v.playing))
         .expect("playback action");
-    let mute = current
-        .derived(cx, |s| {
-            if s.is_some_and(|v| v.muted) {
-                "volume-x"
-            } else {
-                "volume-2"
-            }
-        })
+    let muted = current
+        .derived(cx, |s| s.is_some_and(|v| v.muted))
         .expect("mute action");
     let loading = current
         .derived(cx, |s| s.is_some_and(|v| v.loading))
@@ -183,8 +171,8 @@ pub(super) fn source(app: App, cx: &mut Context<'_>, id: usize, asset: &Asset) -
                         .size(px(30.))
                         .child(ui::spinner(c, t("video-loading")));
                 }
-                let title = play.map(|name| {
-                    SharedString::from(t(if *name == "pause" {
+                let title = playing.map(|&playing| {
+                    SharedString::from(t(if playing {
                         "prototype-media-pause"
                     } else {
                         "play"
@@ -192,8 +180,13 @@ pub(super) fn source(app: App, cx: &mut Context<'_>, id: usize, asset: &Asset) -
                 });
                 ui::center().child(ui::hint(
                     title,
-                    button(cx, c, play, 16.)
-                        .on_click(move |cx| command(app, cx, id, MediaCommand::Toggle)),
+                    button(
+                        cx,
+                        c,
+                        playing.map(|&on| if on { icons::PAUSE } else { icons::PLAY }.name()),
+                        16.,
+                    )
+                    .on_click(move |cx| command(app, cx, id, MediaCommand::Toggle)),
                 ))
             }))
         })
@@ -201,15 +194,28 @@ pub(super) fn source(app: App, cx: &mut Context<'_>, id: usize, asset: &Asset) -
             ui::center()
                 .display(ready.map(|&v| ui::show(v)))
                 .child(ui::hint(
-                    mute.map(|name| {
-                        SharedString::from(t(if *name == "volume-x" {
+                    muted.map(|&muted| {
+                        SharedString::from(t(if muted {
                             "prototype-media-unmute"
                         } else {
                             "prototype-media-mute"
                         }))
                     }),
-                    button(cx, c, mute, 16.).on_click(move |cx| {
-                        let muted = cx.read(current)?.is_some_and(|s| s.muted);
+                    button(
+                        cx,
+                        c,
+                        muted.map(|&off| {
+                            if off {
+                                icons::VOLUME_X
+                            } else {
+                                icons::VOLUME_2
+                            }
+                            .name()
+                        }),
+                        16.,
+                    )
+                    .on_click(move |cx| {
+                        let muted = *cx.read(muted)?;
                         command(
                             app,
                             cx,

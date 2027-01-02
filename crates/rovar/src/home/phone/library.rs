@@ -5,13 +5,11 @@ use crate::{
         Section, sort,
         workspace::{self, PHONE_RAIL},
     },
-    ui::{button, center, icon, row, show},
+    ui::{button, center, icon, icons, row, show},
 };
 use rovar_i18n::t;
 use solor::{Context, Div, SharedString, Styled, component, div, px, rgba, text};
-use solor_widgets::{
-    IconSource, NavigationBar, NavigationBarItem, NavigationRail, NavigationRailItem,
-};
+use solor_widgets::{NavigationBar, NavigationBarItem, NavigationRail, NavigationRailItem};
 
 #[derive(Clone, Copy, PartialEq)]
 enum Tab {
@@ -20,10 +18,10 @@ enum Tab {
     Settings,
 }
 
-const TABS: [(Tab, &str, &str); 3] = [
-    (Tab::Home, "house", "phone-home"),
-    (Tab::Workspace, "folder", "phone-workspace"),
-    (Tab::Settings, "settings", "settings"),
+const TABS: [(Tab, solor::EmbeddedSvg, &str); 3] = [
+    (Tab::Home, icons::HOUSE, "phone-home"),
+    (Tab::Workspace, icons::FOLDER, "phone-workspace"),
+    (Tab::Settings, icons::SETTINGS, "settings"),
 ];
 
 const BAR_HEIGHT: f32 = 72.;
@@ -73,9 +71,7 @@ pub(crate) fn navigation(app: App, cx: &mut Context<'_>, body: Div, wide: bool) 
         });
     let root = div().flex_1().min_h(px(0.)).items_stretch().bg(c.panel);
     if wide {
-        let items = TABS.map(|(s, glyph, label)| {
-            NavigationRailItem::new(s, t(label)).icon(IconSource::svg(glyph))
-        });
+        let items = TABS.map(|(s, glyph, label)| NavigationRailItem::new(s, t(label)).icon(glyph));
         let rail = NavigationRail::new(selected, items)
             .header(spaces::trigger(app, cx, true))
             .style_with(move |s| {
@@ -114,8 +110,7 @@ pub(crate) fn navigation(app: App, cx: &mut Context<'_>, body: Div, wide: bool) 
             .child(body);
     }
 
-    let items = TABS
-        .map(|(s, glyph, label)| NavigationBarItem::new(s, t(label)).icon(IconSource::svg(glyph)));
+    let items = TABS.map(|(s, glyph, label)| NavigationBarItem::new(s, t(label)).icon(glyph));
     let bar = NavigationBar::new(selected, items)
         .style_with(move |s| {
             s.height = px(BAR_HEIGHT);
@@ -158,7 +153,7 @@ fn brand() -> Div {
         .flex_1()
         .h(px(48.))
         .gap(px(10.))
-        .child(solor::svg("rovar-mark").size(px(30.)).preserve_colors())
+        .child(icon(icons::MARK, 30.).preserve_colors())
         .child(text("Rovar").font_weight(650).text_size(px(21.)))
 }
 
@@ -189,9 +184,11 @@ fn shortcuts(app: App, wide: bool) -> Div {
     };
     row()
         .gap(px(if wide { 6. } else { 12. }))
-        .child(action("folder-open", "phone-open", true).on_click(move |cx| app.choose_file(cx)))
         .child(
-            action("play", "home-from-frames", false)
+            action(icons::FOLDER_OPEN, "phone-open", true).on_click(move |cx| app.choose_file(cx)),
+        )
+        .child(
+            action(icons::PLAY, "home-from-frames", false)
                 .on_click(move |cx| app.home.navigate(app, cx, Section::Frames)),
         )
 }
@@ -206,7 +203,7 @@ fn heading(app: App, cx: &mut Context<'_>, section: Section, wide: bool) -> Div 
             .gap(px(9.))
             .when(section == Section::Frames, |r| {
                 r.child(
-                    button(cx, c, "arrow-left", 21.)
+                    button(cx, c, icons::ARROW_LEFT, 21.)
                         .size(px(44.))
                         .label(t("phone-home"))
                         .on_click(move |cx| files.back(app, cx).map(|_| ())),
@@ -237,14 +234,14 @@ fn heading(app: App, cx: &mut Context<'_>, section: Section, wide: bool) -> Div 
     }
     let actions = row().when(matches!(section, Section::Files(_)), |r| {
         r.child(
-            button(cx, c, "folder-open", 20.)
+            button(cx, c, icons::FOLDER_OPEN, 20.)
                 .size(px(44.))
                 .rounded(px(22.))
                 .label(t("open-document"))
                 .on_click(move |cx| app.choose_file(cx)),
         )
         .child(
-            button(cx, c, "folder-plus", 20.)
+            button(cx, c, icons::FOLDER_PLUS, 20.)
                 .size(px(44.))
                 .label(t("folder-new"))
                 .on_click(move |cx| files.prompts.create(app, cx)),
@@ -280,7 +277,7 @@ pub(in crate::home) fn list_heading(app: App, cx: &mut Context<'_>, section: Sec
 pub(in crate::home) fn header(app: App, cx: &mut Context<'_>, section: Section, wide: bool) -> Div {
     let c = app.colors;
     let files = app.home;
-    let search = button(cx, c, "search", 21.)
+    let search = button(cx, c, icons::SEARCH, 21.)
         .size(px(44.))
         .label(t("home-search-library"))
         .on_click(move |cx| cx.set(files.searching, true));
@@ -317,7 +314,7 @@ pub(in crate::home) fn header(app: App, cx: &mut Context<'_>, section: Section, 
                         .h(px(height))
                         .gap(px(4.))
                         .child(
-                            button(cx, c, "arrow-left", 21.)
+                            button(cx, c, icons::ARROW_LEFT, 21.)
                                 .size(px(44.))
                                 .label(t("cancel"))
                                 .on_click(move |cx| files.back(app, cx).map(|_| ())),

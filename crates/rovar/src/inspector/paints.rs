@@ -1,5 +1,5 @@
 use super::{App, Canvas, Field, field, picker, properties, section as card};
-use crate::ui::{Menu, alpha, button, hint, row, show};
+use crate::ui::{Menu, alpha, button, hint, icons, row, show};
 use rovar_core::{
     paint::{FillMode, rgb},
     property::Property::*,
@@ -95,7 +95,7 @@ pub fn section(app: App, cx: &mut Context<'_>, stroke: bool) -> Div {
                         header = header.child(picker::trigger(
                             app,
                             Menu::Styles(stroke),
-                            button(cx, c, "palette", 15.).size(px(26.)).text_color(
+                            button(cx, c, icons::PALETTE, 15.).size(px(26.)).text_color(
                                 linked.map(move |on| if *on { c.accent } else { c.muted }),
                             ),
                         ));
@@ -115,38 +115,45 @@ pub fn section(app: App, cx: &mut Context<'_>, stroke: bool) -> Div {
                                 }
                             };
                             header = header.child(
-                                button(cx, c, if up { "chevron-up" } else { "chevron-down" }, 15.)
-                                    .size(px(24.))
-                                    .text_color(c.muted)
-                                    .disabled(current.map(move |f| !allowed(f)))
-                                    .opacity(
-                                        current.map(move |f| if allowed(f) { 1. } else { 0.3 }),
-                                    )
-                                    .on_click(move |cx| {
-                                        let from = cx.read(current)?.index;
-                                        let to = if up { from + 1 } else { from.saturating_sub(1) };
-                                        app.edit(cx, |e| {
-                                            if !(stack.start..stack.end).contains(&to) || from == to
-                                            {
-                                                return;
-                                            }
-                                            if let Some(shape) = e.selected_paint_shape() {
-                                                e.edit_shape_at(shape.id, |s| {
-                                                    s.swap_paints(stroke, from, to)
-                                                });
-                                            } else {
-                                                e.edit_board(None, |b| b.swap_fills(from, to));
-                                            }
-                                        })?;
-                                        app.paint.activate(app, cx, Field::layer(stroke, to))
-                                    }),
+                                button(
+                                    cx,
+                                    c,
+                                    if up {
+                                        icons::CHEVRON_UP
+                                    } else {
+                                        icons::CHEVRON_DOWN
+                                    },
+                                    15.,
+                                )
+                                .size(px(24.))
+                                .text_color(c.muted)
+                                .disabled(current.map(move |f| !allowed(f)))
+                                .opacity(current.map(move |f| if allowed(f) { 1. } else { 0.3 }))
+                                .on_click(move |cx| {
+                                    let from = cx.read(current)?.index;
+                                    let to = if up { from + 1 } else { from.saturating_sub(1) };
+                                    app.edit(cx, |e| {
+                                        if !(stack.start..stack.end).contains(&to) || from == to {
+                                            return;
+                                        }
+                                        if let Some(shape) = e.selected_paint_shape() {
+                                            e.edit_shape_at(shape.id, |s| {
+                                                s.swap_paints(stroke, from, to)
+                                            });
+                                        } else {
+                                            e.edit_board(None, |b| b.swap_fills(from, to));
+                                        }
+                                    })?;
+                                    app.paint.activate(app, cx, Field::layer(stroke, to))
+                                }),
                             );
                         }
                     }
                     if !stack.text {
-                        header =
-                            header.child(button(cx, c, "plus", 16.).text_color(c.muted).on_click(
-                                move |cx| {
+                        header = header.child(
+                            button(cx, c, icons::PLUS, 16.)
+                                .text_color(c.muted)
+                                .on_click(move |cx| {
                                     let mut index = 0;
                                     app.edit(cx, |e| {
                                         index = if let Some(shape) = e.selected_paint_shape() {
@@ -157,8 +164,8 @@ pub fn section(app: App, cx: &mut Context<'_>, stroke: bool) -> Div {
                                         .unwrap_or_default();
                                     })?;
                                     app.paint.activate(app, cx, Field::layer(stroke, index))
-                                },
-                            ));
+                                }),
+                        );
                     }
                     let mut section = card(app).child(header);
                     for i in (stack.start..stack.end).rev() {
@@ -199,29 +206,19 @@ fn paint(app: App, cx: &mut Context<'_>, field: Field, stack: Stack) -> Div {
             if stack.text { Row::Text } else { Row::Layer },
         ));
     if !stack.text {
-        let visibility = app
+        let hidden = app
             .state
             .derived(cx, move |s| {
-                if s.editor()
+                s.editor()
                     .and_then(|e| field.paint(e))
                     .is_some_and(|p| p.hidden)
-                {
-                    "eye-off"
-                } else {
-                    "eye"
-                }
             })
             .expect("paint visibility");
         entry = entry
             .child(hint(
-                visibility.map(|v| {
-                    SharedString::from(t(if *v == "eye-off" {
-                        "paint-enable"
-                    } else {
-                        "paint-hide"
-                    }))
-                }),
-                button(cx, c, visibility, 15.)
+                hidden
+                    .map(|v| SharedString::from(t(if *v { "paint-enable" } else { "paint-hide" }))),
+                button(cx, c, hidden.map(|v| icons::visibility(!*v)), 15.)
                     .size(px(26.))
                     .ml(px(2.))
                     .text_color(c.muted)
@@ -242,7 +239,7 @@ fn paint(app: App, cx: &mut Context<'_>, field: Field, stack: Stack) -> Div {
                     }),
             ))
             .child(
-                button(cx, c, "minus", 15.)
+                button(cx, c, icons::MINUS, 15.)
                     .size(px(26.))
                     .text_color(c.muted)
                     .on_click(move |cx| {
@@ -280,9 +277,9 @@ fn stroke_controls(app: App, cx: &mut Context<'_>, field: Field, alignable: bool
         return controls;
     }
     for (align, name, label) in [
-        (Inside, "arrow-down-to-line", "stroke-inside"),
-        (Center, "minus", "stroke-center"),
-        (Outside, "arrow-up-from-line", "stroke-outside"),
+        (Inside, icons::ARROW_DOWN_TO_LINE, "stroke-inside"),
+        (Center, icons::MINUS, "stroke-center"),
+        (Outside, icons::ARROW_UP_FROM_LINE, "stroke-outside"),
     ] {
         controls = controls.child(hint(
             t(label),
@@ -313,7 +310,7 @@ pub fn highlight(app: App, cx: &mut Context<'_>) -> Div {
         })
         .expect("text highlight");
     let symbol = enabled
-        .derived(cx, |v| if *v { "minus" } else { "plus" })
+        .derived(cx, |v| if *v { icons::MINUS } else { icons::PLUS }.name())
         .expect("highlight icon");
     card(app)
         .display(

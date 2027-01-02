@@ -11,7 +11,7 @@ type Activate = Rc<dyn Fn(&mut Context<'_>) -> Result<()>>;
 /// and phone sheets. Only the presentation changes with the device.
 pub(crate) struct FileAction {
     pub(super) label: &'static str,
-    pub(super) glyph: &'static str,
+    pub(super) glyph: solor::EmbeddedSvg,
     pub(super) activate: Activate,
     pub(super) destructive: bool,
     pub(super) disabled: Property<bool>,
@@ -20,7 +20,7 @@ pub(crate) struct FileAction {
 impl FileAction {
     pub(crate) fn new(
         label: &'static str,
-        glyph: &'static str,
+        glyph: solor::EmbeddedSvg,
         activate: impl Fn(&mut Context<'_>) -> Result<()> + 'static,
     ) -> Self {
         Self {

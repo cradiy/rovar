@@ -2,7 +2,7 @@ use super::{App, Field, field};
 use crate::{
     document::Asset,
     media,
-    ui::{alpha, center, icon, row, segment},
+    ui::{alpha, center, icon, icons, row, segment},
 };
 use anyhow::Result;
 use rovar_core::{
@@ -109,7 +109,7 @@ pub(super) fn view(app: App, cx: &mut Context<'_>, field: Field) -> Div {
                     .is_some_and(|i| i.fit == fit)
             })
             .expect("image fit");
-        modes = modes.child(segment(cx, c, active, "", t(label)).on_click(move |cx| {
+        modes = modes.child(segment(cx, c, active, None, t(label)).on_click(move |cx| {
             app.edit(cx, |e| {
                 field.edit(e, |s| s.image_fill.fit = fit, |b| b.image_fill.fit = fit)
             })
@@ -152,7 +152,7 @@ pub(super) fn view(app: App, cx: &mut Context<'_>, field: Field) -> Div {
                         .bg(c.selected)
                         .cursor_pointer()
                         .disabled(loading)
-                        .child(icon("image", 16.))
+                        .child(icon(icons::IMAGE, 16.))
                         .child(text(caption))
                         .on_click(move |cx| import(app, field, loading, cx)),
                 )

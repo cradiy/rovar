@@ -11,7 +11,7 @@ use crate::{
     canvas::{self, render},
     document::{Asset, Canvas, Tab},
     home::frames::Board,
-    ui::{button, center, icon, row},
+    ui::{button, center, icon, icons, row},
 };
 use anyhow::Result;
 use rovar_core::{
@@ -161,7 +161,7 @@ impl Launch {
             .bg(app.colors.workspace)
             .child(crate::ui::loading(app.colors, cx))
             .child(
-                button(cx, app.colors, "x", 18.)
+                button(cx, app.colors, icons::X, 18.)
                     .absolute()
                     .top(px(14.))
                     .right(px(14.))
@@ -630,7 +630,7 @@ fn animate(
 fn toolbar(app: App, cx: &mut Context<'_>, motion: &SnapshotTransition) -> Div {
     let c = app.colors;
     let touch = app.home.mobile();
-    let control = |cx: &mut Context<'_>, glyph: &'static str, label: &'static str| {
+    let control = |cx: &mut Context<'_>, glyph: solor::EmbeddedSvg, label: &'static str| {
         button(cx, c, glyph, if touch { 19. } else { 16. })
             .label(t(label))
             .when(touch, |b| b.size(px(44.)))
@@ -660,16 +660,16 @@ fn toolbar(app: App, cx: &mut Context<'_>, motion: &SnapshotTransition) -> Div {
             Ok((SharedString::from(name), can_back))
         })
         .expect("presentation title and history");
-    let previous = control(cx, "arrow-left", "prototype-back")
+    let previous = control(cx, icons::ARROW_LEFT, "prototype-back")
         .disabled(frame.map(|f| !f.1))
         .on_click(move |cx| animate(app, cx, &back, Transition::Instant, Player::previous));
-    let restart = control(cx, "rotate-ccw", "prototype-restart").on_click(move |cx| {
+    let restart = control(cx, icons::ROTATE_CCW, "prototype-restart").on_click(move |cx| {
         restart.cancel(cx)?;
         start(app, cx)
     });
-    let close = control(cx, "x", "close").on_click(move |cx| stop(app, cx, &close));
+    let close = control(cx, icons::X, "close").on_click(move |cx| stop(app, cx, &close));
     #[cfg(target_os = "android")]
-    let fullscreen = control(cx, "scan", "menu-fullscreen").on_click(move |cx| {
+    let fullscreen = control(cx, icons::SCAN, "menu-fullscreen").on_click(move |cx| {
         cx.update_in_place(app.player, |p| {
             if let Some(p) = p {
                 p.fullscreen = true;
@@ -729,7 +729,7 @@ fn toolbar(app: App, cx: &mut Context<'_>, motion: &SnapshotTransition) -> Div {
                         .size(px(24.))
                         .rounded(px(6.))
                         .bg(c.selected)
-                        .child(icon("play", 12.).text_color(c.accent)),
+                        .child(icon(icons::PLAY, 12.).text_color(c.accent)),
                 )
                 .child(title.font_weight(500)),
         );

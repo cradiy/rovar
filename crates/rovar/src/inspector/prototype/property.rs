@@ -97,7 +97,7 @@ impl Step {
             let pick = if let Some(glyph) = label.strip_prefix('@') {
                 field::choice(app, cx, glyph, active).flex_1()
             } else {
-                ui::segment(cx, c, active, "", t(label))
+                ui::segment(cx, c, active, None, t(label))
                     .h(px(26.))
                     .text_size(px(11.))
                     .rounded(px(5.))
@@ -213,7 +213,7 @@ impl Step {
                     .overflow_hidden(),
             )
             .child(text(label).truncate().flex_1())
-            .child(icon("chevron-down", 12.).text_color(app.colors.muted));
+            .child(icon(icons::CHEVRON_DOWN, 12.).text_color(app.colors.muted));
         crate::inspector::picker::trigger(app, ui::Menu::Picker(field), preview)
     }
 
@@ -343,7 +343,7 @@ fn picker(
         .cursor_pointer()
         .track_anchor(anchor)
         .child(content)
-        .child(icon("chevron-down", 12.).text_color(app.colors.muted))
+        .child(icon(icons::CHEVRON_DOWN, 12.).text_color(app.colors.muted))
         .on_click(move |cx| cx.set(open, !*cx.read(open)?))
         .overlay(overlay)
 }

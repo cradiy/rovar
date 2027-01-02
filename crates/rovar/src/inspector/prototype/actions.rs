@@ -4,17 +4,17 @@ use presentation::{
     property::{Boolean, Property},
 };
 
-pub(super) fn label(action: &Action) -> (&'static str, &'static str) {
+pub(super) fn label(action: &Action) -> (&'static str, solor::EmbeddedSvg) {
     match action {
-        Action::SetProperty { .. } => ("prototype-set-property", "sliders-horizontal"),
-        Action::ChangeVariant { .. } => ("prototype-variant-action", "diamond"),
-        Action::Navigate { .. } => ("prototype-navigate", "arrow-right"),
-        Action::OpenOverlay { .. } => ("prototype-open-overlay", "copy"),
-        Action::CloseOverlay => ("prototype-close-overlay", "x"),
-        Action::Back => ("prototype-back", "arrow-left"),
-        Action::ScrollTo { .. } => ("prototype-scroll-to", "arrow-down-to-line"),
-        Action::Media { .. } => ("prototype-media-control", "play"),
-        Action::Multiple { .. } => ("prototype-actions", "plus"),
+        Action::SetProperty { .. } => ("prototype-set-property", icons::SLIDERS_HORIZONTAL),
+        Action::ChangeVariant { .. } => ("prototype-variant-action", icons::DIAMOND),
+        Action::Navigate { .. } => ("prototype-navigate", icons::ARROW_RIGHT),
+        Action::OpenOverlay { .. } => ("prototype-open-overlay", icons::COPY),
+        Action::CloseOverlay => ("prototype-close-overlay", icons::X),
+        Action::Back => ("prototype-back", icons::ARROW_LEFT),
+        Action::ScrollTo { .. } => ("prototype-scroll-to", icons::ARROW_DOWN_TO_LINE),
+        Action::Media { .. } => ("prototype-media-control", icons::PLAY),
+        Action::Multiple { .. } => ("prototype-actions", icons::PLUS),
     }
 }
 
@@ -163,7 +163,7 @@ impl Panel {
             .derived(cx, move |s| {
                 s.editor()
                     .and_then(|e| self.steps(e).get(index))
-                    .map_or(("prototype-none", "plus"), label)
+                    .map_or(("prototype-none", icons::PLUS), label)
             })
             .expect("action type");
         let summary = state
@@ -196,7 +196,7 @@ impl Panel {
                 })
             })
             .expect("action background");
-        let symbol = kind.derived(cx, |kind| kind.1).expect("action icon");
+        let symbol = kind.derived(cx, |kind| kind.1.name()).expect("action icon");
         self.anchor(
             row()
                 .h(px(56.))
@@ -311,7 +311,9 @@ impl Panel {
                         yes.then(|| {
                             component(move |cx| {
                                 self.anchor(
-                                    button(cx, c, "plus", 15.).size(px(26.)).text_color(c.muted),
+                                    button(cx, c, icons::PLUS, 15.)
+                                        .size(px(26.))
+                                        .text_color(c.muted),
                                     Popup::Add,
                                 )
                             })
@@ -327,7 +329,7 @@ impl Panel {
                             .bg(c.input)
                             .text_color(c.accent)
                             .gap(px(8.))
-                            .child(icon("plus", 14.))
+                            .child(icon(icons::PLUS, 14.))
                             .child(text(t("prototype-add-action"))),
                         Popup::Add,
                     )

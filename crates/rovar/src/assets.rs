@@ -12,6 +12,7 @@ use crate::{
     canvas,
     document::{self, Canvas},
     layers,
+    ui::icons,
 };
 use anyhow::{Context as _, Result};
 use rovar_core::{
@@ -270,7 +271,7 @@ pub fn component_actions(app: App, e: &Canvas, inactive: Option<usize>, items: &
     if e.can_create_component() {
         items.push(
             MenuItem::action(t("component-create"), move |cx| create(app, cx))
-                .icon("component")
+                .icon(icons::COMPONENT)
                 .disabled(app.assets.can_create.map(|enabled| !enabled)),
         );
     }
@@ -284,7 +285,7 @@ pub fn component_actions(app: App, e: &Canvas, inactive: Option<usize>, items: &
         let id = binding.component.clone();
         items.push(
             MenuItem::action(t("component-edit-main"), move |cx| edit_main(app, cx, &id))
-                .icon("pencil"),
+                .icon(icons::PENCIL),
         );
         items.push(
             MenuItem::action(t("component-reset"), move |cx| {
@@ -299,7 +300,7 @@ pub fn component_actions(app: App, e: &Canvas, inactive: Option<usize>, items: &
                     Ok(true)
                 })
             })
-            .icon("rotate-cw")
+            .icon(icons::ROTATE_CW)
             .disabled(app.state.map(|s| {
                 selected(s).is_none_or(|(root, b)| {
                     b.master
@@ -321,7 +322,7 @@ pub fn component_actions(app: App, e: &Canvas, inactive: Option<usize>, items: &
                 Ok(e.detach_component(root))
             })
         })
-        .icon("unlink")
+        .icon(icons::UNLINK)
         .disabled(app.state.map(|s| selected(s).is_none())),
     );
 }

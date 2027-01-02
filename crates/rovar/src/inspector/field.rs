@@ -3,7 +3,7 @@ use super::properties::{self, Field, selected};
 use crate::{
     app::{App, Studio, WorkspaceShortcut},
     document::Canvas,
-    ui::{self, row},
+    ui::{self, icons, row},
 };
 use rovar_core::property::Property;
 use rovar_i18n::{message, t};
@@ -388,17 +388,17 @@ pub fn inline_number(app: App, kind: impl Into<Field>, label: &'static str) -> D
 fn scalar(app: App, field: Field, label: &'static str) -> Div {
     let c = app.colors;
     let glyph = match field.property {
-        Property::Rotation => Some("rotate-cw"),
-        Property::Radius => Some("radius"),
+        Property::Rotation => Some(icons::ROTATE_CW),
+        Property::Radius => Some(icons::RADIUS),
         Property::Corner(which) => Some(
             [
-                "corner-up-left",
-                "corner-up-right",
-                "corner-down-right",
-                "corner-down-left",
+                icons::CORNER_UP_LEFT,
+                icons::CORNER_UP_RIGHT,
+                icons::CORNER_DOWN_RIGHT,
+                icons::CORNER_DOWN_LEFT,
             ][which.index()],
         ),
-        Property::StrokeWidth => Some("minus"),
+        Property::StrokeWidth => Some(icons::MINUS),
         _ => None,
     };
     let title = number_label(field.property, label);

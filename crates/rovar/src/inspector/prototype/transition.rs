@@ -43,7 +43,7 @@ pub(super) fn summary(p: Panel) -> Div {
                     .rounded(px(7.))
                     .bg(c.input)
                     .child(text(description).flex_1().text_size(px(11.)).truncate())
-                    .child(icon("chevron-down", 12.).text_color(c.muted)),
+                    .child(icon(icons::CHEVRON_DOWN, 12.).text_color(c.muted)),
                 Popup::Transition,
             ),
         )
@@ -105,7 +105,7 @@ fn timing(
         )
     });
     let c = app.colors;
-    let trigger = button(cx, c, "chevron-down", 12.).text_color(c.muted);
+    let trigger = button(cx, c, icons::CHEVRON_DOWN, 12.).text_color(c.muted);
     let presets = DropdownMenu::custom(items.into(), move |menu| {
         trigger.on_click(move |cx| menu.toggle(cx))
     })

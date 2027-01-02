@@ -5,7 +5,7 @@ use super::{App, Field, field, paints, properties::selected, styles};
 use crate::{
     canvas::render::color,
     document::Canvas,
-    ui::{Menu, alpha, button, popup, row},
+    ui::{Menu, alpha, button, icons, popup, row},
 };
 use anyhow::Result;
 use rovar_core::paint::{FillMode, Rgba};
@@ -286,7 +286,7 @@ pub(super) fn trigger(app: App, menu: Menu, el: Div) -> Div {
 }
 
 pub(super) fn close(app: App, cx: &mut Context<'_>) -> Div {
-    button(cx, app.colors, "x", 15.)
+    button(cx, app.colors, icons::X, 15.)
         .text_color(app.colors.muted)
         .on_click(move |cx| app.paint.dismiss(app, cx))
 }
@@ -402,10 +402,10 @@ fn view(app: App, cx: &mut Context<'_>, field: Field) -> Div {
         .border_b(px(1.))
         .border_color(c.border);
     for (kind, icon_name, allowed) in [
-        (Mode::Solid, "paint-bucket", true),
-        (Mode::Gradient, "blend", !field.solid_only()),
-        (Mode::Image, "image", image_allowed),
-        (Mode::Points, "palette", points_allowed),
+        (Mode::Solid, icons::PAINT_BUCKET, true),
+        (Mode::Gradient, icons::BLEND, !field.solid_only()),
+        (Mode::Image, icons::IMAGE, image_allowed),
+        (Mode::Points, icons::PALETTE, points_allowed),
     ] {
         if !allowed {
             continue;

@@ -1,4 +1,4 @@
-use super::{App, Menu, field, icon, menu_button, row, show};
+use super::{App, Menu, field, icon, icons, menu_button, row, show};
 use crate::{
     canvas::{self, Zoom},
     ui,
@@ -54,10 +54,10 @@ pub(super) fn floating(app: App, cx: &mut Context<'_>, presentable: solor::Signa
         bar.child(
             button(Zoom::Fit)
                 .label(t("zoom-fit"))
-                .child(icon("scan", 18.)),
+                .child(icon(icons::SCAN, 18.)),
         )
         .child(
-            ui::button(cx, c, "play", 18.)
+            ui::button(cx, c, icons::PLAY, 18.)
                 .label(t("present"))
                 .size(px(40.))
                 .text_color(c.accent)
@@ -94,7 +94,7 @@ pub(super) fn trigger(app: App, cx: &mut Context<'_>) -> Div {
             .on_hover(move |v, cx| cx.set(hover, v))
             .bg(bg)
             .child(percent(app))
-            .child(icon("chevron-down", 12.).text_color(c.muted)),
+            .child(icon(icons::CHEVRON_DOWN, 12.).text_color(c.muted)),
     )
 }
 

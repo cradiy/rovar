@@ -65,7 +65,7 @@ impl App {
                     .child(
                         row()
                             .gap(px(10.))
-                            .child(icon("circle-alert", 20.).text_color(c.danger))
+                            .child(icon(crate::ui::icons::CIRCLE_ALERT, 20.).text_color(c.danger))
                             .child(text(t("open-error-title")).text_size(px(16.))),
                     )
                     .child(field(|e| &e.title).text_size(px(14.)).truncate())

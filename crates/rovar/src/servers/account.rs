@@ -1,5 +1,5 @@
 use super::{Panel, Screen, tabs};
-use crate::ui::{self, center, icon, row, show};
+use crate::ui::{self, center, icon, icons, row, show};
 use anyhow::Result;
 use rovar_api::{AccountSession, ChangePassword};
 use rovar_client::{UserMessage, account::AccountAction};
@@ -45,7 +45,7 @@ impl Panel {
             .child(
                 row()
                     .gap(px(10.))
-                    .child(icon("user", 18.).text_color(c.accent))
+                    .child(icon(icons::USER, 18.).text_color(c.accent))
                     .child(
                         div()
                             .flex_1()
@@ -234,8 +234,8 @@ impl Settings {
         let c = self.panel.app.colors;
         let device = &session.device;
         let glyph = match device.system.as_str() {
-            "Android" | "iOS" | "iPadOS" => "smartphone",
-            _ => "monitor",
+            "Android" | "iOS" | "iPadOS" => icons::SMARTPHONE,
+            _ => icons::MONITOR,
         };
         let name = if device.name.is_empty() {
             t("account-device-unknown").to_owned()

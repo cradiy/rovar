@@ -1,4 +1,6 @@
-use super::{App, Canvas, Field, Source, button, field, heading, paints, row, section, show};
+use super::{
+    App, Canvas, Field, Source, button, field, heading, icons, paints, row, section, show,
+};
 use rovar_core::{
     effects::{Effect, EffectKind as Kind, MAX_EFFECTS, MAX_OFFSET, MAX_RADIUS, supports_backdrop},
     paint::{FillMode, Stroke},
@@ -108,7 +110,7 @@ fn stack(app: App, cx: &mut Context<'_>, layer: bool, backdrop: bool) -> Div {
         .gap(px(6.))
         .child(
             row().h(px(30.)).child(heading("effects").flex_1()).child(
-                button(cx, c, "plus", 15.)
+                button(cx, c, icons::PLUS, 15.)
                     .text_color(c.muted)
                     .size(px(26.))
                     .display(sizes.map(|s| show(s.1 < MAX_EFFECTS)))
@@ -164,24 +166,15 @@ fn effect_row(
     let eye = app
         .state
         .derived(cx, move |s| {
-            if s.editor()
-                .and_then(|e| get(e, i))
-                .is_some_and(Effect::enabled)
-            {
-                "eye"
-            } else {
-                "eye-off"
-            }
+            icons::visibility(
+                s.editor()
+                    .and_then(|e| get(e, i))
+                    .is_some_and(Effect::enabled),
+            )
         })
         .expect("effect visibility");
     let disclosure = expanded
-        .derived(cx, move |&v| {
-            if v == Some(i) {
-                "chevron-down"
-            } else {
-                "chevron-right"
-            }
-        })
+        .derived(cx, move |&v| icons::disclosure(v == Some(i)))
         .expect("disclosure");
     let options = [
         Kind::Drop,
@@ -243,7 +236,7 @@ fn effect_row(
                         }),
                 )
                 .child(
-                    button(cx, c, "minus", 15.)
+                    button(cx, c, icons::MINUS, 15.)
                         .size(px(26.))
                         .text_color(c.muted)
                         .on_click(move |cx| {
@@ -338,11 +331,7 @@ fn batch_stroke(app: App, cx: &mut Context<'_>) -> Div {
     let eye = app
         .state
         .derived(cx, |s| {
-            if s.editor().and_then(stroke).is_some_and(|s| s.hidden) {
-                "eye-off"
-            } else {
-                "eye"
-            }
+            icons::visibility(!s.editor().and_then(stroke).is_some_and(|s| s.hidden))
         })
         .expect("stroke visibility");
     let target = Field {
@@ -366,7 +355,7 @@ fn batch_stroke(app: App, cx: &mut Context<'_>) -> Div {
                         }),
                 )
                 .child(
-                    button(cx, c, "minus", 15.)
+                    button(cx, c, icons::MINUS, 15.)
                         .size(px(26.))
                         .text_color(c.muted)
                         .display(common.map(|v| show(v.is_some())))
@@ -380,7 +369,7 @@ fn batch_stroke(app: App, cx: &mut Context<'_>) -> Div {
                         }),
                 )
                 .child(
-                    button(cx, c, "plus", 15.)
+                    button(cx, c, icons::PLUS, 15.)
                         .size(px(26.))
                         .text_color(c.muted)
                         .on_click(move |cx| {

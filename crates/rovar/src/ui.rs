@@ -1,9 +1,8 @@
-mod icons;
+pub(crate) mod icons;
 mod menu;
 pub mod panels;
 mod touch;
 use crate::app::App;
-pub use icons::Icons;
 pub(crate) use menu::Choices;
 #[cfg(any(target_os = "linux", target_os = "macos", windows))]
 pub use menu::NativeMenu;
@@ -12,8 +11,8 @@ pub(crate) use menu::server_action;
 pub use menu::{ContextKind, Menu, menu_button, shortcut_label};
 use rovar_i18n::t;
 use solor::{
-    Context, Div, Rgba, Signal, Styled, Svg, component, div, layout::Origin, pointer::PointerEvent,
-    px, rgb, rgba, style::BoxShadow, svg, text, text::TextInputState,
+    Context, Div, Rgba, Signal, Styled, component, div, layout::Origin, pointer::PointerEvent, px,
+    rgb, rgba, style::BoxShadow, svg, text, text::TextInputState,
 };
 use std::{cell::Cell, rc::Rc, time::Duration};
 pub(crate) use touch::{long_press_menu, on_long_press, schedule_long_press};
@@ -236,8 +235,8 @@ pub fn floating_toolbar(c: Palette, radius: f32, tools: Div) -> Div {
 pub fn center() -> Div {
     row().justify_center()
 }
-pub fn icon(name: impl Into<solor::SvgSource>, size: f32) -> Svg {
-    svg(name).size(px(size)).flex_shrink(0.)
+pub fn icon(source: impl Into<solor_icons::IconSource>, size: f32) -> solor_icons::Icon {
+    solor_icons::icon(source).size(px(size))
 }
 
 pub fn hint(
@@ -264,7 +263,7 @@ pub fn wide_hint(
 pub fn button(
     cx: &mut Context<'_>,
     colors: Palette,
-    name: impl Into<solor::SvgSource>,
+    source: impl Into<solor_icons::IconSource>,
     size: f32,
 ) -> Div {
     let hover = cx.signal(false);
@@ -275,10 +274,10 @@ pub fn button(
         .flex_shrink(0.)
         .bg(hover.map(move |active| if *active { colors.hover } else { rgba(0) }))
         .on_hover(move |active, cx| cx.set(hover, active))
-        .child(icon(name, size))
+        .child(icon(source, size))
 }
 
-pub fn empty(colors: Palette, name: &'static str, label: &'static str) -> Div {
+pub fn empty(colors: Palette, glyph: solor::EmbeddedSvg, label: &'static str) -> Div {
     div()
         .flex_1()
         .items_stretch()
@@ -292,7 +291,7 @@ pub fn empty(colors: Palette, name: &'static str, label: &'static str) -> Div {
                 .rounded(px(18.))
                 .bg(alpha(colors.accent, 18))
                 .text_color(colors.accent)
-                .child(icon(name, 20.)),
+                .child(icon(glyph, 20.)),
         )
         .child(
             text(label)
@@ -429,7 +428,7 @@ pub fn segment(
     cx: &mut Context<'_>,
     c: Palette,
     active: solor::Signal<bool>,
-    name: &'static str,
+    glyph: Option<solor::EmbeddedSvg>,
     label: &'static str,
 ) -> Div {
     let hover = cx.signal(false);
@@ -456,7 +455,7 @@ pub fn segment(
         .on_hover(move |v, cx| cx.set(hover, v))
         .text_color(active.map(move |v| if *v { c.accent } else { c.muted }))
         .font_weight(500)
-        .when(!name.is_empty(), |node| node.child(icon(name, 14.)))
+        .when_some(glyph, |node, glyph| node.child(icon(glyph, 14.)))
         .child(text(label))
 }
 
@@ -590,7 +589,7 @@ pub fn error_banner(app: App) -> Div {
                 .size(px(22.))
                 .flex_shrink(0.)
                 .cursor_pointer()
-                .child(icon("x", 14.))
+                .child(icon(icons::X, 14.))
                 .on_click(move |cx| cx.set(app.error, String::new())),
         )
 }
@@ -652,6 +651,6 @@ pub fn search_input(app: App, input: solor_widgets::TextInput) -> Div {
         .h(px(32.))
         .rounded(px(8.))
         .text_color(app.colors.muted)
-        .child(icon("search", 13.))
+        .child(icon(icons::SEARCH, 13.))
         .child(div().flex_1().min_w(px(0.)).child(input))
 }

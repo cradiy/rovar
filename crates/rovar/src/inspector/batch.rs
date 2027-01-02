@@ -1,7 +1,7 @@
 use super::{App, Canvas, Field, field, heading, paints, section};
 use crate::{
     canvas::Edit,
-    ui::{self, button, row, show},
+    ui::{self, button, icons, row, show},
 };
 use rovar_core::{
     editor::{BatchFill, FillEdit},
@@ -213,8 +213,8 @@ pub(super) fn actions(app: App, cx: &mut Context<'_>, selected: Signal<usize>) -
         .flex_shrink(0.)
         .child(text(selected.map(|&n| SharedString::from(count("selection-count", n)))).flex_1());
     for (icon, label, action) in [
-        ("copy", "duplicate-hint", Edit::Duplicate),
-        ("trash-2", "delete-selection", Edit::Delete),
+        (icons::COPY, "duplicate-hint", Edit::Duplicate),
+        (icons::TRASH_2, "delete-selection", Edit::Delete),
     ] {
         actions = actions.child(ui::hint(
             t(label),

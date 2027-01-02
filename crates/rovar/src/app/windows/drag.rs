@@ -101,7 +101,7 @@ impl Window {
             let drag = desktop.platform.start_system_drag(
                 &handle,
                 options,
-                Some((Ui::new().with_assets(ui::Icons), icon)),
+                Some((Ui::new(), icon)),
                 move |end| window.finish_drag(token, end),
             );
             match drag {
@@ -268,7 +268,7 @@ fn drag_card(title: String, preview: Option<PathBuf>, c: Palette) -> solor::Div 
                 .h_full()
                 .object_fit(ObjectFit::Contain),
         ),
-        None => cover.child(ui::icon("frame", 30.).text_color(c.muted)),
+        None => cover.child(ui::icon(ui::icons::FRAME, 30.).text_color(c.muted)),
     };
     div()
         .w_full()
@@ -284,7 +284,7 @@ fn drag_card(title: String, preview: Option<PathBuf>, c: Palette) -> solor::Div 
                 .gap(px(8.))
                 .w_full()
                 .text_color(c.text)
-                .child(ui::icon("pen-tool", 15.))
+                .child(ui::icon(ui::icons::PEN_TOOL, 15.))
                 .child(text(title).text_size(px(12.)).truncate()),
         )
         .child(cover)

@@ -2,10 +2,10 @@ use super::{
     Panel, Screen, Server, Workspace,
     session::{Change, Form},
 };
-use crate::ui::{self, center, icon, row, show};
+use crate::ui::{self, center, icon, icons, row, show};
 use rovar_i18n::t;
 use solor::{Context, Div, Styled, div, px, text};
-use solor_widgets::{Accordion, AccordionItem, ChevronPlacement, IconSource};
+use solor_widgets::{Accordion, AccordionItem, ChevronPlacement};
 
 impl Panel {
     pub(super) fn accounts(self, server: Server) -> Div {
@@ -26,7 +26,7 @@ impl Panel {
                     .text_color(c.on_accent)
                     .gap(px(6.))
                     .cursor_pointer()
-                    .child(icon("plus", 15.))
+                    .child(icon(icons::PLUS, 15.))
                     .child(text(t("server-add-account")))
                     .on_click(move |cx| self.submit(cx, Change::Check(server.clone()))),
             )
@@ -48,7 +48,7 @@ impl Panel {
                 .items_center()
                 .py(px(18.))
                 .gap(px(8.))
-                .child(icon("server", 25.).text_color(c.accent))
+                .child(icon(icons::SERVER, 25.).text_color(c.accent))
                 .child(text(t("server-no-accounts")).font_weight(500))
                 .child(
                     text(t("server-account-hint"))
@@ -82,14 +82,14 @@ impl Panel {
                 }
                 let id = account.id;
                 let item = AccordionItem::new(id.clone(), account.identity.username, spaces)
-                    .icon(IconSource::svg("user"))
+                    .icon(icons::USER)
                     .subtitle(t(if account.authenticated {
                         "server-workspaces"
                     } else {
                         "server-sign-in"
                     }));
                 if !account.authenticated {
-                    return item.extra(icon("chevron-right", 16.).text_color(c.muted));
+                    return item.extra(icon(icons::CHEVRON_RIGHT, 16.).text_color(c.muted));
                 }
                 let current = id.clone();
                 let open = self
@@ -101,11 +101,13 @@ impl Panel {
                     row()
                         .gap(px(8.))
                         .text_color(c.muted)
-                        .child(icon("chevron-right", 16.).display(open.clone().map(|v| show(!v))))
-                        .child(icon("chevron-down", 16.).display(open.map(show)))
+                        .child(
+                            icon(icons::CHEVRON_RIGHT, 16.).display(open.clone().map(|v| show(!v))),
+                        )
+                        .child(icon(icons::CHEVRON_DOWN, 16.).display(open.map(show)))
                         .child(ui::hint(
                             t("account-settings"),
-                            ui::button(cx, c, "settings", 16.)
+                            ui::button(cx, c, icons::SETTINGS, 16.)
                                 .text_color(c.muted)
                                 .on_click(move |cx| self.show(cx, settings.clone())),
                         ))
@@ -185,7 +187,17 @@ impl Panel {
             .cursor_pointer()
             .bg(hover.map(move |over| if *over { c.hover } else { c.input }))
             .on_hover(move |value, cx| cx.set(hover, value))
-            .child(icon(if space.team { "users" } else { "house" }, 16.).text_color(c.muted))
+            .child(
+                icon(
+                    if space.team {
+                        icons::USERS
+                    } else {
+                        icons::HOUSE
+                    },
+                    16.,
+                )
+                .text_color(c.muted),
+            )
             .child(
                 div()
                     .min_w(px(0.))
@@ -193,7 +205,7 @@ impl Panel {
                     .child(text(space.label.clone()).truncate()),
             )
             .when(selected, |el| {
-                el.child(icon("check", 14.).text_color(c.accent))
+                el.child(icon(icons::CHECK, 14.).text_color(c.accent))
             })
             .on_click(move |cx| app.select_source(cx, Some(space.clone())))
     }

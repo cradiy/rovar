@@ -74,7 +74,7 @@ impl Spaces {
                                         .flex_1()
                                         .child(text(label).truncate().font_weight(500)),
                                 )
-                                .child(icon("arrow-right", 16.).text_color(c.muted))
+                                .child(icon(ui::icons::ARROW_RIGHT, 16.).text_color(c.muted))
                                 .on_click(move |cx| self.request(cx, Action::Load, Some(&id)))
                         })
                     }),
