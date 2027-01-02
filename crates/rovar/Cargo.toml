@@ -8,8 +8,57 @@ publish = false
 license = "MIT"
 description = "A canvas-first desktop design editor"
 
-[package.metadata.solor.android]
+[package.metadata.solor]
 application-id = "com.cradiy.rovar"
+app-name = "Rovar"
+
+[package.metadata.solor.linux]
+application-id = "rovar"
+icon = "icons/rovar.svg"
+generic-name = "Design Editor"
+comment = "Create and edit designs on a flexible canvas"
+categories = ["Graphics", "2DGraphics", "VectorGraphics"]
+keywords = ["design", "vector", "canvas", "graphics"]
+startup-notify = true
+startup-wm-class = "rovar"
+
+[package.metadata.solor.linux.locales.zh_CN]
+generic-name = "设计编辑器"
+comment = "在自由画布上创作和编辑设计"
+keywords = ["设计", "矢量", "画布", "图形"]
+
+[package.metadata.solor.linux.dependencies]
+deb = [
+  "libc6", "libglib2.0-0t64", "libasound2t64", "libdbus-1-3",
+  "libgstreamer1.0-0 (>= 1.24)", "libgstreamer-plugins-base1.0-0 (>= 1.24)",
+  "libfontconfig1", "libfreetype6", "libgcc-s1", "libxcb1",
+  "libxkbcommon0", "libxkbcommon-x11-0", "libwayland-client0",
+  "libvulkan1", "gstreamer1.0-plugins-base", "gstreamer1.0-plugins-good",
+  "gstreamer1.0-plugins-bad", "gstreamer1.0-libav",
+]
+rpm = [
+  "fontconfig", "libxkbcommon-x11", "libwayland-client", "libwayland-cursor",
+  "libwayland-egl", "vulkan-loader",
+  "gstreamer1 >= 1.24", "gstreamer1-plugins-base >= 1.24", "gstreamer1-plugins-good",
+  "gstreamer1-plugins-bad-free", "gstreamer1-plugin-libav",
+]
+arch = [
+  "glibc", "glib2", "alsa-lib", "dbus", "gstreamer>=1.24",
+  "fontconfig", "freetype2", "gcc-libs", "libxcb",
+  "libxkbcommon", "libxkbcommon-x11", "wayland", "vulkan-icd-loader",
+  "gst-plugins-base", "gst-plugins-good", "gst-plugins-bad", "gst-libav",
+]
+
+[package.metadata.solor.windows]
+icon = "icons/rovar.ico"
+install-scope = "user"
+installer-app-id = "{8BCB69DA-91AA-49AF-A3D6-38796A4768A5}"
+
+[package.metadata.solor.macos]
+icon = "icons/rovar.icns"
+minimum-system-version = "11.0"
+
+[package.metadata.solor.android]
 permissions = ["android.permission.INTERNET"]
 
 [package.metadata.solor.android.icon]
@@ -19,7 +68,7 @@ monochrome = "@drawable/rovar_mark"
 
 [package.metadata.solor.web]
 icon = "../../assets/rovar-mark.svg"
-apple-touch-icon = "../../assets/rovar-icon.png"
+apple-touch-icon = "icons/rovar.png"
 
 [features]
 # Use the same-origin Rovar Server session instead of a local browser workspace.

@@ -32,5 +32,5 @@ pub async fn serve(req: &mut Request, res: &mut Response) {
     }
     let _ = req;
     res.status_code(StatusCode::NOT_FOUND);
-    res.render("Build with nu scripts/server.nu to embed the Web editor.");
+    res.render("Build with just build-server to embed the Web editor.");
 }

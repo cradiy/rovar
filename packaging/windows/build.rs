@@ -3,7 +3,7 @@ fn main() {
         return;
     }
     println!("cargo:rerun-if-changed=../../packaging/windows/rovar.rc");
-    println!("cargo:rerun-if-changed=../../assets/rovar-icon.ico");
+    println!("cargo:rerun-if-changed=../../crates/rovar/icons/rovar.ico");
     embed_resource::compile_for(
         "../../packaging/windows/rovar.rc",
         [env!("CARGO_PKG_NAME")],

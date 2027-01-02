@@ -69,11 +69,12 @@ runs:
         key: ${{ inputs.cache-key }}
         save-if: ${{ github.event_name != 'pull_request' }}
     - name: Install the pinned Solor CLI
-      if: inputs.web == 'true' || inputs.android == 'true'
+      if: inputs.native == 'true' || inputs.web == 'true' || inputs.android == 'true'
       shell: bash
       run: |
-        revision=$(awk -F '"' '/^solor = / {print $4; exit}' Cargo.toml)
-        cargo install --locked --git https://github.com/cradiy/solor.git --rev "$revision" cargo-solor --bin solor
+        package=$(cargo pkgid --locked solor)
+        revision=${package#*rev=}
+        cargo install --locked --git https://github.com/cradiy/solor.git --rev "${revision%%#*}" cargo-solor --bin solor
     - name: Check the Android toolchain
       if: inputs.android == 'true'
       shell: bash
@@ -84,4 +85,4 @@ runs:
       run: |
         bindgen=$(awk -F '"' '/^name = "wasm-bindgen"$/ {getline; print $2; exit}' Cargo.lock)
         cargo install --locked wasm-bindgen-cli --version "=$bindgen" --bin wasm-bindgen
-        solor doctor web -p rovar --locked
+        solor doctor web -p rovar --bin rovar --locked

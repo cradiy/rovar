@@ -19,13 +19,14 @@ Linux（Wayland）、macOS、Windows、桌面浏览器和 Android 平板均支�
 
 ## 运行桌面端
 
-安装稳定版 Rust 和[对应平台的系统依赖](.github/actions/setup-rust/action.yml)，在仓库根目录运行以下命令。
+安装稳定版 Rust、[just](https://github.com/casey/just) 和[对应平台的系统依赖](.github/actions/setup-rust/action.yml)，然后在仓库根目录安装与项目版本匹配的 Solor CLI 并启动编辑器。
 
 ```sh
-cargo run --locked -p rovar
+just install-solor
+just run
 ```
 
-使用 Nix flakes 时，可以用 `nix run .#rovar` 启动编辑器，或用 `nix develop` 进入开发环境。支持 x86-64 和 ARM64 架构的 Linux，以及搭载 Apple 芯片的 Mac。
+使用 Nix flakes 时，可以用 `nix run .#rovar` 启动编辑器，或用 `nix develop` 进入包含 Solor 和 just 的开发环境。支持 x86-64 和 ARM64 架构的 Linux，以及搭载 Apple 芯片的 Mac。
 
 [旧版 GPUI 编辑器](crates/rovar-gpui) 仅保留源码供参考，后续不再维护。
 
@@ -60,12 +61,7 @@ cargo run --locked -p rovar
 
 ## Web 与 Android
 
-安装 [just](https://github.com/casey/just) 和 [Nushell](https://www.nushell.sh/)，然后在仓库根目录用 Nushell 运行以下命令，安装与 Rovar 版本匹配的 Solor CLI。
-
-```nu
-let solor = (open Cargo.toml).workspace.dependencies.solor
-cargo install --locked --git $solor.git --rev $solor.rev cargo-solor --bin solor
-```
+在仓库根目录运行 `just install-solor`，安装或更新与项目版本匹配的 Solor CLI。
 
 ### Web
 
@@ -73,7 +69,7 @@ Web 编辑器目前为实验性功能。请通过 HTTPS 或 localhost 访问，�
 
 ```sh
 rustup target add wasm32-unknown-unknown
-solor doctor web -p rovar --locked
+solor doctor web -p rovar --bin rovar --locked
 ```
 
 如果缺少 `wasm-bindgen`，或版本与 `Cargo.lock` 不一致，请执行 `solor doctor` 提示的安装命令。
@@ -81,7 +77,7 @@ solor doctor web -p rovar --locked
 | 命令 | 用途 |
 | --- | --- |
 | `just serve` | 启动本地 Web 编辑器，访问终端输出的网址。文档保存在当前浏览器中。 |
-| `solor run web -p rovar --locked --features web-server` | 单独预览服务器版 Web 登录页。实际登录需要运行 Rovar 服务器。 |
+| `solor run web -p rovar --bin rovar --locked --features web-server` | 单独预览服务器版 Web 登录页。实际登录需要运行 Rovar 服务器。 |
 | `just build-web` | 将独立站点构建到 `dist/rovar-web/`，使用浏览器本地存储。 |
 | `just build-server` | 构建内嵌 Web 编辑器的 Rovar 服务器。PostgreSQL、账号和部署配置详见[服务器说明](crates/rovar-server/README.zh-CN.md)。 |
 
@@ -96,7 +92,7 @@ solor doctor web -p rovar --locked
 
 ```sh
 rustup target add aarch64-linux-android
-solor doctor android -p rovar --locked --abi arm64-v8a
+solor doctor android -p rovar --bin rovar --locked --abi arm64-v8a
 just run-android
 ```
 
@@ -104,11 +100,11 @@ just run-android
 
 ## 桌面端打包
 
-安装 just 和 Nushell 后，运行 `just` 查看全部命令。安装包和压缩包默认输出到 `dist/`。
+运行 `just build` 在 `dist/` 生成当前平台的发行版目录。用 `just build all` 构建所有格式，也可以指定格式，例如在 Linux 上运行 `just build tar.gz,deb`。用 `solor doctor desktop -p rovar --bin rovar --locked --format all` 检查打包工具。
 
 | 平台 | 命令 | 产物 |
 | --- | --- | --- |
-| Linux | `just build-linux` | Cargo 构建目录中的发行版可执行文件 |
+| Linux | `just build-linux` | 包含可执行文件、桌面启动项和图标的发行版目录 |
 | Linux | `just build-linux-all` | AppImage、tar.gz、RPM、DEB 和 Arch 包 |
 | [macOS](packaging/macos/README.md) | `just build-macos` | 适用于 Apple 芯片的应用、ZIP 和 DMG |
 | [Windows](packaging/windows/README.md) | `just build-windows` | x64 安装包和免安装 ZIP |

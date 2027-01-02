@@ -90,19 +90,11 @@ jobs:
           web: ${{ matrix.web }}
           android: ${{ matrix.id == 'android-arm64' }}
           cache-key: release-${{ matrix.id }}
-      - uses: cargo-bins/cargo-binstall@307bd5ffcec9b16554d0e7dfc0f1a364b2ceb695
-        if: matrix.id != 'android-arm64'
-        with:
-          version: '1.25.0'
-      - name: Install Nushell
-        if: matrix.id != 'android-arm64'
-        run: cargo binstall --no-confirm --locked nu@0.99.1
       - name: Install Linux packaging tools
         if: startsWith(matrix.id, 'linux-')
         shell: bash
         run: |
           sudo apt-get install --no-install-recommends -y desktop-file-utils rpm libarchive-tools zstd squashfs-tools
-          cargo binstall --no-confirm --locked resvg@0.47.0
           tool="$RUNNER_TEMP/appimagetool"
           case "$(uname -m)" in
             x86_64) checksum=ed4ce84f0d9caff66f50bcca6ff6f35aae54ce8135408b3fa33abfc3cb384eb0 ;;
@@ -119,15 +111,12 @@ jobs:
         run: |
           choco install innosetup --no-progress -y
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-      - name: Package Linux
-        if: startsWith(matrix.id, 'linux-')
-        run: nu scripts/build.nu all
-      - name: Package Windows
-        if: runner.os == 'Windows'
-        run: nu scripts/build.nu windows
-      - name: Package macOS
-        if: runner.os == 'macOS'
-        run: nu scripts/build.nu macos zip dmg
+      - name: Package desktop editor
+        if: matrix.native == 'true'
+        shell: bash
+        env:
+          FORMATS: ${{ runner.os == 'macOS' && 'zip,dmg' || 'all' }}
+        run: solor build desktop -p rovar --bin rovar --locked --format "$FORMATS" --out-dir dist
       - name: Package Android
         if: matrix.id == 'android-arm64'
         shell: bash
@@ -143,17 +132,20 @@ jobs:
           (cd dist && sha256sum *.apk > SHA256SUMS)
       - name: Build Web editor and embedded server
         if: matrix.id == 'web-server'
-        run: nu scripts/server.nu
+        run: |
+          solor build web -p rovar --bin rovar --locked --features web-server --out-dir dist/server-web
+          cargo build --locked --release -p rovar-server --bin rovar-server --features embedded-web
       - name: Archive Web and server
         if: matrix.id == 'web-server'
         shell: bash
         run: |
           tar -czf dist/rovar-web.tar.gz --exclude='.solor-web-build' -C dist/server-web .
-          cp LICENSE dist/LICENSE
-          tar -czf dist/rovar-server-linux-x64.tar.gz -C dist rovar-server rovar-server.example.toml LICENSE
+          tar -czf dist/rovar-server-linux-x64.tar.gz LICENSE \
+            -C "$GITHUB_WORKSPACE/crates/rovar-server" rovar-server.example.toml \
+            -C "$GITHUB_WORKSPACE/target/release" rovar-server
           cd dist
           sha256sum rovar-web.tar.gz rovar-server-linux-x64.tar.gz > SHA256SUMS
-          rm -r server-web rovar-server rovar-server.example.toml LICENSE
+          rm -r server-web
       - name: Record build source
         shell: bash
         env:
@@ -275,7 +267,7 @@ jobs:
             )
             for asset in "$directory"/*; do
               name=$(basename "$asset")
-              # Build provenance and packaging reports are CI-only metadata.
+              # Build provenance is CI-only metadata.
               [[ "$name" == SHA256SUMS || "$name" == *.json ]] && continue
               if [[ ! -f "$asset" || -e "release/$name" ]]; then
                 echo "::error::Unexpected or duplicate release asset: $asset"

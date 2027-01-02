@@ -19,13 +19,14 @@ The full editor runs on Linux (Wayland), macOS, Windows, desktop browsers, and A
 
 ## Run the desktop editor
 
-Install stable Rust and the [system dependencies for your platform](.github/actions/setup-rust/action.yml). Run the following command from the repository root.
+Install stable Rust, [just](https://github.com/casey/just), and the [system dependencies for your platform](.github/actions/setup-rust/action.yml). From the repository root, install the Solor CLI pinned by the workspace and start the editor.
 
 ```sh
-cargo run --locked -p rovar
+just install-solor
+just run
 ```
 
-With Nix flakes, use `nix run .#rovar` to launch the editor or `nix develop` to enter the development shell. The flake supports Linux (x86-64 and ARM64) and Apple silicon Macs.
+With Nix flakes, use `nix run .#rovar` to launch the editor or `nix develop` for a shell with Solor and just. The flake supports Linux (x86-64 and ARM64) and Apple silicon Macs.
 
 The [previous GPUI editor](crates/rovar-gpui) is kept for reference and is no longer maintained.
 
@@ -60,12 +61,7 @@ To install the skill from source with [just](https://github.com/casey/just) and 
 
 ## Web and Android
 
-Install [just](https://github.com/casey/just) and [Nushell](https://www.nushell.sh/). From the repository root, run the following in Nushell to install the Solor CLI at the revision used by Rovar.
-
-```nu
-let solor = (open Cargo.toml).workspace.dependencies.solor
-cargo install --locked --git $solor.git --rev $solor.rev cargo-solor --bin solor
-```
+Run `just install-solor` from the repository root to install or update the matching CLI.
 
 ### Web
 
@@ -73,7 +69,7 @@ Open the experimental Web editor over HTTPS or localhost, preferably in a browse
 
 ```sh
 rustup target add wasm32-unknown-unknown
-solor doctor web -p rovar --locked
+solor doctor web -p rovar --bin rovar --locked
 ```
 
 If `wasm-bindgen` is missing or its version differs from `Cargo.lock`, run the install command printed by `solor doctor`.
@@ -81,7 +77,7 @@ If `wasm-bindgen` is missing or its version differs from `Cargo.lock`, run the i
 | Command | Result |
 | --- | --- |
 | `just serve` | Start the local Web editor at the URL printed in the terminal. Documents stay in this browser. |
-| `solor run web -p rovar --locked --features web-server` | Preview the server edition’s sign-in screen without starting a backend. Signing in requires a running Rovar Server. |
+| `solor run web -p rovar --bin rovar --locked --features web-server` | Preview the server edition’s sign-in screen without starting a backend. Signing in requires a running Rovar Server. |
 | `just build-web` | Build the standalone site in `dist/rovar-web/` with browser storage. |
 | `just build-server` | Build Rovar Server with the Web editor embedded. See [server setup](crates/rovar-server/README.md) for PostgreSQL, accounts, and deployment. |
 
@@ -96,7 +92,7 @@ Install a JDK, the Android SDK, and the NDK. To run Rovar on a connected ARM64 d
 
 ```sh
 rustup target add aarch64-linux-android
-solor doctor android -p rovar --locked --abi arm64-v8a
+solor doctor android -p rovar --bin rovar --locked --abi arm64-v8a
 just run-android
 ```
 
@@ -104,11 +100,11 @@ If several devices are connected, pass a serial from `adb devices` to `just run-
 
 ## Desktop packages
 
-With just and Nushell installed, run `just` to list all recipes. Packages are written to `dist/`.
+Run `just build` to stage a release for the current platform in `dist/`. Use `just build all` for all formats, or select formats such as `just build tar.gz,deb` on Linux. Check the required tools with `solor doctor desktop -p rovar --bin rovar --locked --format all`.
 
 | Platform | Command | Output |
 | --- | --- | --- |
-| Linux | `just build-linux` | Release binary in Cargo's target directory |
+| Linux | `just build-linux` | Unpacked release with the executable, launcher, and icon |
 | Linux | `just build-linux-all` | AppImage, tar.gz, RPM, DEB, and Arch packages |
 | [macOS](packaging/macos/README.md) | `just build-macos` | Apple silicon app, ZIP, and DMG |
 | [Windows](packaging/windows/README.md) | `just build-windows` | x64 installer and portable ZIP |

@@ -50,9 +50,8 @@ jobs:
           cache-key: ci-${{ matrix.os }}
       - name: Clippy
         run: cargo clippy --workspace --all-targets --locked -- -D warnings
-      - name: Link macOS editor
-        if: runner.os == 'macOS'
-        run: cargo build --locked -p rovar --bin rovar
+      - name: Build and stage the desktop editor
+        run: solor build desktop -p rovar --bin rovar --locked --profile dev --format dir --out-dir dist
       - name: Workspace tests
         if: runner.os == 'Linux'
         run: cargo test --workspace --all-targets --locked
@@ -72,6 +71,9 @@ jobs:
         run: |
           nix build .#rovar --no-update-lock-file --print-build-logs
           test -x result/bin/rovar
+          test -s result/share/applications/rovar.desktop
+          test -s result/share/icons/hicolor/scalable/apps/rovar.svg
+          cmp LICENSE result/share/licenses/rovar/LICENSE
 
   android:
     name: Android (arm64-v8a)
@@ -110,7 +112,7 @@ jobs:
       - name: WASM Clippy
         run: cargo clippy -p rovar --target wasm32-unknown-unknown --bins --locked -- -D warnings
       - name: Build the hosted Web editor
-        run: solor build web -p rovar --locked --features web-server --profile dev --out-dir dist/server-web
+        run: solor build web -p rovar --bin rovar --locked --features web-server --profile dev --out-dir dist/server-web
       - name: Check embedded Web server
         run: cargo clippy -p rovar-server --all-targets --features embedded-web --locked -- -D warnings
 

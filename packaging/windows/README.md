@@ -2,16 +2,12 @@
 
 ## Build
 
-Run on x64 Windows with the MSVC Rust toolchain, Visual Studio C++ Build Tools and Windows SDK, just, and Nushell installed. ZIP packaging requires `7z` on PATH. Installer packaging requires [Inno Setup 6.3 or later](https://jrsoftware.org/isdl.php); the script finds standard installation locations, or accepts `ISCC` pointing to `ISCC.exe`.
+Use x64 Windows with the MSVC Rust toolchain, Visual Studio C++ Build Tools, the Windows SDK and just. Run `just install-solor` from the repository root. The installer requires [Inno Setup 6.3 or later](https://jrsoftware.org/isdl.php). Set `ISCC` to the path of `ISCC.exe` if Solor cannot find it.
 
-```nu
+```powershell
 just build-windows        # Installer and portable ZIP / 安装包和免安装 ZIP
 just build-windows-setup  # Installer only / 仅安装包
 just build-windows-zip    # ZIP only / 仅 ZIP
 ```
 
-All commands build release packages. To repackage an existing release or choose an output directory:
-
-```nu
-nu scripts/build.nu windows --skip-build --output dist
-```
+Solor writes release packages to `dist/`. To choose a different output directory, run `solor build windows -p rovar --bin rovar --locked --format all --out-dir packages`.
